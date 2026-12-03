@@ -18,6 +18,89 @@ spec.
 
 ---
 
+## Handoff, 3 Dec - Batchcut: the learner port and the MATERIAL room (for the next chat)
+
+**Where it stands.** `batchcut-3.0` at `d70e489`. Built and pushed, 27-28 Nov: the learner port, stages 1-7
+(records further down: "Batchcut: generate pools of variants from any file"):
+- **7a**: fit any sound (drop audio on MATERIAL, or Fit a pool sound) - four fits, learner-format files, pool.
+- **7b**: breeding - Wander, Grow, Scratch, a strip of eight to hear and Keep.
+- **MATERIAL out**: Save all, and a right-click menu to save one child or send it to KIT, KEYS or LOOPS.
+
+The latest Windows download is Actions run 46069560742 (`e85d6c1`); everything above is in it. Only docs have
+changed since.
+
+**Waiting on the user - build nothing for these until answered:**
+- How Scratch's shapes sound, and how wild REACH should be allowed to go.
+- The right-click menu in real use (the tests cannot open it).
+- Claude's four calls:
+  - parents are what was kept, or else the loaded material, plus the fitted sound;
+  - Grow runs 12 generations per press;
+  - a sent child counts as kept;
+  - KEYS is rebuilt on every send.
+- Loop and KEYS presets in house and techno: not asked yet.
+
+**Open next** (from the to-do list the user asked for, 28 Nov; tables below):
+- MATERIAL's own player (`nsr::Material`: Strike, Render 8 hits, Send through) lacks the 16-band dense noise. It
+  must use the learner's fixed bands, `ml::bandEdges`, 60 Hz - 20 kHz.
+- MidiJaQ: IDM Jack and MIDI export (specced); untested "send node to"; no shipped presets.
+- Shared: loose pool sounds saved with the project; BassMono over the whole mix (both specced).
+- NeoBeat: drag and drop, unaudited.
+
+**Code map.**
+- `Source/neobeat/shared/learner/` (Batchcut's tree only):
+  - `Body2.h`: render; `PairPhasors` and `BandDecay` hold the speed-up.
+  - `Loss2.h`: `FftPlan`, paired FFTs, transport zeros skipped.
+  - `Grad2.h`, `Fit2.h`, `Analysis2.h`, `NumpyRandom.h`.
+  - `FitJob.h`: `prepareClip`, `resample`, `FitJob`.
+  - `MaterialFile.h`: learner-format JSON.
+  - `Breed.h`: the five kinds of child, `scratchBody`, `Scorer`, and `BreedJob` (Wander, Grow, Scratch).
+- `Source/app/Processor.*`: `fit*`, `breed*`, `breedSave`, `breedSendTo*`, `materialsDir()`.
+- `Source/app/MaterialRoom.*`: `Strip`, `tileAction`, `showTileMenu`, Save all, the buttons.
+- Tests:
+  - `tools/test_learner.cpp`, stages 2-7b;
+  - `tools/HostTest.cpp` sections 11, 11b and 11c, plus random-session cases 39 and 40;
+  - `tools/Snapshot.cpp` shots 18-24.
+
+**Testing in a fresh container.**
+- *Reference data* is not in the repository. Connect the user's Learner folder (`D:\01TxtSamplerSounds\Learner`):
+  - `MaterialLab\MaterialLab.zip`;
+  - `Training\clips\impact\{pvc_pipe_01, can_12_01, tube_clank_01}.wav`;
+  - `Training\targets\` (the same three names, `.json`).
+
+  Unzip, then `pip install --break-system-packages jax soundfile scipy`, and build `/tmp/mlref/{pvc, tincan, tube}`
+  as `tools/learner_ref/README.md` lists, using `engine_v3_materials` (about 15 minutes on two cores).
+- *test_learner*:
+  - Build: `g++ -std=c++17 -O2 -pthread -o test_learner tools/test_learner.cpp`.
+  - Run: `./test_learner REF [CLIP.wav]`.
+  - Options: `LEARNER_JOB=1` adds the whole-job checks; `LEARNER_BREED=OTHER_REF` adds stage 7b.
+- *JUCE tools*:
+  - `apt-get update`, then install `libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev
+    libxext-dev libfreetype-dev libfontconfig1-dev`.
+  - `cmake -B build -DBATCHCUT_LINUX_TOOLS=ON -DCMAKE_BUILD_TYPE=Release`, then build `BatchcutHostTest` and
+    `BatchcutSnapshot` (about 25 minutes the first time).
+  - Run under `xvfb-run -a`, several seeds before any push. `MARBELITE_MATERIALS_DIR` keeps the tests out of
+    Documents.
+
+**Ways of working learned here.**
+- A commit marked `[skip ci]` builds nothing. A push without it builds the Windows download (about 20 minutes).
+  This container cannot fetch the artifact, so give the user the run's link.
+- `PROPOSED-FEATURES.md` stays identical on `batchcut-3.0`, `midijaq` and `neobeat-3.0`. Copy it to all three
+  (`[skip ci]` on the other two) with git, from shallow fetches into worktrees; the GitHub contents API refuses
+  writes. Push with `git -c push.negotiate=true`.
+- MSVC will not let a lambda use a local constant it has not captured (C3493): put such constants at namespace
+  scope.
+- A popup menu cannot open on the test's virtual display, so tests call the action the menu calls.
+- The room's timers lag the processor's: pump about 300 ms before checking a button's state.
+- `dsp/MatrixFx.h` is shared with NeoBeat's tree: use it, do not change it.
+
+**Findings to keep.**
+- *A fit is partly a fit to its own noise draw:* the user's PVC material scores 0.67 on its own draw and about
+  1.0 on others. Children are scored on draws that are never a fit's (seeds 2027 and 4049; fits use 11 and
+  101).
+- *Random steps do not improve on a fit.* Grow is a Gaussian step sized by the one-fifth rule plus five of the
+  fit's own steps per child, and it climbs from elsewhere: tin can to PVC pipe, 11.4 to 2.6.
+- *Refits differ by JAX build:* with 0.12.1 the learner did not land on its recorded losses (path dependence).
+
 ## New this session
 
 ### IDM Jack — NeoBeat and MidiJaQ, later JaqRack. Not Batchcut — *built in NeoBeat for testing, 27 Nov; MidiJaQ next*
