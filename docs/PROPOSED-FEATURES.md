@@ -6,7 +6,10 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 28 November 2026 (two entries corrected: the dense-noise layer, the house and techno presets).
+Last updated 18 December 2026 (handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
+browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
+dense-noise layer, the house and techno presets).
 Settled 26 November: MIDI export (baked), loose pool sounds (save), BassMono (whole mix), and the IDM Jack
 spec.
 
@@ -17,6 +20,101 @@ spec.
 > with the IDM Jack spec below, **the spec below is the user's and wins.**
 
 ---
+
+## Handoff, 18 Dec - NeoBeat: the one-release build (for the next chat)
+
+**Start here.** The user asked (18 Dec) to start the NeoBeat build in a fresh chat. The plan is the doc *NeoBeat: a
+layered interface plan* (https://claude.ai/artifact/S7BTgFg6Bnfn4AX3rUup1Z): every decision below is in it, with
+drawings of the architecture, the window, the sound chain and the build order, and its "Open questions" list keeps
+what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
+words for each decision.
+
+**Where it stands.** Nothing is built. Branch tips, unchanged since 3 Dec except for this docs commit: `neobeat-3.0`
+`85da45d` (the build branch), `batchcut-3.0` `4c3a4ba`, `midijaq` `c64f312`. This file and `docs/house-rules.md` are
+identical on all three. Batchcut's open items (the 3 Dec handoff below, the merge) wait until NeoBeat is done.
+
+**How the user wants it built.**
+- One release: NeoBeat built in one go, step by step, each step tested here before the next; one Windows build at the
+  end for the user to try in Ableton.
+- After each step: screenshots and short audio clips, nothing to install. A step may start a new chat; end each chat
+  with a handoff like this one.
+- Ask before anything long, with a time estimate. Questions go in the chat, pasted in full and numbered. Commit and
+  push only when asked, never to `main` (`docs/house-rules.md`).
+
+**The nine steps** (rough working hours; about 77-122 in all):
+1. *Groundwork, 5-9.* Shared code in one place for the three branches, pulled into each (git subtree), with a check
+   that fails the build when a copy differs. `Chaos.h` already differs: md5 `ef501939` on `neobeat-3.0`, `fb5bf6eb` on
+   the other two. Ask the user where the one place lives before creating a branch for it. Test tools: pluginval in the
+   Windows CI job; renders of every factory preset, compared after every step; a stress test that loads presets fast
+   during playback, under ThreadSanitizer (the Ableton crash behind fix 8 was never explained).
+2. *Sound, 17-27.* The chain below, the lane-effect rule, fix N1.
+3. *The frame, 8-12.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
+   on the left; inspector on the right with a Layer tab; keyboard strip at the bottom in place of the modulation dock.
+   The window starts at 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, 16:10). Proposed: a project reopens at
+   its last size (today the editor always opens at 1440 x 900).
+4. *More layers of a kind, 10-14.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
+   layer limit set from a CPU benchmark (eight proposed).
+5. *Mod room and levers, 6-10.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
+   voice applies modulation every 32 samples and `applyMod()` (`Source/engine/Engine.h`) jumps to each new value with
+   no smoothing. Eight levers at the keyboard strip's left end, each named for what it moves; Ableton sees Lever 1-8;
+   today's host parameters (8 global + 13 per lane x 16 = 216) stay, for the first Drums layer.
+6. *Stereoroom, 6-10.* Its own whole-preset room; the engine is `Source/shared/StereoRoom.h`.
+7. *Presets, 6-8.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
+   hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
+   version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
+8. *Sequences on keys, 4-6.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
+   off), and keys can be grouped; latch by default (taken from N2, to confirm).
+9. *Preset Design, 16-24.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
+   Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, never saved by themselves; 14 vibes,
+   any two combined; each vibe suggests a tempo, or the user's own, or Ableton's; Flux switches between order and chaos
+   (in the chain, from a key or from a lever). New patterns needed: Jungle breakbeats, Flux's 7-beat accent cycle. The
+   code goes in the shared folder; Batchcut does not get it now.
+
+**The sound engine (step 2), decided 18 Dec.** The chain, in order: lanes > kit bus > Colour > bus compressor >
+transient designer > disperser > mastering EQ > master volume > peak control.
+- *Colour:* Airwindows BussColors4, always on, 20% wet; a tone panel beside Master with all eight modes: Dark, Rock,
+  Lush, Vibe, Halo (Airwindows calls it Holo; "Halo" is the user's word), Punch, Steel, Tube.
+- *Bus compressor:* Airwindows Logical4 at 50% wet, otherwise its own defaults (Threshold 0.5; Ratio 0.2, the single
+  transparent stage below 2:1; Speed 0.192; Makeup 0.5). The user dropped "RiverFlux".
+- *Transient designer:* Airwindows Point, on the mix by default, with a moderate attack lift and a gain ceiling (Point
+  has none). Also a Point knob on every lane, off by default.
+- *Disperser:* NeoBeat's own stack of second-order all-pass filters (Amount = how many, Frequency, Pinch = Q), as
+  Kilohearts documents Disperser. Off by default, edited in the chain view.
+- *Mastering EQ:* Airwindows Stonefire (Air, Fire, Stone, Range; 0.5 is flat) in a mastering panel, plus a gentle
+  harmonic stage that grows with each band's boost: clean until a knob nears its limit.
+- *Peak control:* Airwindows ClipOnly2 (it touches only samples that would clip), in place of the safety knee.
+- *Lanes:* every effect on a lane is a visible knob with on/off and an amount. Off by default: Hollow, the character
+  stage (Body, Fat, Space), the lane's transient knob. A dropped sample starts with all of them off.
+- *How:* port from Airwindows' MIT-licensed code (github.com/airwindows/airwindows at `6d87013e`,
+  `plugins/LinuxVST/src/<Name>/<Name>Proc.cpp`), keeping "Copyright (c) 2018 Chris Johnson" and the licence text.
+  Prove each port with a null test against the original code: same input, sample-identical output. Apply Airwindows'
+  floating-point dither once, at the end of the chain, not in every stage. Feed Colour a fixed reference level, so 20%
+  means the same colour whatever the master volume. Plugin notes: baconpaul/airwin2rack, `res/awpdoc/<Name>.txt`.
+- The research behind it (Airwindows, Disperser, Aphex Twin's mastering) is in the doc's Sound section and in the
+  entry "The sound engine (the user, 18 Dec, 12:26 and 12:29)" further down.
+
+**Open questions** (asked in the chat 18 Dec; ask again before the step that needs each):
+- Can the user make their own vibes (edit a recipe, save it as a new vibe)? Step 9.
+- Latch as the default for sequence keys? Step 8.
+- The levers' name and first eight (Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack)? Step 5.
+- What felt slow or missing in the modulation dock? Step 5.
+- Factory kits' saved Hollow (Rubber City lanes 2, 4, 7 and 13-16 start at 100%): keep it, now visible, or set it off?
+  Step 2.
+- A MaterialLab sound's own room (`place` -2, a convolved room): a knob like every other lane effect, off by default?
+  Step 2.
+
+**Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang and Xvfb are present; GitHub and the
+Ubuntu archive are reachable; the ALSA headers are missing.
+```
+git clone https://github.com/jaymakeschange-svg/NeoBeat neobeat && cd neobeat && git checkout neobeat-3.0
+git worktree add ../wt-batchcut batchcut-3.0 && git worktree add ../wt-midijaq midijaq
+apt-get update && apt-get install -y libasound2-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev \
+  libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+```
+JUCE is fetched by CMake (curl and WebKit are off in `CMakeLists.txt`). The engine is framework-free, so its tests
+build with g++ alone (for N1: `g++ -std=c++17 -O2 -I<tree> -I<tree>/Source`). pluginval: the Linux release from
+github.com/Tracktion/pluginval. Push with `git -c push.negotiate=true push`; mark docs-only commits `[skip ci]`. For
+step 9's tests on real sounds the user can connect `D:\01TxtSamplerSounds\Learner` (ask first).
 
 ## Handoff, 3 Dec - Batchcut: the learner port and the MATERIAL room (for the next chat)
 
@@ -38,6 +136,12 @@ changed since.
   - a sent child counts as kept;
   - KEYS is rebuilt on every send.
 - Loop and KEYS presets in house and techno: not asked yet.
+
+**New, 12 Dec:** the merge - MidiJaQ folded into Batchcut, a sampler, renamed at the end. Its structure is being
+decided first (next section). Nothing built.
+
+**New, 3 Dec:** ten plugin fixes, recorded in the next section with what the code does today and the questions
+they leave. *"Dont build anything"* - waiting on the user like the items above.
 
 **Open next** (from the to-do list the user asked for, 28 Nov; tables below):
 - MATERIAL's own player (`nsr::Material`: Strike, Render 8 hits, Send through) lacks the 16-band dense noise. It
@@ -100,6 +204,493 @@ changed since.
 - *Random steps do not improve on a fit.* Grow is a Gaussian step sized by the one-fifth rule plus five of the
   fit's own steps per child, and it climbs from elsewhere: tin can to PVC pipe, 11.4 to 2.6.
 - *Refits differ by JAX build:* with 0.12.1 the learner did not land on its recorded losses (path dependence).
+
+## NeoBeat: a layered interface - asked 17 Dec, *planned, nothing built*
+
+**Asked (the user, 17 Dec, 14:33):** *"Neobeat needs a new interface to be more accessible and easy to understand"* -
+modelled on samplers such as HALion and Falcon, built for layers of sound design, while staying a drum sequencer that
+also works as a "wave sequencer" (sequences stacked and mapped across the keyboard). Open the plugin, pick the room
+or browse presets; the chosen room opens with a readable side panel showing it as a layer. Fewer clicks than Falcon
+and HALion; right-click menus as now; simple preset saving; an Omnisphere-deep, tagged browser. Asked for a plan, and
+for examples and screenshots of plugins that match the architecture better.
+
+**The plan:** [NeoBeat: a layered interface plan](https://claude.ai/artifact/S7BTgFg6Bnfn4AX3rUup1Z) (a doc, 17 Dec):
+a preset as one level of layers (Drums, Layermax, Matrixxxer, Sampler) plus five whole-preset rooms (Key Map, FX, Mod,
+Jack, Mix); a start screen; a five-region window (top bar, layer panel, room, inspector, keyboard strip); sequence
+keys (fix N2); click budgets and right-click menus per object; one-click Save and the browser (fixes 7 and 8);
+references (Phase Plant, Stylus RMX, Groove Agent 5, Arcade, Omnisphere, Falcon, HALion, wavestate); five build
+phases at first; since 18 Dec, one release built in nine steps, each tested here (see below). Six questions at
+first; since 18 Dec they are asked in the chat and recorded in the doc's "Open questions" (15 there now).
+
+**Preset Design (the user, 18 Dec, 11:18):** *"Include a plan for something most plugins lack - an intelligent, creative
+randomiser feature that can analyze a folder of drums and oneshots and build presets around them. For example, like
+Stylus RMX, it can randomise pitch, sequence, and velocity 60x from a folder of 20 drum shots..."* - a "preset design"
+button on the start screen leading to a preset editor room; feed in a folder, NeoBeat analyses it, and *"you have 10 new
+presets that sound fresh and unique"*. Then: *"if the plugin asked what vibe you want like izotope mastering asks what you
+want when mastering a song ... jungle, eclectic, dark, industrial, metallic, alien, then wires itself to fx and pitches
+that deliver those moods, tagged and saved for you to further edit and play with."* Planned in the doc's new section
+"Preset Design: ten presets from a folder of your sounds": built on the shared analyser (`SoundAnalysis.h`), the learner
+and its kit chooser (`Learner.h`) and the chaos engine (`Chaos.h`); 60 candidates scored, the ten most different kept,
+all ten saved and tagged; a table of vibe recipes; references XO, Atlas 2 and Ozone 12's Master Assistant added. Phase 5
+of the build, about 12-18 hours; Jungle needs a new set of breakbeat patterns (the bank has none).
+
+**Answered in the doc by the user (seen 18 Dec):** the layer-panel question ticked (read as: left, with the inspector on
+the right); on one layer of each function at first: *"Test multilayers early, avoid waiting until later builds."* - so
+several layers of a kind moved to phase 2, straight after the frame (presets 3, sequences on keys 4, Preset Design 5).
+
+**Asked 18 Dec, 11:32 (the user), and what changed in the doc:**
+- *"When the preset designer is done analyzing and presents its 60 candidates, it shows a row of sequences that I can
+  play, rightclick to save, open it for further editing, or rate it."* - Preset Design now shows all 60 in a candidate
+  row: click to play; right-click Save, Open, Rate (1-5, as the browser), More like this, Delete. The ten that score
+  well and differ most go first, marked. Nothing saves until saved; open: whether the marked ten save by themselves.
+- *"The examples for moods i gave are just examples, add more to that list based on my interests. I would love an aeon
+  flux or drew nuemann inspired mood - named something else though that samples a sound in his style."* - eight vibes
+  added to the recipe table: Neojaque, Detroit, Latex, Liquid, City, Splinter, Floppy, and **Contact** (working name),
+  after Drew Neumann's Aeon Flux sound: two worlds that take turns, order and chaos, the chaotic one industrial with
+  found sounds as instruments (his interview on Art of the Title). Contact only processes the user's own sounds.
+- *"Ask the questions here from now on paste them in the chat"* - house rules updated; the doc keeps the list as a record.
+- *"review the plan as if you're a senior dev at a plugin company and tell me where there are weaknesses"* - eleven
+  points in the doc's "Review: where the plan is weak" (one release without checkpoints, no sound design yet, host
+  automation with layers, old presets and the .NJQ format, shared code copied in three branches with Chaos.h already
+  diverged, the unexplained DAW crash, CPU for layers, Preset Design's patterns, big folders, window size, click counts).
+- *"Instead of builing in phases, I want you build at once, testing every step yourself, and give me a final product."* -
+  the doc's "Building it: one release": seven steps (test tools, sound, frame, layers, presets, sequence keys, Preset
+  Design), each tested here (the existing tests, renders of every factory preset compared, pluginval, a thread-checked
+  stress test, screenshots), then one Windows build. About 50-70 hours before the sound work.
+- *"But before building, we need to talk about some sound processes that will happen under the hood so that the plugin
+  has it own tone and eq style that sounds unique out the gate"* - new doc section "Sound: to agree before building".
+  The talk is next; nothing is built.
+
+**Answered 18 Dec, 12:07 (the user), and recorded in the doc:**
+- Window: *"I don't want a plugin that size. It should start the same aize as neobeat and be resizable."* - it starts
+  at today's 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, fixed 16:10); no fit-to-screen. Proposed: a saved
+  project reopens at the size it was left at (today the editor always opens at 1440 x 900).
+- Preset Design: the ten best are marked and first in the row only, never saved by themselves. The Neumann vibe is
+  **Flux** and *"allow it to switch yes"* - it switches between order and chaos (in the chain, from a key or from a
+  lever). All fourteen vibes stay and two can be combined. Tempo: each vibe suggests one; the user can set their own or
+  follow Ableton. Batchcut: *"save the code for it, but dont implement it now"* - Preset Design's code goes in the
+  shared folder; Batchcut gets no Preset Design in this release.
+- The keyboard strip replaces the modulation dock, and *"in this new version, improve the functionality and
+  responsiveness of the modulation dock"* - a Mod room step. Found in the code: each voice applies modulation every 32
+  samples (`Engine.h`, `applyMod()`), with Tone, Drive, pan and level jumping to each value unsmoothed; the shell
+  redraws at 30 Hz; dragging a mod tile onto a knob already routes it (`Knob::isInterestedInDragSource`).
+- One Shot inside the Drums layer, and the key map split into a Sampler layer plus the Key Map room: yes.
+- Sequence keys: *"On the bar, meaning wherever the bar is in ableton, is where the sequence starts. Transpose is an
+  option, starts auto on"* - start on Ableton's next bar line; transpose on by default. Latch as the default is taken
+  from N2 ("press a key anywhere and it plays continuously"), to confirm.
+- Shared code in one place first: yes. Screenshots and clips after each step: yes, *"if needed, lets start a new
+  session to maximize efficiency"*.
+- Automation: eight controls, *"instead of calling them macros, use another term thats simple and design them so they
+  they feel common sense"* - named **levers**: at the left end of the keyboard strip, where a keyboard's wheels sit;
+  each named for what it moves (a new preset starts with Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack, each on
+  every lane); touching one lights what it moves; right-click any control > Put on a lever; Ableton sees Lever 1-8;
+  today's lane parameters stay for the first Drums layer so old automation keeps working.
+- *"Material doesn't need to be in this, Stereoroom yes. Skins... forget about them for now"* - the Stereoroom is in,
+  as a room of its own (the November decision that it is its own room), not a page of Mix.
+- Sound: *"Anything that plays out of neobeat is shaped slightly by its own character, which we will design shortly."*
+- The build is now nine steps: groundwork (shared code, test tools), sound, frame, layers, Mod room and levers,
+  Stereoroom, presets (the .NJQ format versioned once, after the steps that change it), sequence keys, Preset Design.
+  About 60-95 hours before the sound work.
+- Still open, asked in the chat: making your own vibes; Latch by default; the levers' name and first eight; what felt
+  slow or missing in the modulation dock.
+
+**The sound engine (the user, 18 Dec, 12:26 and 12:29), and what the research found:**
+- *"The sound engine will be based heavily on a few Airwindows effects that sound great. Hollow is not an automatic
+  on. Its a knob on a lane that is off by default. You will research how airwindows works"*
+- *"Airwindows busscolors4 ... Auto on in the signal chain (moderately, just enough to add coloration so 20% of its full
+  wetness, on auto. there is a panel in the plugin next to master volume that has different tone modes steel, tube,
+  punch, Halo, lush, and dark."*
+- *"RiverFlux modeled bus compressor set on forward mode at 50% you will determine this without a test."*
+- *"a mastering panel with a small eq set of knobs with character based on Airwindows stonefire that bring rich
+  harmonics to the sound without audible distortion, unless the knobs are pushed to their limit."*
+- *"Airwindows also has a transient designer, this is very important. Neobeat transients must be punchy and clear, with
+  detail around them out the gate. Examine the mastering process of aphex twins albums and youll see what I mean. Also
+  add a dispersor algorithm for transient shaping, thats editable inside the chain and auto off"*
+- The chain, as drawn in the doc's Sound section: lanes (Hollow off by default) > kit bus > Colour (BussColors4, 20%
+  wet, tone panel by Master) > bus compressor (forward mode, 50%) > transient designer (Airwindows Point, on, with a
+  ceiling) > disperser (all-pass stack, off, edited in the chain) > mastering EQ (Stonefire + a harmonic stage tied to
+  each band's boost) > master volume > peak control.
+- Airwindows (source read 18 Dec from github.com/airwindows/airwindows, MIT licence, "Copyright (c) 2018 Chris
+  Johnson"; 540 plugins, last commit 12 Dec 2026; docs from baconpaul/airwin2rack `res/awpdoc`, 545 files): per-sample
+  double-precision loops; `overallscale` = sample rate / 44.1k; denormal guard with `fpd` noise; 32-bit floating-point
+  dither at every plugin's output (NeoBeat applies it once, at the end of the chain). Ports keep his notice and are
+  checked by null test against the original code.
+- BussColors4: Color, Input Trim and Output Trim (+-18 dB), Dry/Wet. Eight consoles, named in the code's comments:
+  Dark (Focusrite), Rock (SSL), Lush (Neve), Vibe (Elation), Holo (Precision 8), Punch (API), Steel (Calibre), Tube
+  (Manley). sin() pre-saturation; a slow level follower and a short 'sag' average shift the coefficients of a 34-tap
+  convolution (taps scaled by sample rate, up to 4.5x). The user's list leaves out Rock and Vibe and spells Holo "Halo".
+- Point: Input Trim, Point (-1 to 1, 0 = dry), Reaction Speed; the gain is the ratio of a fast and a slow envelope
+  follower; no gain limit of its own, so NeoBeat's version gets a ceiling.
+- Stonefire: Air, Fire, Stone (0.5 = unity) and Range; Air3's predictive filter splits the top, a Kalman filter the
+  bottom; no saturation of its own.
+- Disperser: Kilohearts documents Disperser as a stack of all-pass filters (Amount = order, Frequency, Pinch = Q) with a
+  flat frequency response; NeoBeat's is built from standard all-pass sections.
+- RiverFlux: not an Airwindows plugin and not found on the web; asked. If it is NeoBeat's own: feed-forward, 50% wet,
+  built on Airwindows Logical4 (a classic 2-buss compressor). Peak control candidate: Airwindows ClipOnly2 (touches only
+  samples that clip).
+- Aphex Twin: Syro mastered by Mandy Parnell (Black Saloon); he cut 12-inch records at The Exchange; her notes on sharp
+  snares and vinyl, and stereo bass partly mono. Dynamic Range Database: Syro DR6 (tracks DR3-DR13), Collapse EP DR6,
+  Richard D. James Album DR7.
+- Estimate: the sound engine about 17-27 hours; the whole build about 77-122 hours.
+
+**Answered 18 Dec, 12:51 (the user):** *"Forget riverflux, just use the compressor from airwindows but the most relevant
+one for the job"* - Logical4 at 50% wet (made for the 2-buss; transparent below 2:1). *"Tone can keep all modes"* - all
+eight. *"Any fx on a lane need to be knobbed so I can turn it on or off and control the amount. This leads to the
+problem of sounds having a fx which i cant see or control."* - and for the character stage: *"same answer, and it
+should be off by default"*. The transient designer: *"As a knob on each lane"* (as well as on the mix). Peak control:
+*"airwindows"* - ClipOnly2. *"Start the preparation to migrate this to a fresh chat where the build will be initiated
+from"* - the handoff at the top of this file.
+
+**Renamed (the user, 18 Dec, 11:10):** the plan's Keys room is **Key Map**, its name in NeoBeat today - *"Lets change
+the name to not confuse it, because it sounds as if its meant for something more in the realm of midijaq."* KEYS stays
+the name of Batchcut's instrument room (Tuned, Resonator, Chops; .NJQi), which is closer to the plan's Sampler layer.
+Changed in the plan's text and both drawings.
+
+## NeoBeat fixes - asked 16 and 17 Dec, *found and tested, nothing built*
+
+### N1. A filter and a reverb on lanes with every effect off (tested 17 Dec)
+
+**Asked (the user, 16 Dec, 11:50):** *"some presets open with a wierd reverb that I cant figure out how to remove."*
+
+**Found (`neobeat-3.0` at `85da45d`):** NeoBeat has three rooms built into its sounds that no control reaches. Each lane's
+settings (`nb::PadSettings`, `Engine.h`) carry `place`, `space`, `body`, `fat` and `character`, but the plugin never
+sets them (`readParameters` and `padSettingsNow`, `PluginProcessor.cpp`), so every lane plays its sound's defaults:
+1. **MaterialLab sounds go through a convolved room.** Clank, Tube Clank, Hollow Pan, Tin Can, PVC Pipe, Bucket,
+   Basketball and their variations default to MaterialLab place 1, "calibrated" (`Library.h`, `MaterialSpace.h`): a
+   6 m room, RT60 1.4 s, 30% wet, on a shared bus. Basketball, Basketball soft and Hollow Pan bigger take place 2,
+   "close and dry" (12% wet). The stock kit "MaterialLab" has these on 14 of its 16 lanes; any lane given a
+   MaterialLab sound gets the same.
+2. **Every other sound, your own samples included, gets NeoBeat's short room** (early reflections, `ls::EarlyReflections`)
+   at the sound's default Space: 0.2 to 0.3 for stock sounds, 0.2 for samples (`Engine.h`). The Space macro has no
+   knob.
+3. **Some voice patches carry a room of their own** (`roomLevel = 0.22` in `PatchData.h`).
+
+Pattern presets choose no kit, so the room comes with the lanes' sounds, not with the pattern. A visible effect can
+also add a tail (Bounce Delay's SPACE page and its ROOM knob, a Matrixxxer One Shot cell, a BANDS send), but those
+have controls.
+
+**Proposed:** a ROOM control per lane: Off, NeoBeat's short room with its amount, or one of the eight MaterialLab
+places (mono and dry, calibrated, close and dry, far away, small room, large hall, narrow, hyper-wide). It is saved
+with the project and in the .NJQ (`Njq.h`, shared by all three plugins), so a preset opens as it was saved.
+*Open:* should a new lane start dry, or with its sound's own room as now? And which presets did it happen on (to
+check against case 1 or 2)?
+
+**Asked again, in detail (the user, 17 Dec, 10:06):** *"Some presets open with a weird filter or reverby sound on them
+for no apparent reason, even when the FX is completely off. For example, I put a raw kick sample into the plugin and
+it sounded completely washed out and filtered when played in the plugin."* - and: test it.
+
+**Tested 17 Dec** (`tools`-style harness outside the repository, `/home/claude/nbtest/kick_test.cpp`, built against
+`neobeat-3.0` at `85da45d`'s engine headers; analysis `compare.py`). A raw kick is put on a lane exactly as the plugin
+does after a drop (`setPadSample`, then `matchLevel`), the lane's other knobs left as the stock kit set them, every
+effect off (no Bounce, Friction, BANDS, Matrixxxer, Jack), and rendered through the engine's output (lane, master,
+kit-bus glue, safety knee). Two test kicks at 44.1 kHz in a 48 kHz session: a soft one and a hard one with a bright
+beater click. Band changes are at equal energy, so they show the balance, not the level. The hard kick:
+
+| Render | Attack (crest) | Rings to -60 dB | After the kick ends | 250-500 Hz | 1-2 kHz | 8-16 kHz | above 16 kHz |
+|---|---|---|---|---|---|---|---|
+| The kick itself | 13.8 dB | 0.60 s | nothing | | | | |
+| Lane 1, as dropped | 11.3 dB | 0.66 s | a tail at -44 dB | +3.8 dB | -0.9 dB | -3.5 dB | -5.4 dB |
+| **Lane 2, as dropped (Hollow 100%)** | **8.7 dB** | 0.63 s | a tail at -54 dB | **+12.4 dB** | **+10.5 dB** | **-11.4 dB** | **-31.1 dB** |
+| Lane 1, character stage off | 12.5 dB | 0.60 s | nothing | -0.2 dB | -0.1 dB | -2.4 dB | -4.3 dB |
+| Lane 1, character stage and glue off | 13.1 dB | 0.60 s | nothing | +0.1 dB | 0.0 dB | -2.1 dB | -4.0 dB |
+
+One stage off at a time, on lane 1: the body (below) makes the 250-500 Hz bump and the ring (without it the tail
+falls to -86 dB); the fat drive takes 1.7 dB off the attack; the short room changes almost nothing on a kick (it is
+high-passed at 240 Hz); the glue takes about 0.4 dB off the attack.
+
+**The causes, in order of how much they change a raw sample:**
+1. **A dropped sample keeps the lane's Hollow.** `setPadSample` changes the sound and nothing else, so a sample takes
+   over whatever Hollow the stock sound had. The stock "Rubber City" kit (whose lanes are the parameter defaults)
+   starts lanes 2, 4, 7, 13, 14, 15 and 16 at **Hollow 100%**: their Round 6 sounds default to it (`defaultHollow =
+   1.0`, `Library.h`). At 100% the dry sample is silent and all of it goes through the sample hollow chain
+   (`Engine.h`: resonators at 130.8 Hz with feedback 0.82, inversion, and a low-pass sweeping from 10 kHz down to 3
+   kHz). That is the "completely washed out and filtered" kick: lane 2 in the table. The HOLLOW knob in the lane
+   inspector removes it, but nothing shows it is on when a sample arrives, and a preset saved from NeoBeat keeps it.
+2. **A character stage on every lane, with no control.** For a sample: Body 0.35 (a resonant body tuned to 130.8 Hz,
+   ringing 0.25 s, spread in stereo), Fat 0.35 (the mid driven into a clipper, past the first 2 ms), Space 0.2 (the
+   short room). It is NeoBeat's voicing for its stock sounds (the depth and fatness asked for after build 1), applied
+   to samples too. On a kick: boxy at 250-500 Hz, a ring after the kick ends (the "reverby" part), a flatter attack,
+   duller highs.
+3. **The master glue:** compression and saturation on the whole kit (`KitBus`, amount 0.4), no control. Small.
+4. **Sample-rate conversion by linear interpolation** (`renderSample`, `Sources.h`): a 44.1 kHz sample in a 48 kHz
+   project loses about 2 dB at 8-16 kHz and 4 dB above 16 kHz, even on a clean lane. A 48 kHz sample loses nothing.
+5. **MaterialLab sounds' convolved room** (above, case 1) - for the stock MaterialLab sounds, not samples.
+
+**Proposed fixes (not built):** a dropped sample resets its lane to neutral (Hollow 0, Tone 0, Drive 0, Decay x1,
+Evolve as is); the character stage off for samples unless asked for, with BODY, FAT and SPACE knobs per lane (or one
+CHARACTER switch) saved in the project and the .NJQ; a ROOM control (above); the glue as a master knob; a band-limited
+resampler for samples whose rate differs from the session's. *Open:* raw samples raw by default - yes? And knobs for
+the character stage, or a single on/off?
+
+### N2. A key that starts the drum sequence and keeps it playing - asked 17 Dec, *proposed, open question*
+
+**Asked (the user, 17 Dec, 10:26):** *"I would like layermaxx to include a setting that allows me to map the drum
+sequence as to press a key anywhere and it plays continuously. currently, it seems that this setting isnt
+selectable."*
+
+**What exists (`neobeat-3.0` at `85da45d`):**
+- *The HOST / KEY / PADS switch* above the sequencer (`mode`; `Workstation.h`). In KEY, a held key from C3 (note 60)
+  up plays the whole drum sequence, transposed by the key, from its start (or at the host's position while the host
+  plays), and it stops when the last key is let go. Keys below C3 still play single lanes. The switch does set the
+  mode (`setParam` converts the choice correctly).
+- *The KEY MAP room.* A zone can play "A Layermax pattern (while held)" (`ZoneSource::GridPattern`): a key in the
+  zone starts that Layermax pattern, and its release stops it. No zone can play the drum sequence.
+- *Layermax itself* has no key setting; PLAY runs its current pattern.
+- So nothing keeps playing once the key is let go, and no setting makes every key start it.
+
+**Proposed:** a KEY START setting in Layermax - Off, Held (plays while a key is down) or Latch (a key starts it and it
+keeps playing until a key is pressed again, or the transport stops); what it starts - the drum sequence, the current
+Layermax pattern, or both in step; which keys - every key, or a range; and transpose by the key, on or off (on, a
+drum sequence shifts every lane's pitch). *Open:* which sequence; latch or held; transposed or not; whether it starts
+at once from step 1 or on the next beat in time with Ableton; and what stops it.
+
+## The merge: Batchcut absorbs MidiJaQ - asked 12 Dec, *structure being decided, nothing built*
+
+**Asked (the user, 12 Dec, 10:01-10:52):** *"Batchcut needs a complete makeover"* - *"compact midijaq into batchcut and
+make it one cohesive plugin instead of two, then rename batchcut but only at the very end. Batchcut keeps all its
+features and absorbs midijaqs as well. It also becomes a sampler plugin."* Then: *"Lets first decide how the plugin
+should be restructured."* This replaces the November plan in which MidiJaQ inherited CUT, LOOPS and KEYS and stayed a
+plugin of its own.
+
+**What the two plugins have today** (`batchcut-3.0` at `4c3a4ba`, `midijaq` at `c64f312`):
+
+| | Batchcut | MidiJaQ |
+|---|---|---|
+| Rooms | Cut, Kit, Loops, Keys, Material | CUT, LOOPS, KEYS, MAP, MOD, JACK, STEREOROOM |
+| CUT | the full one: drawable spectrogram, Detect / Events / Layers / Export, and **FOLDERS as a fifth tab inside CUT's side panel** | a lighter CUT of its own: files in, detector, pool (`CutRoom.h` says the spectrogram "belongs to Batchcut") |
+| LOOPS, KEYS | shared code (`neobeat/shared/rooms`) | the same shared code |
+| Only here | KIT (kits and patterns, .NJQ for NeoBeat), MATERIAL (fitting, breeding), recording its input | MAP (one grid for loops and keys), MOD (the Orb: eight corners, a stack of four live effects per part), JACK (IDM Jack, ROLL), STEREOROOM (placement, RoomVerb depth, BassMono), the knob randomiser |
+| Plays | one room's sound at a time | **four parts at once**, each with its own instrument, effect stack, place in the Stereoroom and MIDI channel |
+| In Ableton | **an audio effect** (`IS_SYNTH FALSE`) with an audio input, which is how it records the track | **an instrument** (`IS_SYNTH TRUE`), no audio input |
+| Under the hood, unused by the interface | | the old line engine: JAQ, DIALECT and TRAFFIC, a 128-slot song of four lines with a chord track (`Session.h`, `Jaq.h`), still compiled in though its Sting-style interface was dropped in November |
+
+MidiJaQ's own code is about 6,000 lines (`Source/app`, `Source/core`); everything else it uses is the shared tree
+Batchcut already carries.
+
+**Proposed structure (Claude, 12 Dec, for the user to decide):** nine rooms in the order sounds travel, in three
+groups shown on one row, so every room stays one click away:
+
+| Group | Rooms | What happens there |
+|---|---|---|
+| SOUNDS | CUT, MATERIAL | sounds come in: cut from recordings (Batchcut's full CUT; MidiJaQ's lighter one retired), or fitted and bred. Both fill the one pool |
+| INSTRUMENTS | KIT, LOOPS, KEYS | the pool becomes something playable: a kit with its pattern (.NJQ for NeoBeat, .NJQi), loops of chops, a sampler across the keys |
+| PLAY | MAP, MOD, JACK, STEREOROOM | how the instruments play together in the DAW: sequenced, modulated, seized, placed |
+
+Across the top, in every room: the console (opens the preset window, standard 7), tempo and swing, undo and redo, and
+a settings button. Settings holds FOLDERS, moved out of CUT's side panel (which may be why folders were missed, fix 3).
+
+Alternatives: the nine rooms in one undivided row; two halves, MAKE (CUT, MATERIAL, KIT, LOOPS, KEYS) and PLAY (MAP,
+MOD, JACK, STEREOROOM), which keeps the old Batchcut and MidiJaQ split inside one window; or groups as tabs with
+their rooms under them (one more click per room).
+
+**Superseded the same morning by the user's own structure (10:56):** *"Upon opening, there should be a blank screen and
+options to use each room dedicated to a specific function. Kit (lite version of neobeat), Loops, Material lab, Keys,
+Sampler, Etc. When you select an option, the interface shows the room, allows you to import a sample, and on the right
+hand corner, the tab is shown as a layer, and you can add more layers of different functions as you like. Polish this
+idea."*
+
+**Polished (Claude, 12 Dec, for the user to settle):**
+- *The start screen.* Blank but for one tile per function, each with a line on what it is for: KIT (a lite NeoBeat:
+  lanes, a kit, an editable pattern, .NJQ out), LOOPS, KEYS, SAMPLER, MATERIAL LAB, and CUT (a recording into
+  one-shots - Batchcut's original job, still a start of its own). Above them the console, so a saved preset opens
+  from the first screen too. A file dropped on a tile starts that function with it.
+- *A layer is one function with its own sounds.* Choosing a tile makes layer 1 and shows its room, with one import
+  well that is the same in every room (drop or browse, opening in the chosen default folder, fix 3). A long recording
+  dropped in goes through CUT first and comes back as sounds.
+- *The layer stack, top right.* One card per layer: its function, its sound's name, mute, solo, level. Click a card
+  to show that layer's room; drag to reorder; right-click to duplicate, rename, delete, or save the layer on its own
+  (.NJQi; KIT also .NJQ for NeoBeat - fixes 9 and 10). **+ Layer** opens the same tiles small. Several layers of one
+  function are allowed (two KEYS layers, say).
+- *Layers play together.* All layers answer the same keys by default - a stack, as in Omnisphere's layers or an
+  Ableton rack. Each can be narrowed to a key range, a velocity range or a MIDI channel, which gives splits and
+  separate parts. This is MidiJaQ's four parts generalised (decision 2 below).
+- *Rooms that act on the whole stack are not layers.* MAP (sequence the layers together), MOD (the Orb), JACK
+  (seize every layer) and STEREOROOM (every layer, and every chop, as a node) sit under the stack as ALL LAYERS, each
+  opening as a room like the layers do.
+- *What is saved.* The whole stack - layers, their sounds and the ALL LAYERS rooms - is the plugin's preset, opened
+  and browsed from the console (standards 7 and 8). A layer alone saves and loads as above.
+
+**Open on the polish:** how many layers at most (MidiJaQ plays four parts; each layer costs voices and CPU); how
+SAMPLER differs from KEYS (proposed: KEYS builds an instrument from many pool sounds by itself, as now; SAMPLER is the
+hands-on one - one sound or a hand-made multisample, with zones, loop points, envelopes and a filter); whether all
+layers draw on one shared pool (as today) or each keeps its own sounds; whether MATERIAL LAB as a layer also plays
+its material from the keys (a physical-model instrument) as well as fitting and breeding.
+
+**Decisions the structure needs:**
+1. *Instrument or effect.* A sampler belongs in Ableton's instrument slot, as MidiJaQ is. Batchcut is an audio
+   effect today because it records the track it sits on. As an instrument it can still record, from a sidechain
+   input picked in Ableton. Or one codebase builds two plugins, an instrument and an effect.
+2. *What plays from MIDI.* MidiJaQ's four parts (each its own instrument, effects, place and MIDI channel) extended
+   to every instrument room, so a part can hold a kit, a loop or a keys instrument - or one instrument at a time, as
+   Batchcut plays now.
+3. *The old line engine.* Kept as a MAP mode, or left behind with MidiJaQ.
+4. *Sampler scope* (asked 12 Dec, open): one sample across the keys (as Simpler), or zones, velocity layers and round
+   robins (as Kontakt or EXS); loop points, envelopes and a filter per sound. KEYS is the room it grows from: today
+   Tuned, Resonator and Chops modes, sustain As recorded, Loop or Hold.
+
+**Also open from 12 Dec:** MidiJaQ's mini edition; the standalone app alongside the VST3; the `midijaq` branch after
+the merge; whether the ten plugin fixes of 3 Dec join the merge plan. **Rename:** at the very end.
+
+## Plugin fixes - asked 3 Dec, *proposed, nothing built*
+
+**Asked (the user, 3 Dec, 07:22):** *"Dont build anything, new items"* - ten fixes, numbered here in the order given.
+Batchcut's come first. Four are to become standards for every plugin, existing and future. What the code does today
+is read from `batchcut-3.0` at `4c3a4ba` and `neobeat-3.0` at `85da45d`.
+
+**The four standards:**
+
+| Standard | First in | Status |
+|---|---|---|
+| Automatic file numbering (1) | Batchcut, every room | proposed |
+| Default folders chosen in settings (3) | Batchcut | proposed, open question |
+| A preset window, not a dropdown, opened from the console (7) | NeoBeat | proposed, open question |
+| Hover audition with room to move, that cannot crash the host (8) | NeoBeat | proposed |
+
+### 1. Automatic file numbering - Batchcut, every room; then every plugin
+
+*Asked:* saving under a name that is already taken adds 01, 02, 03 instead, to save time and so that a saved file
+cannot be overwritten by accident.
+
+*Today:* KIT's, LOOPS' and KEYS' save dialogs open on the plain name and ask before overwriting. Where Batchcut
+already avoids overwriting, it numbers three ways: LOOPS presets and MATERIAL's WAVs as `name (2)`, LOOPS' WAVs as
+`name2`.
+
+*Proposed:* one rule in a shared header, used by every save: a taken name becomes the next free number, both as the
+name the dialog opens on and when a taken name is chosen in the dialog. The three existing forms change to it.
+
+*Open:* the exact form - the first save keeps its name, the second is `name 01`, then `name 02`? Is overwriting ever
+wanted (saving over the preset that is loaded)?
+
+### 2. Clear and Clear all in LOOPS and KEYS - Batchcut
+
+*Asked:* the left panel's Clear and Clear all, today only in CUT and KIT, in LOOPS and KEYS too.
+
+*Today:* CUT's file list has Remove and Clear all; KIT's pool has Clear all. LOOPS and KEYS each have a "Clear all",
+but it empties the layers or the instrument, not the left list. Their left lists are not lists of their own: they
+show the shared pool, grouped (Everything, by file, by family).
+
+*So:* Clear all there empties the same pool KIT shows (as KIT's does), and Clear takes the selected group's sounds out
+of it. The existing buttons would be renamed so two "Clear all" never sit in one room (for example "Clear layers"
+and "Clear zones", as KIT has "Clear lanes"). *Open:* is reaching the shared pool from LOOPS and KEYS what is wanted?
+
+### 3. Default folders - Batchcut; then every plugin
+
+*Asked:* Batchcut "still automatically goes to its own preselected folder when saving and [loading] presets across
+all rooms", which the user had asked to stop. Wanted: an option in settings to choose the default folders, so a
+save or load does not mean scrolling through the drive each time.
+
+*Today:* Batchcut has a FOLDERS tab (the shared panel, `FoldersUi.h`, one settings file for all three plugins) with
+four assigned folders: WAV, MIDI, .NJQ, .NJQi. KIT's, LOOPS' and KEYS' save dialogs open in them. It does not reach:
+- *Loading and importing.* No assigned folder: CUT's Add files and Add folder always open in Music; the other rooms'
+  imports open where the last import was.
+- *MATERIAL.* Material files always go to `Documents/Marbelite/Materials`; its Folder button opens Documents.
+- *LOOPS presets* (`.njqloop`): always `<.NJQ folder>/Loops`, with no dialog.
+- *CUT's one-shot export:* a folder of its own, kept per project.
+- **A defect found while reading:** KEYS' preset bar lists `.njqi` files from the **.NJQ** folder, but KEYS saves them
+  to the **.NJQi** folder (`KeysRoomUi.cpp`). Saved instruments do not show in KEYS' preset bar unless the two
+  folders are the same.
+
+*Proposed:* the FOLDERS panel covers every kind of file Batchcut saves or opens, MATERIAL's files and LOOPS presets
+included, and every save and open dialog starts in its kind's folder. Nothing opens in a fixed folder. The panel is
+shared, so NeoBeat and MidiJaQ get it through the same header.
+
+*Open:* which save or load went to the wrong place - was the FOLDERS tab used, or was it one of the gaps above? Should
+opening a kind of file use the same folder as saving it, or a folder of its own?
+
+### 4. Make and edit sequences in KIT - Batchcut
+
+*Asked:* KIT's sequences cannot be edited, so NeoBeat presets made there must use the stock ones. Wanted: make new
+sequences and edit existing ones by hand.
+
+*Today:* KIT plays and saves one of the 144 built-in patterns (`PatternBank.h`, read only), picked in a dropdown with
+< and >. KIT has no step grid; LOOPS has a layer grid of its own.
+
+*Open:* how far the editor goes - steps on and off per lane, or also velocity, accents, rolls and nudge as in
+NeoBeat's sequencer? How many bars? Is an edited sequence kept only inside the .NJQ it is saved with, or also as a
+user pattern in KIT's list?
+
+### 5. Send to MATERIAL from CUT and KIT - Batchcut
+
+*Asked:* CUT's right-click on a slice offers Send to MATERIAL beside the export; KIT offers it for single hits.
+
+*Today:* CUT's slice menu (`Display.cpp`) has Play, Export it, Delete, Find more like this, Back to the detected end,
+and Export its group. KIT's pool and lane menus have no send. MATERIAL fits a pool sound only by picking it in its own
+list and pressing Fit.
+
+*Proposed:* Send to MATERIAL in CUT's slice menu and in KIT's pool and lane menus (a lane sends the sound it holds).
+What is sent lands in MATERIAL's new left panel (6).
+
+### 6. MATERIAL's left panel holds sounds waiting to be fitted - Batchcut
+
+*Asked:* a place on the left where samples sit before they are analysed, as in CUT. For example: right-click a snare
+in KIT, send it to MATERIAL, it appears in the left panel; click it, it is processed, and breeding goes on from it.
+
+*Today:* MATERIAL's left column is a folder's list of material files, with Folder and < >. A sound is fitted by
+dropping a file on the room, or by picking a pool sound and pressing Fit.
+
+*Proposed:* the left panel lists the sounds sent or dropped there, as CUT lists files (with Remove and Clear all).
+Clicking one fits it (four fits, as now) and loads the closest, ready for Wander, Grow and Scratch. *Open:* where the
+list of material files goes - a second part of the same panel, or behind a tab?
+
+### 7. NeoBeat's preset window - NeoBeat now; then every plugin
+
+*Asked:* *"an omnisphere style preset menu with genres and hashtags"*. What was built on 27 Nov (the preset bar) is a
+dropdown that shows only the stock patterns, with no genres and no hashtags.
+- The KIT / FILE button goes. The console in the header (preset name, BPM, swing) becomes clickable and opens a clean
+  window - *"NOT A DROPDOWN"*.
+- In it, the presets can be ordered alphabetically, by genre, by BPM, by user or stock.
+- The pattern preset menu stays in the KIT room's top left, but opens as a small window, with hover audition.
+- The kit menu in the KIT room (top, right of centre) goes: it is not used, and the console's window replaces it.
+
+*Today (`neobeat-3.0`):* the console is the header's `lcd` (`Shell.cpp`). KIT / FILE (`kitMenu`) holds My sequences,
+Load, Save as, Make this a default sequence, Start with the stock pattern again, Preset folder, Import a folder of
+samples, Export the pattern as WAV and MIDI, and MIDI out. The kit menu is `kitBox` in `KitRoom.cpp` ("KIT | name",
+the stock kits). Stock patterns already carry a family that can serve as their genre: Swingbeat, Hard Swing, Go-Go
+Bounce, Triplet Roll, Metal Silk, House, Techno. A .NJQ file carries a name, an author and a tempo, but no genre and
+no tags; adding them changes `Njq.h`, which all three plugins share.
+
+*Open:* where KIT / FILE's other items go once the button is gone (import a folder, export WAV and MIDI, the default
+sequence, the preset folder - and MIDI out, which the November decisions dropped); how a user preset gets its genre
+and hashtags - typed when saving, edited in the window, or both; and whether the stock kits are listed in the
+console's window, since it replaces the kit menu.
+
+### 8. Hover audition: room to move, and no crash - NeoBeat now; then every plugin
+
+*Asked:* auditioning presets crashed the DAW once: the plugin could not switch presets as fast as the mouse moved
+over them. Both new windows need enough space to move around in without auditioning by accident.
+
+*Today:* the preset bar's list (`PresetBar.cpp`, `hoverRow`) loads a preset the moment the mouse enters its row, with
+no delay, so a sweep across the list loads every row it crosses. Each pattern load also sends tempo and swing to
+the host as parameter changes (`setValueNotifyingHost`) and restarts the audition transport. The pattern itself
+changes without locks. The crash's cause is not proven without the host's crash report.
+
+*Proposed, with the spacing:* audition only once the mouse rests on a row (about a quarter of a second); only the
+latest hover is ever loaded, never a queue of them; while browsing, tempo and swing change without telling the host,
+and are sent once on a click. Before any build, a host test that sweeps the list as fast as mouse moves arrive.
+
+*Open:* is the host's crash report from that time still there? It would name the thread that crashed.
+
+### 9. LOOPS saves as .NJQi - Batchcut (MidiJaQ opens both)
+
+*Asked:* LOOPS saves in .NJQi, so loops can be told apart in MidiJaQ. As .NJQ they mix in with NeoBeat's presets,
+melodic loops included, though .NJQi exists to prevent exactly that. MidiJaQ goes on opening both .NJQ and .NJQi.
+(The request's "njqiz1" is read as .NJQi.)
+
+*Today:* LOOPS' .NJQ button writes a NeoBeat file (up to 16 chops as lanes, the loop as a pattern) to the .NJQ folder;
+its own presets are `.njqloop`. An .NJQi (`NjqInstrument.h`) holds an instrument only: sounds on keys (tuned,
+resonator or chops mode) and how they play. It has no pattern.
+
+*So:* a loop in an .NJQi needs its pattern added to the file (a second part in the same zip), and MidiJaQ taught to
+read it. *Open:* does LOOPS keep a .NJQ button for NeoBeat beside the new .NJQi? In MidiJaQ, does a loop .NJQi open in
+LOOPS (the pattern plays its chops), in KEYS (the chops on keys), or both?
+
+### 10. KIT saves as .NJQi as well - Batchcut
+
+*Asked:* Save .NJQi next to Save .NJQ in KIT. Some KIT patterns would make good instruments, and both formats make
+Batchcut a more flexible preset maker for NeoBeat and MidiJaQ.
+
+*Open:* what the instrument plays in MidiJaQ - each lane's sound on a key of its own (as KEYS' Chops mode), the whole
+pattern started from a key and transposed by it, or both? The answer decides the same pattern part as 9.
 
 ## New this session
 
@@ -236,7 +827,11 @@ accumulate.
 | Interiority (anti-externalisation) | proposed | see above |
 | Detector-driven placement | proposed | see above |
 | Drag and drop | **unaudited** | may carry the same four bugs MidiJaQ had — see HANDOFF §5 |
-| Preset bar (arrows, hover audition) | **built 27 Nov** | replaces the pattern dropdown; the shared bar gained an item mode for NeoBeat's built-in patterns |
+| Preset bar (arrows, hover audition) | **built 27 Nov** | replaces the pattern dropdown; the shared bar gained an item mode for NeoBeat's built-in patterns. **Not what was asked (3 Dec):** to be replaced by the preset window below |
+| Preset window from the console (Omnisphere-style: genre, hashtags, BPM, user or stock) | proposed, open question | Plugin fixes 7: KIT / FILE and the KIT room's kit menu go; the pattern menu becomes a small window |
+| A filter and a reverb on lanes with every effect off | tested, proposed | NeoBeat fixes N1: a dropped sample keeps the lane's Hollow (100% on 7 stock lanes); a character stage (body, fat, room) on every lane with no control; MaterialLab sounds' 1.4 s room |
+| A key that starts the drum sequence and keeps it playing (Layermax) | proposed, open question | NeoBeat fixes N2: today KEY mode plays the sequence only from C3 up and only while held; the key map plays Layermax patterns while held |
+| Hover audition: room to move, no crash | proposed | Plugin fixes 8: crashed the DAW once; hover loads every row crossed today |
 | MATERIAL engine | available | `nsr::Material` now in the shared tree; no UI in NeoBeat yet |
 | Orb | deferred | from stage 2 |
 | Bounce Delay smoothing | proposed | |
@@ -259,12 +854,16 @@ accumulate.
 | Eight heads on one buffer | proposed | LOOPS mode — eight simultaneous windows onto one recording, each a Stereoroom node |
 | Record a take, then point at it | proposed | `recordingsDir()` already exists |
 | MATERIAL engine | available | as above |
+| Opens .NJQi loops and KIT instruments | open question | Plugin fixes 9 and 10: what a loop or a kit pattern in an .NJQi opens as |
 | MIDI file export | specced | yes. **Baked timing** - swing written into the note positions, so it keeps its feel when dropped into Ableton. Straight-grid export not built unless asked for later |
 
 ## Shared / both
 
 | Feature | Status | Note |
 |---|---|---|
+| Automatic file numbering | proposed | **standard for every plugin**; Batchcut first, every room. Plugin fixes 1 |
+| Default folders for saving and loading, in settings | proposed, open question | **standard for every plugin**; Batchcut first. Extends the shared FOLDERS panel. Plugin fixes 3 |
+| Preset window opened from the console, with hover audition that cannot crash the host | proposed | **standard for every plugin**; NeoBeat first. Plugin fixes 7 and 8 |
 | Groove bus | proposed | one swing map read by both plugins — timing plane separate from timbre plane |
 | Theme layer (tokens + vector drawing) | proposed | 304-token precedent in Synplant; build the layer before any individual skin |
 | Loose pool sounds in saved state | specced | yes, save them. Costs project size in proportion to unplaced samples, FLAC-compressed - a few MB for a 48-sound pool. Changes `kitToXml`, which currently writes only what a lane uses, so it affects Batchcut too |
@@ -630,8 +1229,8 @@ closed tube (odd harmonics), a church bell (hum, prime, tierce, quint, nominal..
 rubber body that drops in pitch - with the learner's laws drawn around what its fits found in the user's real
 objects (`engine_v3_materials`: base damping 13-65, cascade 0.4-1.0, a click 0.1-1% of the loudest mode, beating
 mostly under 1 Hz; the damping law by what the shape is made of: metal rings, rubber and skins die fast). WILD
-(REACH, for Scratch) pushes past physics: partials stretched up to 35% and jittered, shared glides up to 1.6
-octaves, the elastic tension bending pitch with energy, beating to 30 Hz, swelling, and highs that ring longer
+(REACH, for Scratch) pushes past physics: partials stretched up to 35% and jittered, shared glides up to 1.6 in
+log-frequency (about 2.3 octaves; corrected 3 Dec, it had said 1.6 octaves), the elastic tension bending pitch with energy, beating to 30 Hz, swelling, and highs that ring longer
 than lows. Every one passes through the learner's bounds, so it fits, grows, saves and opens like any material.
 
 **Examples sent first** (20:30, three files of 8 + 8 + 4 strikes): the eight shapes near physical, eight wild,
