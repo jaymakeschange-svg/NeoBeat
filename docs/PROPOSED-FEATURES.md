@@ -63,7 +63,7 @@ identical on all three. Batchcut's open items (the 3 Dec handoff below, the merg
    hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
 8. *Sequences on keys, 4-6.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
-   off), and keys can be grouped; latch by default (taken from N2, to confirm).
+   off), and keys can be grouped; held by default: lifting the key stops the sequence (latch stays an option).
 9. *Preset Design, 16-24.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
    Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, never saved by themselves; 14 vibes,
    any two combined; each vibe suggests a tempo, or the user's own, or Ableton's; Flux switches between order and chaos
@@ -84,7 +84,9 @@ transient designer > disperser > mastering EQ > master volume > peak control.
   harmonic stage that grows with each band's boost: clean until a knob nears its limit.
 - *Peak control:* Airwindows ClipOnly2 (it touches only samples that would clip), in place of the safety knee.
 - *Lanes:* every effect on a lane is a visible knob with on/off and an amount. Off by default: Hollow, the character
-  stage (Body, Fat, Space), the lane's transient knob. A dropped sample starts with all of them off.
+  stage (Body, Fat, Space), the lane's transient knob. A dropped sample starts with all of them off. Factory kits
+  keep the Hollow they were saved with, now visible on the knob. A MaterialLab sound no longer brings its own room
+  (`place` -2, a convolved room, removed: too much CPU); a room comes only from the lane's Place knob, off by default.
 - *How:* port from Airwindows' MIT-licensed code (github.com/airwindows/airwindows at `6d87013e`,
   `plugins/LinuxVST/src/<Name>/<Name>Proc.cpp`), keeping "Copyright (c) 2018 Chris Johnson" and the licence text.
   Prove each port with a null test against the original code: same input, sample-identical output. Apply Airwindows'
@@ -93,15 +95,14 @@ transient designer > disperser > mastering EQ > master volume > peak control.
 - The research behind it (Airwindows, Disperser, Aphex Twin's mastering) is in the doc's Sound section and in the
   entry "The sound engine (the user, 18 Dec, 12:26 and 12:29)" further down.
 
-**Open questions** (asked in the chat 18 Dec; ask again before the step that needs each):
-- Can the user make their own vibes (edit a recipe, save it as a new vibe)? Step 9.
-- Latch as the default for sequence keys? Step 8.
-- The levers' name and first eight (Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack)? Step 5.
-- What felt slow or missing in the modulation dock? Step 5.
-- Factory kits' saved Hollow (Rubber City lanes 2, 4, 7 and 13-16 start at 100%): keep it, now visible, or set it off?
-  Step 2.
-- A MaterialLab sound's own room (`place` -2, a convolved room): a knob like every other lane effect, off by default?
-  Step 2.
+**Answered 18 Dec, 12:59 - nothing is left open** except where the shared code lives (step 1, ask):
+- Own vibes: not now; ship the default vibes already outlined.
+- Sequence keys: held by default; lifting the key stops the sequence.
+- The levers: the name and the first eight (Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack) confirmed.
+- The modulation dock: *"You already solved that problem"* - the smoothing of `applyMod()`'s 32-sample steps.
+- Factory kits' saved Hollow: *"Keep it"*.
+- A MaterialLab sound's own room: *"Eliminate it coming with its own room, too much processing on cpu. Keep it
+  simple."*
 
 **Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang and Xvfb are present; GitHub and the
 Ubuntu archive are reachable; the ALSA headers are missing.
@@ -340,6 +341,12 @@ problem of sounds having a fx which i cant see or control."* - and for the chara
 should be off by default"*. The transient designer: *"As a knob on each lane"* (as well as on the mix). Peak control:
 *"airwindows"* - ClipOnly2. *"Start the preparation to migrate this to a fresh chat where the build will be initiated
 from"* - the handoff at the top of this file.
+
+**Answered 18 Dec, 12:59 (the user):** *"1. Lets start with default vibes already outlined 2. No. Lifting jey means
+stop 3. Yes. 4. You already solved that problem. 5. Keep it 6. Eliminate it coming with its own room, too much
+processing on cpu. Keep it simple."* - in order: no user-made vibes yet; sequence keys held by default; the levers'
+name and first eight confirmed; the modulation dock's fix is the smoothing; factory kits keep their saved Hollow; a
+MaterialLab sound no longer brings its own room.
 
 **Renamed (the user, 18 Dec, 11:10):** the plan's Keys room is **Key Map**, its name in NeoBeat today - *"Lets change
 the name to not confuse it, because it sounds as if its meant for something more in the realm of midijaq."* KEYS stays
