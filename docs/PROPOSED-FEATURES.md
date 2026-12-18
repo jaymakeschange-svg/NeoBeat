@@ -41,30 +41,31 @@ identical on all three. Batchcut's open items (the 3 Dec handoff below, the merg
 - Ask before anything long, with a time estimate. Questions go in the chat, pasted in full and numbered. Commit and
   push only when asked, never to `main` (`docs/house-rules.md`).
 
-**The nine steps** (rough working hours; about 77-122 in all):
-1. *Groundwork, 5-9.* Shared code in one place for the three branches, pulled into each (git subtree), with a check
+**The nine steps** (rough working hours, re-estimated 18 Dec from the commit history; about 20-35 in all, plus the
+user's listening between steps and about 20 minutes per Windows build):
+1. *Groundwork, 2-3.* Shared code in one place for the three branches, pulled into each (git subtree), with a check
    that fails the build when a copy differs. `Chaos.h` already differs: md5 `ef501939` on `neobeat-3.0`, `fb5bf6eb` on
    the other two. Ask the user where the one place lives before creating a branch for it. Test tools: pluginval in the
    Windows CI job; renders of every factory preset, compared after every step; a stress test that loads presets fast
    during playback, under ThreadSanitizer (the Ableton crash behind fix 8 was never explained).
-2. *Sound, 17-27.* The chain below, the lane-effect rule, fix N1.
-3. *The frame, 8-12.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
+2. *Sound, 3-5.* The chain below, the lane-effect rule, fix N1.
+3. *The frame, 3-5.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
    on the left; inspector on the right with a Layer tab; keyboard strip at the bottom in place of the modulation dock.
    The window starts at 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, 16:10). Proposed: a project reopens at
    its last size (today the editor always opens at 1440 x 900).
-4. *More layers of a kind, 10-14.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
+4. *More layers of a kind, 2-4.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
    layer limit set from a CPU benchmark (eight proposed).
-5. *Mod room and levers, 6-10.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
+5. *Mod room and levers, 1.5-3.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
    voice applies modulation every 32 samples and `applyMod()` (`Source/engine/Engine.h`) jumps to each new value with
    no smoothing. Eight levers at the keyboard strip's left end, each named for what it moves; Ableton sees Lever 1-8;
    today's host parameters (8 global + 13 per lane x 16 = 216) stay, for the first Drums layer.
-6. *Stereoroom, 6-10.* Its own whole-preset room; the engine is `Source/shared/StereoRoom.h`.
-7. *Presets, 6-8.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
+6. *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/shared/StereoRoom.h`.
+7. *Presets, 2-3.5.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
    hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
-8. *Sequences on keys, 4-6.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
+8. *Sequences on keys, 1-1.5.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
    off), and keys can be grouped; held by default: lifting the key stops the sequence (latch stays an option).
-9. *Preset Design, 16-24.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
+9. *Preset Design, 3-5.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
    Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, never saved by themselves; 14 vibes,
    any two combined; each vibe suggests a tempo, or the user's own, or Ableton's; Flux switches between order and chaos
    (in the chain, from a key or from a lever). New patterns needed: Jungle breakbeats, Flux's 7-beat accent cycle. The
@@ -347,6 +348,19 @@ stop 3. Yes. 4. You already solved that problem. 5. Keep it 6. Eliminate it comi
 processing on cpu. Keep it simple."* - in order: no user-made vibes yet; sequence keys held by default; the levers'
 name and first eight confirmed; the modulation dock's fix is the smoothing; factory kits keep their saved Hollow; a
 MaterialLab sound no longer brings its own room.
+
+**Re-estimated 18 Dec, 13:12 (the user):** *"I think your working hours overestimate. Give me a more accurate estimate
+of how long it should be"*. The first estimate (77-122 hours) was pitched at a human developer's pace. The commit
+history shows the real one: 100 code commits from 3 to 28 Nov added about 107,000 lines. The two longest sessions that
+can be timed: 20 Nov, 14:45-21:14, about 12,500 net lines (the rooms moved into the shared tree and MidiJaQ rebuilt
+with seven rooms); 27 Nov, 14:57-22:20, about 7,000 (the Batchcut learner port). That is about 1,000-1,900 lines an
+hour, more for interface work, less for engine work; a session's timed span starts at its first commit, so the real
+rate is a little lower. The build adds about 20,000-30,000 lines; with the extra testing in this plan (null tests,
+preset renders, pluginval, screenshots) and compiling on this machine's two cores, that gives about 20-35 hours of
+working time. Per step: groundwork 2-3, sound 3-5, frame 3-5, layers 2-4, Mod room and levers 1.5-3, Stereoroom
+1-2.5, presets 2-3.5, sequence keys 1-1.5, Preset Design 3-5, the release build 0.5-1.5. Not included: the user's
+listening between steps, and Windows builds (about 20 minutes each). Steps 4 and 9 change the engine and carry the
+most risk of running over.
 
 **Renamed (the user, 18 Dec, 11:10):** the plan's Keys room is **Key Map**, its name in NeoBeat today - *"Lets change
 the name to not confuse it, because it sounds as if its meant for something more in the realm of midijaq."* KEYS stays
