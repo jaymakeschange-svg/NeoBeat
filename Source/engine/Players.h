@@ -21,6 +21,7 @@ struct PlayRequest
     int pad = -1;           // for the tap, chokes and per-pad polyphony (-1: none)
     int choke = 0;          // choke group (0 none)
     int bus = 0;            // 0 kit, 1 grid, 2 slots (level groups)
+    int layer = -1;         // the layer it belongs to (Rt.h); -1: Layermax for the grid bus, else Drums
     const PadAlgo* algo = nullptr; float algoOffset = 0.0f; float pitchHz = 200.0f;
     float fadeInMs = 0.0f;
     double startPos = 0.0;   // start this many source samples in (a render joined late)
@@ -31,7 +32,7 @@ class PlayerVoice
 {
 public:
     bool active = false;
-    int pad = -1, choke = 0, bus = 0;
+    int pad = -1, choke = 0, bus = 0, layer = kLayerDrums;
     uint64_t order = 0;
     VoiceMod mod;
 
@@ -43,6 +44,7 @@ public:
         else { active = false; return; }
         if (len <= 1) { active = false; return; }
         sr = engineSr; pad = r.pad; choke = r.choke; bus = r.bus; order = ord;
+        layer = r.layer >= 0 ? r.layer : (r.bus == 1 ? kLayerGrid : kLayerDrums);
         baseInc = (double) srcRate / sr * std::exp2 (r.semis / 12.0);
         pos = std::max (0.0, std::min (r.startPos, (double) (len - 2))); gain = r.gain; basePan = r.pan;
         chokeGain = 1.0f; choking = false; chokeStep = 1.0f / std::max (1.0f, 0.006f * sr);
@@ -60,9 +62,11 @@ public:
     void startChoke() noexcept { choking = true; }
 
     // adds into the outputs
-    void render (float* outL, float* outR, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {}) noexcept
+    void render (float* outL, float* outR, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {},
+                 const LayerGains* layers = nullptr) noexcept
     {
         if (! active) return;
+        const bool scaled = layers != nullptr && ! layers->unity (layer);
         lanes.pick (pad, outL, outR);           // the lane's own bus while its transient designer is on
         const bool sends = band.to (pad);
         for (int i = 0; i < n; ++i)
@@ -88,6 +92,7 @@ public:
                 l *= chokeGain; r *= chokeGain;
             }
             float ol = l * gL, orr = r * gR;
+            if (scaled) { const float lg = layers->at (layer, i); ol *= lg; orr *= lg; }
             if (tap != nullptr && pad == tapPad) tap[i] += 0.5f * (ol + orr);
             if (sends) { band.L[i] += ol * band.send[pad]; band.R[i] += orr * band.send[pad]; ol *= band.duck[pad]; orr *= band.duck[pad]; }
             outL[i] += ol; outR[i] += orr;
@@ -141,9 +146,10 @@ public:
     void chokePad (int pad) noexcept { for (auto& v : voices) if (v.active && v.pad == pad) v.startChoke(); }
     void allOff() noexcept { for (auto& v : voices) if (v.active) v.startChoke(); }
 
-    void render (float* L, float* R, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {}) noexcept
+    void render (float* L, float* R, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {},
+                 const LayerGains* layers = nullptr) noexcept
     {
-        for (auto& v : voices) if (v.active) v.render (L, R, n, tap, tapPad, band, lanes);
+        for (auto& v : voices) if (v.active) v.render (L, R, n, tap, tapPad, band, lanes, layers);
     }
     int activeCount() const noexcept { int c = 0; for (auto& v : voices) c += v.active ? 1 : 0; return c; }
 

@@ -432,6 +432,30 @@ inline void readLanes (const juce::XmlElement& ls, nb::Project& P)
     }
 }
 
+// each layer's level, mute and solo (the layer panel, step 3)
+inline void writeLayerMix (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* ls = root.createNewChildElement ("LAYERMIX");
+    for (int k = 0; k < nb::kNumLayers; ++k)
+    {
+        const auto& m = P.layerMix[(size_t) k];
+        auto* e = ls->createNewChildElement ("LAYER");
+        e->setAttribute ("index", k); e->setAttribute ("name", nb::layerName (k));
+        e->setAttribute ("level", (double) m.levelDb); e->setAttribute ("mute", m.mute ? 1 : 0); e->setAttribute ("solo", m.solo ? 1 : 0);
+    }
+}
+inline void readLayerMix (const juce::XmlElement& ls, nb::Project& P)
+{
+    for (auto* e : ls.getChildWithTagNameIterator ("LAYER"))
+    {
+        const int k = e->getIntAttribute ("index", -1);
+        if (k < 0 || k >= nb::kNumLayers) continue;
+        auto& m = P.layerMix[(size_t) k];
+        m.levelDb = juce::jlimit (-60.0f, 12.0f, (float) e->getDoubleAttribute ("level", 0.0));
+        m.mute = e->getIntAttribute ("mute", 0) != 0; m.solo = e->getIntAttribute ("solo", 0) != 0;
+    }
+}
+
 inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
 {
     auto root = std::make_unique<juce::XmlElement> ("PROJECT");
@@ -447,6 +471,7 @@ inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
     writeMod (*root->createNewChildElement ("MOD"), P.mod);
     writeChain (*root, P);
     writeLanes (*root, P);
+    writeLayerMix (*root, P);
     return root;
 }
 
@@ -497,6 +522,7 @@ inline void readInto (const juce::XmlElement& root, nb::Project& P)
     if (auto* sg = root.getChildByName ("SONG")) readSong (*sg, P.song);
     if (auto* c = root.getChildByName ("CHAIN")) readChain (*c, P.chain);
     if (auto* ls = root.getChildByName ("LANES")) readLanes (*ls, P);
+    if (auto* lm = root.getChildByName ("LAYERMIX")) readLayerMix (*lm, P);
 }
 inline void fromXml (const juce::XmlElement& root, nb::Project& P)
 {

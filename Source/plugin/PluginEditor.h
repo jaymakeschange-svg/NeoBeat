@@ -14,6 +14,7 @@ public:
 private:
     NeoBeatProcessor& proc;
     ui::Shell shell;
+    bool sized = false;                      // the first size is the one asked for, not a user's resize
     juce::TooltipWindow tooltips { this, 600 };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NeoBeatEditor)
 };

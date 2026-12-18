@@ -336,6 +336,23 @@ std::array<nb::PadSettings, NeoBeatProcessor::kPads> NeoBeatProcessor::padSettin
 }
 
 // A lane's own effects off, as for a new lane: a sample dropped on it plays raw, through the chain only.
+// The last eight presets opened or saved, newest first, for the start screen (NeoBeat's own list, next to its user presets)
+juce::Array<juce::File> NeoBeatProcessor::recent() const
+{
+    juce::Array<juce::File> out;
+    for (const auto& line : juce::StringArray::fromLines (userRoot().getChildFile ("recent.txt").loadFileAsString()))
+        if (line.isNotEmpty() && juce::File (line).existsAsFile() && out.size() < 8) out.add (juce::File (line));
+    return out;
+}
+void NeoBeatProcessor::addRecent (const juce::File& f)
+{
+    juce::StringArray lines { f.getFullPathName() };
+    for (const auto& r : recent()) if (r != f && lines.size() < 8) lines.add (r.getFullPathName());
+    const auto file = userRoot().getChildFile ("recent.txt");
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText (lines.joinIntoString ("\n"));
+}
+
 void NeoBeatProcessor::laneEffectsOff (int pad)
 {
     if (pad < 0 || pad >= kPads) return;
@@ -475,7 +492,7 @@ void NeoBeatProcessor::timerCallback()
             const auto st = shared::Settings::load();
             const juce::File f (st.startupNjq);
             juce::String err;
-            if (st.startupNjq.isNotEmpty() && f.existsAsFile()) loadNjq (f, err);
+            if (st.startupNjq.isNotEmpty() && f.existsAsFile()) loadNjq (f, err);      // the default preset: no start screen
         }
         undoCommit (0);
         for (auto& h : history) { h.undo.clear(); h.redo.clear(); }
@@ -709,6 +726,8 @@ juce::String sectionLabel (const juce::String& name)
     if (name == "mod") return "modulation";
     if (name == "midi") return "MIDI";
     if (name == "song") return "chain";
+    if (name == "tone") return "tone";
+    if (name == "layers") return "layers";
     return "Layermax";
 }
 }
@@ -752,6 +771,7 @@ NeoBeatProcessor::Sections NeoBeatProcessor::captureSections()
     child ("mod", [&] (juce::XmlElement& r) { r.setAttribute ("glue", (double) project.glue); io::writeMod (*r.createNewChildElement ("MOD"), project.mod); });
     child ("midi", [&] (juce::XmlElement& r) { io::writeMidi (*r.createNewChildElement ("MIDI"), project.midi); });
     child ("tone", [&] (juce::XmlElement& r) { io::writeChain (r, project); io::writeLanes (r, project); });
+    child ("layers", [&] (juce::XmlElement& r) { io::writeLayerMix (r, project); });
     child ("song", [&] (juce::XmlElement& r) { io::writeSong (*r.createNewChildElement ("SONG"), project.song); });
     child ("layermax", [&] (juce::XmlElement& r) { io::writeGrid (*r.createNewChildElement ("GRID"), project.grid, false); });
     for (int i = 0; i < (int) project.grid.patterns.size(); ++i)
@@ -923,6 +943,7 @@ bool NeoBeatProcessor::saveNjq (const juce::File& file, const juce::String& name
     }
     if (! njq::save (file, *kit, error)) return false;
     currentNjq = file.getFullPathName();
+    addRecent (file);
     return true;
 }
 
@@ -964,6 +985,8 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
     if (kit->patternIndex >= 0 && kit->patternIndex < nb::numPatterns()) currentPreset.store (kit->patternIndex);
     currentNjq = file.getFullPathName();
     projectChanged();
+    addRecent (file);
+    showStart.store (false);
     return true;
 }
 
@@ -1330,6 +1353,7 @@ void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
     meta->setAttribute ("kit", currentKit.load());
     meta->setAttribute ("version", "3.0.0");
     meta->setAttribute ("njq", currentNjq);
+    meta->setAttribute ("editorScale", (double) editorScale.load());
     auto* smp = xml->createNewChildElement ("SAMPLES");
     for (int pad = 0; pad < kPads; ++pad)
         if (useSample[(size_t) pad].load() && samples[(size_t) pad]) smp->setAttribute ("p" + juce::String (pad), juce::String (samples[(size_t) pad]->path));
@@ -1384,6 +1408,7 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     stateRestored.store (true);
+    showStart.store (false);              // a project reopens where it was left, not on the start screen
     auto p = std::make_unique<nb::Pattern>();
     if (auto* scenes = xml->getChildByName ("SCENES"))
     {
@@ -1407,6 +1432,7 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
         currentPreset.store (juce::jlimit (0, nb::numPatterns() - 1, meta->getIntAttribute ("preset", 0)));
         currentKit.store (juce::jlimit (0, (int) nb::kits().size() - 1, meta->getIntAttribute ("kit", 0)));
         currentNjq = meta->getStringAttribute ("njq");
+        editorScale.store ((float) meta->getDoubleAttribute ("editorScale", 0.0));
     }
     const auto* projectXml = xml->getChildByName ("PROJECT");
     const bool hasLaneSwitches = projectXml != nullptr && projectXml->getChildByName ("LANES") != nullptr;

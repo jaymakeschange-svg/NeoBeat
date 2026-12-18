@@ -38,6 +38,7 @@ struct UnitRequest
     // how it is heard
     float gain = 1.0f, pan = 0.0f;
     int pad = -1, choke = 0;
+    int layer = kLayerDrums;                   // the layer it belongs to (Rt.h)
     const PadAlgo* algo = nullptr; float algoOffset = 0.0f, pitchHz = 200.0f;
     VoiceMod mod;
     HitContext hit;
@@ -213,7 +214,7 @@ public:
                 if (m < n) { u.overdue += n - m; if (u.overdue > kTolerance) { release (engine, i); continue; } }
             }
             if (u.live) u.srcDone = u.fed > 0 && ! engine.routeBusy (i);
-            if (m > 0) feed (u, m, outL, outR, tap, tapPad, true, engine.band, engine.laneOut());
+            if (m > 0) feed (u, m, outL, outR, tap, tapPad, true, engine.band, engine.laneOut(), &engine.layerGains);
             if (u.finished) release (engine, i);
         }
     }
@@ -248,7 +249,7 @@ private:
         int untilHit = 0, overdue = 0; int64_t fed = 0, outPos = 0;
         // output
         float gain = 1.0f, basePan = 0.0f, gL = 1.0f, gR = 1.0f;
-        int pad = -1, choke = 0, tick = 0;
+        int pad = -1, choke = 0, tick = 0, layer = kLayerDrums;
         float fadeGain = 1.0f, fadeStep = 0.0f;
         VoiceMod mod; AlgoState algo; bool algoOn = false;
         HitContext hit;
@@ -270,7 +271,7 @@ private:
 
     void setOutput (Unit& u, const UnitRequest& rq) noexcept
     {
-        u.gain = rq.gain; u.basePan = rq.pan; u.pad = rq.pad; u.choke = rq.choke;
+        u.gain = rq.gain; u.basePan = rq.pan; u.pad = rq.pad; u.choke = rq.choke; u.layer = rq.layer;
         u.mod = rq.mod; u.mod.t = 0.0; u.tick = 0;
         u.algoOn = false;
         if (rq.algo != nullptr && rq.algo->type > 0) { u.algo.start (*rq.algo, sr, rq.pitchHz, rq.algoOffset); u.algoOn = u.algo.on(); }
@@ -358,7 +359,7 @@ private:
 
     // m samples of the hit through the chain. outL == nullptr: fed ahead, nothing is heard.
     void feed (Unit& u, int m, float* outL, float* outR, float* tap, int tapPad, bool fromBlock, const BandSend& band = {},
-               const LaneOut& lanes = {}) noexcept
+               const LaneOut& lanes = {}, const LayerGains* layers = nullptr) noexcept
     {
         float* x = u.inL.data(); float* y = u.inR.data();
         if (! u.live)
@@ -427,6 +428,7 @@ private:
         lanes.pick (u.pad, outL, outR);       // the lane's own bus while its transient designer is on
         const bool tapped = tap != nullptr && u.pad == tapPad;
         const bool sends = band.to (u.pad);      // after the lane's effects: the effected sound goes through BANDS
+        const bool scaled = layers != nullptr && ! layers->unity (u.layer);
         for (int i = 0; i < m; ++i)
         {
             if (u.tick-- <= 0) { u.tick = 31; if (u.mod.active()) { u.mod.update (32, sr); applyMod (u); } }
@@ -439,6 +441,7 @@ private:
                 l *= u.fadeGain; r *= u.fadeGain;
             }
             float ol = l * u.gL, orr = r * u.gR;
+            if (scaled) { const float lg = layers->at (u.layer, i); ol *= lg; orr *= lg; }
             if (tapped) tap[i] += 0.5f * (ol + orr);
             if (sends) { band.L[i] += ol * band.send[u.pad]; band.R[i] += orr * band.send[u.pad]; ol *= band.duck[u.pad]; orr *= band.duck[u.pad]; }
             outL[i] += ol; outR[i] += orr;

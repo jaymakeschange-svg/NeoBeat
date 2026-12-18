@@ -1,4 +1,5 @@
-// NeoBeat 3.0 — the inspector: whatever is selected, in three tabs (SOUND, FX, MOD).
+// NeoBeat 3.0 — the inspector: whatever is selected, in three tabs (SOUND, FX, MOD), and the layer it belongs to
+// in a fourth (LAYER, step 3). It folds away for a wider room.
 #include "UI.h"
 
 namespace ui
@@ -123,7 +124,7 @@ public:
         remove.onClick = [this] { auto& rs = ctx.P().mod.routes; if (index < (int) rs.size()) { rs.erase (rs.begin() + index); ctx.changed(); } };
         addAndMakeVisible (remove);
     }
-    void resized() override { slider.setBounds (170, 4, getWidth() - 214, 22); remove.setBounds (getWidth() - 38, 4, 32, 22); }
+    void resized() override { slider.setBounds (170, 4, getWidth() - 250, 22); /* ends before the depth text, which used to sit on it */ remove.setBounds (getWidth() - 38, 4, 32, 22); }
     void paint (juce::Graphics& g) override
     {
         const auto& rs = ctx.P().mod.routes;
@@ -212,10 +213,13 @@ private:
 class Inspector final : public juce::Component, public Part
 {
 public:
-    explicit Inspector (Ctx& c) : ctx (c), tabs ({ "SOUND", "FX", "MOD" })
+    explicit Inspector (Ctx& c) : ctx (c), tabs ({ "SOUND", "FX", "MOD", "LAYER" })
     {
         addAndMakeVisible (lcd);
         addAndMakeVisible (tabs);
+        addAndMakeVisible (fold);
+        fold.onClick = [this] { ctx.inspectorFolded = true; if (ctx.refreshAll) ctx.refreshAll(); };
+        fold.setTooltip ("Fold the inspector away, for a wider room");
         tabs.onSelect = [this] (int i) { ctx.tab = i; refresh(); };
         addAndMakeVisible (view);
         view.setScrollBarsShown (true, false);
@@ -227,11 +231,12 @@ public:
         paintPlate (g, getLocalBounds().toFloat());
         paintLabel (g, "INSPECTOR", { 14, 10, 120, 12 }, juce::Justification::centredLeft, 8.0f);
         g.setColour (C::dim()); g.setFont (font (10.5f));
-        g.drawText (crumb, getWidth() - 214, 8, 200, 14, juce::Justification::centredRight, true);
+        g.drawText (crumb, getWidth() - 270, 8, 200, 14, juce::Justification::centredRight, true);
     }
 
     void resized() override
     {
+        fold.setBounds (getWidth() - 62, 5, 50, 20);
         lcd.setBounds (12, 28, getWidth() - 24, 46);
         tabs.setBounds (12, 80, getWidth() - 24, 32);
         view.setBounds (8, 118, getWidth() - 12, getHeight() - 124);
@@ -260,6 +265,7 @@ private:
     {
         auto& P = ctx.P();
         const auto& s = ctx.sel;
+        if (ctx.tab == 3) { buildLayer (f); return; }
         if (s.kind == Sel::Cell && s.index >= 0 && s.index < (int) P.matrix.oneShot.cells.size()) { buildCell (f, s.index); return; }
         if (s.kind == Sel::Node) { buildNode (f, s.index / nb::Pattern::kMaxSteps, s.index % nb::Pattern::kMaxSteps); return; }
         if (s.kind == Sel::SampleOp && s.index >= 0 && s.index < (int) P.matrix.sample.ops.size()) { buildOp (f, s.index); return; }
@@ -664,6 +670,37 @@ private:
     }
 
     // ---------------------------------------------------------------- Layermax
+    // the LAYER tab: the layer the selection belongs to - its level, mute and solo, and what plays it
+    void buildLayer (FlowPanel& f)
+    {
+        static const int fromRoom[] = { nb::kLayerDrums, nb::kLayerMatrix, nb::kLayerGrid, nb::kLayerSampler };
+        const int k = ctx.layer >= 0 ? ctx.layer : (ctx.room >= 0 && ctx.room < 4 ? fromRoom[ctx.room] : nb::kLayerDrums);
+        auto& m = ctx.P().layerMix[(size_t) k];
+        f.section ("LAYER | " + juce::String (nb::layerName (k)).toUpperCase());
+        auto& lv = f.knob ("LEVEL", -60.0f, 12.0f, m.levelDb, false, [this, k] (float v) { ctx.P().layerMix[(size_t) k].levelDb = v; ctx.changed (false); });
+        lv.toText = [] (float v) { return v <= -59.5f ? juce::String ("off") : juce::String (v, 1) + " dB"; };
+        lv.setTooltip ("Everything this layer plays, louder or quieter. The same as the bar on its card.");
+        f.button ("MUTE", [this, k] { auto& mm = ctx.P().layerMix[(size_t) k]; mm.mute = ! mm.mute; ctx.changed(); }, true, m.mute);
+        f.button ("SOLO", [this, k] { auto& mm = ctx.P().layerMix[(size_t) k]; mm.solo = ! mm.solo; ctx.changed(); }, true, m.solo);
+        // what plays it: the keys the key map gives it, and the MIDI it listens to
+        int lo = 128, hi = -1, zones = 0;
+        for (const auto& z : ctx.P().keymap.zones)
+        {
+            const int zl = z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit ? nb::kLayerSampler
+                         : z.src == nb::ZoneSource::GridPattern ? nb::kLayerGrid : nb::kLayerDrums;
+            if (zl != k) continue;
+            lo = std::min (lo, z.loKey); hi = std::max (hi, z.hiKey); ++zones;
+        }
+        f.section ("WHAT PLAYS IT");
+        juce::String keys = zones == 0 ? juce::String ("No keys yet: the key map gives it none.")
+                                       : "Keys " + noteName (lo) + " to " + noteName (hi) + ", in " + juce::String (zones) + (zones == 1 ? " zone of the key map." : " zones of the key map.");
+        if (k == nb::kLayerDrums) keys << " The sequencer plays its lanes; each lane also has its own key.";
+        if (k == nb::kLayerMatrix) keys = "The sequencer's clock: the Draw view's marks play as the pattern runs.";
+        if (k == nb::kLayerGrid) keys << " Its patterns play with the transport, or follow the lanes.";
+        f.text (keys, 52);
+        f.text ("MIDI: every channel. Velocity: 1 to 127.", 28);
+    }
+
     void buildGrid (FlowPanel& f)
     {
         auto& G = ctx.P().grid;
@@ -791,6 +828,7 @@ private:
     Ctx& ctx;
     LcdBox lcd;
     Segmented tabs;
+    Pill fold { "FOLD" };
     juce::Viewport view;
     std::unique_ptr<FlowPanel> body;
     juce::String crumb;

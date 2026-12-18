@@ -120,6 +120,7 @@ struct LiveState
     bool anyFollowShift = false, anyFollowFill = false;
     ChainSettings chain;                                           // the sound chain
     std::array<LaneTone, kNumPads> lanes {};                       // each lane's own effects, switches and amounts
+    std::array<LayerMix, kNumLayers> layerMix {};                  // each layer's level, mute and solo
 
     const LiveNode* nodeAt (int scene, int pad, int step) const noexcept
     {
@@ -145,7 +146,7 @@ inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
     LiveState& S = *out;
     S.midi = P.midi; S.song = P.song;
     S.oneShotOn = P.matrix.oneShotOn;
-    S.chain = P.chain; S.lanes = P.lanes;
+    S.chain = P.chain; S.lanes = P.lanes; S.layerMix = P.layerMix;
     auto latent = [&] (const LiveSpec& s) { if (LiveFx::latencyOf (s) > 0) S.anyLatency = true; };
 
     // inserts

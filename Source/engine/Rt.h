@@ -27,6 +27,29 @@ struct BandSend
     bool to (int pad) const noexcept { return L != nullptr && pad >= 0 && pad < lanes && send[pad] > 0.0f; }
 };
 
+// The four kinds of layer a preset holds (NeoBeat 3.0, step 3). A sound belongs to the layer it comes from:
+// Drums - the 16 lanes, their prepared hits, effects and windows, One Shot, and lanes played from keys;
+// Matrixxxer - the Draw view's marks; Layermax - the grid; Sampler - the key map's Sample and Kit zones.
+enum Layer : int { kLayerDrums = 0, kLayerMatrix = 1, kLayerGrid = 2, kLayerSampler = 3, kNumLayers = 4 };
+
+// Each layer's gain across one segment - its level, mute and solo - ramped from where the last segment
+// ended, so moving a layer's level or muting it never clicks. Every source multiplies its output by
+// at (its layer, its sample index) before anything leaves it, room and BANDS sends included.
+struct LayerGains
+{
+    std::array<float, kNumLayers> from { 1.0f, 1.0f, 1.0f, 1.0f }, step {};
+    float at (int layer, int i) const noexcept
+    {
+        const int k = layer < 0 || layer >= kNumLayers ? 0 : layer;
+        return from[(size_t) k] + step[(size_t) k] * (float) i;
+    }
+    bool unity (int layer) const noexcept
+    {
+        const int k = layer < 0 || layer >= kNumLayers ? 0 : layer;
+        return from[(size_t) k] == 1.0f && step[(size_t) k] == 0.0f;
+    }
+};
+
 // Each lane's own bus while its transient designer is on (Engine::laneOut). A lane's voices, its prepared
 // hits and its effect units all sum there, so the designer hears the whole lane; the engine works each
 // bus once per segment, before the sound chain. A lane without one goes straight into the mix.

@@ -436,6 +436,7 @@ public:
 
     int pad = -1, chokeGroup = 0;
     int fxRoute = -1;             // >= 0: this voice feeds a live effect instead of the mix
+    int mixLayer = kLayerDrums;   // the layer of the preset it belongs to (Rt.h)
     uint64_t order = 0;
 
 private:
@@ -666,6 +667,7 @@ private:
         target->mod = nextMod != nullptr ? *nextMod : VoiceMod();
         target->algoSpec = nextAlgo; target->algoOffset = nextAlgoOffset;
         target->fxRoute = route;
+        target->mixLayer = nextLayer;
         target->start (library, pad, ps, velocity, seedCounter = ls::hash32 (seedCounter + 0x9e3779b9u), ++orderCounter, vp);
         hitCounter[(size_t) pad].fetch_add (1, std::memory_order_relaxed);
     }
@@ -723,6 +725,8 @@ public:
                 if (! v.isActive()) continue;
                 float l, r;
                 v.render (l, r);
+                float lg = 1.0f;
+                if (! layerGains.unity (v.mixLayer)) { lg = layerGains.at (v.mixLayer, i); l *= lg; r *= lg; }
                 if (v.fxRoute >= 0)
                 {
                     if (float* rl = routeL[(size_t) v.fxRoute]) { rl[i] += l; routeR[(size_t) v.fxRoute][i] += r; }
@@ -741,7 +745,7 @@ public:
                     laneUsed[(size_t) v.pad] = true;
                 }
                 else { L += l; R += r; }
-                if (v.bus() >= 0) sends[(size_t) v.bus()] += v.roomSend;
+                if (v.bus() >= 0) sends[(size_t) v.bus()] += v.roomSend * lg;
                 if (v.pad == tapPad) T += 0.5f * (l + r);
             }
             // the MaterialLab rooms
@@ -846,6 +850,24 @@ public:
     // is skipped and `master` alone sets the level, as it did before the chain.
     float master = 1.0f;
     bool chainOn = true;
+    // Each layer's level, mute and solo (Rt.h, LayerGains): the workstation sets the targets each block and
+    // begins each segment, which ramps the gains from where the last one ended. A voice takes nextLayer as it
+    // starts (Drums unless the caller says otherwise, as a Kit zone of the key map does).
+    std::array<float, kNumLayers> layerTarget { 1.0f, 1.0f, 1.0f, 1.0f };
+    LayerGains layerGains;
+    int nextLayer = kLayerDrums;
+    void beginLayers (int n) noexcept
+    {
+        for (int k = 0; k < kNumLayers; ++k)
+        {
+            const float now = layerGains.from[(size_t) k] + layerGains.step[(size_t) k] * (float) lastSegment;
+            layerGains.from[(size_t) k] = now;
+            layerGains.step[(size_t) k] = (layerTarget[(size_t) k] - now) / (float) std::max (1, n);
+            if (std::abs (layerGains.step[(size_t) k]) < 1.0e-9f) { layerGains.from[(size_t) k] = layerTarget[(size_t) k]; layerGains.step[(size_t) k] = 0.0f; }
+        }
+        lastSegment = std::max (1, n);
+    }
+    int lastSegment = 1;
     int latency() const noexcept { return chainOn ? chain.latency() : 0; }   // samples the chain delays the sound by
     // Each lane's own effects, laid over the stored kit as a voice starts (set every block by the workstation).
     // Off (useLanes false), the settings a voice is given are taken as complete: the offline renders, which

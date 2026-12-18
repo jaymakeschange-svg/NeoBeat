@@ -74,7 +74,7 @@ public:
     static constexpr int kPads = nb::kNumPads;
     static constexpr int kPadNoteBase = 36;
     static constexpr int kKeyRoot = 60;
-    static constexpr int kRooms = 5;      // SEQUENCER, MATRIXXXER, LAYERMAX, KEY MAP, JACK
+    static constexpr int kRooms = 8;      // SEQUENCER (Drums), MATRIXXXER, LAYERMAX, KEY MAP (Sampler), JACK, FX, MOD, MIX
     static constexpr int kJackRoom = 4;
 
     NeoBeatProcessor();
@@ -106,6 +106,13 @@ public:
     void loadKit (int index);
     void audition (int pad, float velocity) noexcept { ws->audition (pad, velocity); }
     void auditionNote (int note, float velocity) noexcept { ws->auditionNote (note, velocity); }
+    void auditionNoteOff (int note) noexcept { ws->auditionNoteOff (note); }
+    // ---- the frame (step 3): a new instance opens on the start screen; a reopened project, a loaded preset or a
+    // default preset skips it. The editor's size is kept with the project (0: fit the screen).
+    std::atomic<bool> showStart { true };
+    std::atomic<float> editorScale { 0.0f };
+    juce::Array<juce::File> recent() const;
+    void addRecent (const juce::File& f);
     void midiTest (int lane) noexcept { ws->midiTest (lane); }
     bool loadSample (int pad, const juce::File& file);
     void clearSample (int pad);

@@ -67,6 +67,7 @@ set (NEOBEAT_UI_SOURCES
     Source/ui/JackRoom.cpp
     Source/ui/BandsWindow.cpp
     Source/ui/ToneWindow.cpp
+    Source/ui/Frame.cpp
     Source/neobeat/shared/rooms/BandsRoomUi.cpp
     Source/neobeat/shared/rooms/PresetBar.cpp)
 

@@ -11,7 +11,7 @@ namespace nb
 struct ChainSettings
 {
     static constexpr int kColourModes = 8;     // Dark, Rock, Lush, Vibe, Halo, Punch, Steel, Tube
-    int colourMode = 0;
+    int colourMode = 6;                        // Steel: his choice for the default, 18 Dec 2026 (step 2 opened on Dark)
     float colourAmount = 0.2f;                 // always on; how much of the coloured signal
     bool compOn = true;
     float compThreshold = 0.5f, compRatio = 0.2f, compSpeed = 0.19202020202020202f, compMakeup = 0.5f, compMix = 0.5f;

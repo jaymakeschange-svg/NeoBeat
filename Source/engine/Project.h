@@ -12,6 +12,7 @@
 #pragma once
 
 #include "MatrixxxerFx.h"
+#include "Rt.h"
 #include "../neobeat/engine/Sequencer.h"
 #include "../dsp/ChainSettings.h"
 #include <array>
@@ -49,6 +50,20 @@ struct BdSlot
 };
 
 struct PadFx { std::array<CellFx, kNumInserts> inserts {}; };
+
+// ------------------------------------------------------------------ layers (NeoBeat 3.0, step 3)
+// A layer's place in the mix, set on its card in the layer panel. Which sounds belong to which layer: Rt.h, Layer.
+struct LayerMix
+{
+    float levelDb = 0.0f;       // -60 .. +12
+    bool mute = false, solo = false;
+    bool operator== (const LayerMix& o) const { return levelDb == o.levelDb && mute == o.mute && solo == o.solo; }
+};
+inline const char* layerName (int layer)
+{
+    static const char* n[] = { "Drums", "Matrixxxer", "Layermax", "Sampler" };
+    return n[layer < 0 || layer >= kNumLayers ? 0 : layer];
+}
 
 // ------------------------------------------------------------------ key map
 enum class ZoneSource : uint8_t { Pad, Sample, Kit, OneShot, GridPattern };
@@ -339,5 +354,6 @@ struct Project
     float glue = 0.4f;        // the old kit-bus glue: read from old projects, no longer heard
     ChainSettings chain;      // the sound chain everything passes through (Source/dsp/MasterChain.h)
     std::array<LaneTone, kNumPads> lanes {};
+    std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
 };
 } // namespace nb

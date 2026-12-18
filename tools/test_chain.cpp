@@ -590,6 +590,87 @@ int main (int argc, char** argv)
                fmt ("the transient designer's default (%+.2f) lifts the attacks moderately: %+.2f dB of crest on average", d.transient, crestChange[def] / count));
     }
 
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("6. each layer's level, mute and solo (step 3)\n");
+    {
+        auto w0 = std::make_unique<Workstation>(); w0->prepare (SR, BLOCK);
+        RenderInputs base = baseInputs (*w0, 0);
+        w0.reset();
+        base.project.chain = neutralChain();
+        // a Sampler zone: a 1 kHz tone across the keys, played from a key while the pattern runs
+        const auto tone = sineSample (1000.0, 48000.0, 1.5f, 0.2f);
+        base.files["layer-test-tone.wav"] = tone;
+        nb::Zone z; z.name = "tone"; z.src = nb::ZoneSource::Sample; z.file = "layer-test-tone.wav"; z.loKey = 90; z.hiKey = 96; z.root = 90;
+        base.project.keymap.zones.push_back (z);
+        auto render = [&] (const std::array<LayerMix, kNumLayers>& mix, bool key)
+        {
+            RenderInputs in = base; in.project.layerMix = mix;
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            if (key) w->auditionNote (90, 0.9f);
+            return play (*w, in, 2.0);
+        };
+        auto tail = [] (const Out& o) { Out t; t.l.assign (o.l.begin() + 4096, o.l.end()); t.r.assign (o.r.begin() + 4096, o.r.end()); return t; };
+        std::array<LayerMix, kNumLayers> mix {};
+        const Out all = render (mix, false);
+        mix[kLayerDrums].levelDb = -6.0206f;
+        Out half = render (mix, false);
+        for (auto& v : half.l) v *= 2.0f; for (auto& v : half.r) v *= 2.0f;
+        CHECK (residualDb (tail (all), tail (half)) < -90.0, fmt ("Drums at -6 dB: the same sound at half the level (%.1f dB once the level has glided there)", residualDb (tail (all), tail (half))));
+        mix = {}; mix[kLayerDrums].mute = true;
+        const Out muted = render (mix, false);
+        CHECK (peakOf (tail (muted)) < 1.0e-6, fmt ("Drums muted: silence (peak %.1f dB)", db (peakOf (tail (muted)))));
+        mix = {}; mix[kLayerSampler].solo = true;
+        const Out soloOther = render (mix, false);
+        CHECK (peakOf (tail (soloOther)) < 1.0e-6, "another layer soloed: Drums silent too");
+        // the Sampler's zone against the Drums layer
+        mix = {}; mix[kLayerDrums].mute = true;
+        const Out keyOnly = render (mix, true);
+        CHECK (toneDb (keyOnly.l, 4096, 48000, 1000.0, SR) > -30.0, fmt ("Drums muted, a key still plays the Sampler's tone (%.1f dB)", toneDb (keyOnly.l, 4096, 48000, 1000.0, SR)));
+        mix[kLayerSampler].mute = true;
+        const Out bothMuted = render (mix, true);
+        CHECK (peakOf (tail (bothMuted)) < 1.0e-6, "the Sampler muted as well: silence");
+        // a change mid-play glides over one segment instead of jumping
+        {
+            RenderInputs in = base;
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            Out o = play (*w, in, 1.0);
+            in.project.layerMix[kLayerDrums].mute = true;
+            w->publishLive (buildLiveState (in.project));
+            const Out after = play (*w, in, 0.2);
+            const double first = std::fabs (after.l[0]), late = peakOf (tail (after));
+            CHECK (late < 1.0e-6 && first <= peakOf (o) + 1.0e-6, fmt ("muting mid-play fades over one segment, then silence (peak %.1f dB after it)", db (late)));
+        }
+        // Layermax alone (the sequencer silent): a kit row, and a hat row through its live Bounce Delay window.
+        // The window is an effect unit, the row a player: both must follow Layermax's switches, not Drums'.
+        {
+            RenderInputs g = base;
+            for (auto& sc : g.scenes) { sc = Pattern(); sc.length = 16; }
+            auto& gp = g.project.grid; gp.play = true; gp.useKit = true;
+            auto& pat = gp.patterns[0]; pat.length = 16; pat.rate = 1;
+            for (int col = 0; col < 16; col += 4) pat.cells[(size_t) (role::Kick * 64 + col)] = GridPattern::pack (220, 128, 128, GridPattern::kOn);
+            for (int col = 2; col < 16; col += 4) pat.cells[(size_t) (role::Hat * 64 + col)] = GridPattern::pack (200, 128, 128, GridPattern::kOn | GridPattern::kBd);
+            g.project.bd[1].on = true; g.project.bd[1].src = { SourceKind::GridRow, role::Hat }; g.project.bd[1].replace = true;
+            auto renderGrid = [&] (const std::array<LayerMix, kNumLayers>& mix)
+            {
+                RenderInputs in = g; in.project.layerMix = mix;
+                auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+                load (*w, in);
+                return play (*w, in, 2.0);
+            };
+            std::array<LayerMix, kNumLayers> gm {};
+            const Out gAll = renderGrid (gm);
+            gm[kLayerDrums].mute = true;
+            const Out gDrumsMuted = renderGrid (gm);
+            CHECK (peakOf (gAll) > 0.01 && residualDb (gAll, gDrumsMuted) < -90.0,
+                   fmt ("Layermax plays with Drums muted, its window included: unchanged (%.1f dB)", residualDb (gAll, gDrumsMuted)));
+            gm = {}; gm[kLayerGrid].mute = true;
+            const Out gMuted = renderGrid (gm);
+            CHECK (peakOf (tail (gMuted)) < 1.0e-6, fmt ("Layermax muted: silence, its Bounce Delay window too (peak %.1f dB)", db (peakOf (tail (gMuted)))));
+        }
+    }
+
     const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
     if (failures == 0) std::printf ("PASS: 0 failure(s), %.1f s\n", secs);
     else std::printf ("FAIL: %d failure(s)\n", failures);

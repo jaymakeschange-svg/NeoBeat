@@ -1,4 +1,5 @@
-// NeoBeat 2.0 — the shell: header, tree, rooms, inspector, mod dock, and the overlays.
+// NeoBeat 3.0 — the shell: the five regions of the frame (top bar, layer panel, room, inspector, keyboard strip),
+// the start screen over them, the windows and the overlays. The frame's own parts are in Frame.cpp.
 #include "UI.h"
 
 namespace ui
@@ -7,24 +8,22 @@ namespace ui
 class Header final : public juce::Component, public Part
 {
 public:
-    explicit Header (Ctx& c) : ctx (c), rooms ({ "SEQUENCER", "MATRIXXXER", "LAYERMAX", "KEY MAP", "JACK" }),
-                               master (c, "MASTER", -30.0f, 6.0f, 0.0f)
+    explicit Header (Ctx& c) : ctx (c), master (c, "MASTER", -30.0f, 6.0f, 0.0f)
     {
-        addAndMakeVisible (rooms);
-        rooms.onSelect = [this] (int i) { ctx.room = i; if (ctx.refreshAll) ctx.refreshAll(); };
         addAndMakeVisible (lcd);
-        for (auto* b : { &undo, &redo, &kit, &fsButton, &bdButton, &bandsButton, &toneButton }) addAndMakeVisible (b);
+        lcd.setInterceptsMouseClicks (false, false);      // the console is clicked through the header (mouseDown)
+        for (auto* b : { &home, &save, &undo, &redo, &kit, &toneButton }) addAndMakeVisible (b);
+        home.onClick = [this] { ctx.home = true; if (ctx.refreshAll) ctx.refreshAll(); };
+        home.setTooltip ("Back to the start screen: pick a function, or a preset");
+        save.onClick = [this] { saveAs(); };
+        save.setTooltip ("Save the preset: the kit, its sequence and every layer, as an .NJQ file");
         undo.onClick = [this] { ctx.proc.undo (ctx.room); if (ctx.refreshAll) ctx.refreshAll(); };
         redo.onClick = [this] { ctx.proc.redo (ctx.room); if (ctx.refreshAll) ctx.refreshAll(); };
         kit.onClick = [this] { kitMenu(); };
-        kit.setTooltip ("Kits and sequences (.NJQ), a folder of samples, export, MIDI out");
-        fsButton.onClick = [this] { ctx.openWindow (true, ctx.fsSlot); };
-        bdButton.onClick = [this] { ctx.openWindow (false, ctx.bdSlot); };
-        bandsButton.onClick = [this] { ctx.bandsOpen = ! ctx.bandsOpen; if (ctx.bandsOpen) ctx.fsOpen = ctx.bdOpen = ctx.toneOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
+        kit.setTooltip ("Presets on disk, a folder of samples, export, MIDI out");
         toneButton.onClick = [this] { ctx.toneOpen = ! ctx.toneOpen; if (ctx.toneOpen) ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
         toneButton.setTooltip ("TONE: the sound chain every sound passes through - Colour, the bus compressor, the transient designer, "
                                "the disperser and the mastering EQ");
-        bandsButton.setTooltip ("BANDS: the spectral delay. Lanes reach it through their BANDS knob, or all at once through ALL");
         addAndMakeVisible (status);
         addAndMakeVisible (master);
         master.attach (ctx.proc.apvts.getParameter ("master"));
@@ -47,37 +46,31 @@ public:
         g.setFont (caps (16.0f)); g.setColour (C::text());
         g.drawText ("NEOBEAT", brand.toNearestInt().withTrimmedLeft (28).withTrimmedBottom (14), juce::Justification::centredLeft);
         paintLabel (g, "3.0 | NJS WORKSTATION", brand.toNearestInt().withTrimmedLeft (28).withTrimmedTop (30), juce::Justification::centredLeft, 6.0f);
-        paintLabel (g, "THIS ROOM", { 568, 4, 92, 12 }, juce::Justification::centred, 6.5f, C::dim());
-        paintLabel (g, "WINDOWS", { 910, 4, 120, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
+        paintLabel (g, "THE PRESET | CLICK TO BROWSE", { 234, 0, 300, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
+        paintLabel (g, "THIS ROOM", { 612, 4, 104, 12 }, juce::Justification::centred, 6.5f, C::dim());
     }
 
     void resized() override
     {
-        rooms.setBounds (158, 18, 402, 36);
-        undo.setBounds (568, 18, 44, 36); redo.setBounds (614, 18, 44, 36);
-        lcd.setBounds (666, 12, 168, 48);
-        kit.setBounds (840, 18, 66, 36);
-        fsButton.setBounds (910, 18, 88, 36);
-        bdButton.setBounds (1002, 18, 78, 36);
-        bandsButton.setBounds (1084, 18, 58, 36);
-        status.setBounds (1146, 18, 112, 36);
-        toneButton.setBounds (1262, 18, 50, 36);
+        home.setBounds (160, 18, 66, 36);
+        lcd.setBounds (234, 12, 300, 48);
+        save.setBounds (542, 18, 62, 36);
+        undo.setBounds (612, 18, 50, 36); redo.setBounds (666, 18, 50, 36);
+        kit.setBounds (724, 18, 62, 36);
+        status.setBounds (798, 18, 300, 36);
+        toneButton.setBounds (1236, 18, 72, 36);
         master.setBounds (1316, 4, 64, 66);
         play.setBounds (1390, 16, 40, 40);
     }
 
     void refresh() override
     {
-        rooms.setSelected (ctx.room);
-        int fsN = 0, bdN = 0;
-        for (const auto& s : ctx.P().fs) fsN += s.on ? 1 : 0;
-        for (const auto& s : ctx.P().bd) bdN += s.on ? 1 : 0;
-        fsButton.setButtonText ("FRICTION " + juce::String (fsN));
-        bdButton.setButtonText ("BOUNCE " + juce::String (bdN));
-        fsButton.setToggleState (ctx.fsOpen, juce::dontSendNotification);
-        bdButton.setToggleState (ctx.bdOpen, juce::dontSendNotification);
-        bandsButton.setToggleState (ctx.bandsOpen, juce::dontSendNotification);
         toneButton.setToggleState (ctx.toneOpen, juce::dontSendNotification);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (lcd.getBounds().contains (e.getPosition())) { ctx.home = true; if (ctx.refreshAll) ctx.refreshAll(); }   // the console opens the presets
     }
 
     void tick() override
@@ -103,6 +96,21 @@ public:
     }
 
 private:
+    void saveAs()
+    {
+        const auto st2 = shared::Settings::load();
+        const juce::String suggested = ctx.proc.currentNjq.isNotEmpty() ? juce::File (ctx.proc.currentNjq).getFileName() : juce::String ("My sequence.NJQ");
+        chooser = std::make_unique<juce::FileChooser> ("Save the preset", st2.presets().getChildFile (suggested), "*.NJQ");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f == juce::File()) return;
+            f = f.withFileExtension ("NJQ");
+            juce::String err;
+            if (ctx.proc.saveNjq (f, f.getFileNameWithoutExtension(), err)) afterNjq (f); else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT SAVE", err); }
+        });
+    }
+
     void afterNjq (const juce::File& f)
     {
         if (shared::Settings::load().askDefault) { ctx.overlay = 4; ctx.overlayFile = f.getFullPathName(); }
@@ -150,18 +158,7 @@ private:
                     if (ctx.proc.loadNjq (f, err)) afterNjq (f); else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT LOAD", err); }
                 });
             }
-            if (r == 2)
-            {
-                chooser = std::make_unique<juce::FileChooser> ("Save the kit and its sequence", st2.presets().getChildFile ("My sequence.NJQ"), "*.NJQ");
-                chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
-                {
-                    auto f = fc.getResult();
-                    if (f == juce::File()) return;
-                    f = f.withFileExtension ("NJQ");
-                    juce::String err;
-                    if (ctx.proc.saveNjq (f, f.getFileNameWithoutExtension(), err)) afterNjq (f); else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT SAVE", err); }
-                });
-            }
+            if (r == 2) saveAs();
             if (r == 3)
             {
                 chooser = std::make_unique<juce::FileChooser> ("A folder of samples", st2.importFolder.isNotEmpty() ? juce::File (st2.importFolder) : juce::File());
@@ -188,122 +185,11 @@ private:
     }
 
     Ctx& ctx;
-    Segmented rooms;   // the HOST / KEY / PADS modes live in the sequencer room's toolbar
     LcdBox lcd, status;
-    Pill undo { "UNDO" }, redo { "REDO" }, kit { "KIT / FILE" }, fsButton, bdButton, bandsButton { "BANDS" }, toneButton { "TONE" }, play;
+    Pill home { "HOME" }, save { "SAVE" }, undo { "UNDO" }, redo { "REDO" }, kit { "FILE" }, toneButton { "TONE" }, play;
     Knob master;
     juce::Array<juce::File> njqList;
     std::unique_ptr<juce::FileChooser> chooser;
-};
-
-// ================================================================== tree
-class Tree final : public juce::Component, public Part
-{
-public:
-    explicit Tree (Ctx& c) : ctx (c) { refresh(); }
-
-    struct Row { int kind; int index; juce::String text; juce::Array<juce::Colour> dots; bool selected; bool head; int indent; bool on; };
-    enum { Head, PadRow, ViewRow, GridRow, LayerRow, FsRow, BdRow };
-
-    void refresh() override
-    {
-        rows.clear();
-        auto& P = ctx.P();
-        const auto& ks = nb::kits();
-        rows.add ({ Head, 0, "LANES | " + juce::String (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, ctx.proc.currentKit.load())].name).toUpperCase(), {}, false, true, 0, true });
-        for (int p = 0; p < nb::kNumPads; ++p)
-        {
-            Row r { PadRow, p, juce::String (p + 1).paddedLeft ('0', 2) + "  " + ctx.proc.padName (p), {}, ctx.room == 0 && ctx.pad == p, false, 0, true };
-            for (const auto& ins : P.padFx[(size_t) p].inserts) if (ins.kind != nb::CellFx::None) r.dots.add (C::fxColour (ins));
-            for (const auto& c : P.matrix.oneShot.cells) if (c.pad == p && c.scene == ctx.scene() && r.dots.size() < 5) r.dots.add (C::fxColour (c.fx));
-            for (const auto& s : P.fs) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) r.dots.add (C::amber());
-            for (const auto& s : P.bd) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) r.dots.add (C::family ("BOUNCE"));
-            rows.add (r);
-        }
-        rows.add ({ Head, 0, "MATRIXXXER", {}, false, true, 0, true });
-        const juce::String vn[3] = { "Draw | " + juce::String (P.matrix.seq.name), "One Shot | " + juce::String (P.matrix.oneShot.name), "Sample | " + juce::String (P.matrix.sample.name) };
-        const bool on[3] = { P.matrix.seqOn, P.matrix.oneShotOn, P.matrix.sampleOn };
-        for (int v = 0; v < 3; ++v) rows.add ({ ViewRow, v, vn[v], {}, ctx.room == 1 && P.matrix.view == v, false, 0, on[v] });
-        rows.add ({ Head, 0, "LAYERMAX", {}, false, true, 0, true });
-        {
-            // rows that follow a lane play with the sequencer even when the pattern itself is off
-            int follows = 0; for (const auto& f : P.grid.follow) follows += f.on ? 1 : 0;
-            const juce::String state = P.grid.play ? juce::String (" | playing")
-                                     : follows > 0 ? " | " + juce::String (follows) + (follows == 1 ? " row follows" : " rows follow")
-                                                   : juce::String (" | off");
-            rows.add ({ GridRow, 0, "Pattern " + juce::String (P.grid.current + 1) + state, {}, ctx.room == 2, false, 0, P.grid.play || follows > 0 });
-        }
-        rows.add ({ Head, 0, "KEY MAP", {}, false, true, 0, true });
-        for (int l = 0; l < (int) P.keymap.layers.size() && l < 5; ++l)
-            rows.add ({ LayerRow, l, juce::String (P.keymap.layers[(size_t) l].name), { juce::Colour (P.keymap.layers[(size_t) l].colour) }, ctx.room == 3, false, 0, P.keymap.layers[(size_t) l].on });
-        rows.add ({ Head, 0, "WINDOWS", {}, false, true, 0, true });
-        int fsN = 0, bdN = 0;
-        for (const auto& s : P.fs) fsN += s.on ? 1 : 0;
-        for (const auto& s : P.bd) bdN += s.on ? 1 : 0;
-        rows.add ({ FsRow, 0, "Friction Stretch | " + juce::String (fsN) + " of 8", { C::amber() }, ctx.fsOpen, false, 0, true });
-        rows.add ({ BdRow, 0, "Bounce Delay | " + juce::String (bdN) + " of 8", { C::family ("BOUNCE") }, ctx.bdOpen, false, 0, true });
-        repaint();
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        paintPlate (g, getLocalBounds().toFloat());
-        paintLabel (g, "WHERE YOU ARE", { 12, 8, 190, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        int y = 24;
-        rects.clear();
-        for (const auto& r : rows)
-        {
-            const int h = r.head ? 18 : 20;
-            auto rr = juce::Rectangle<int> (8, y, getWidth() - 16, h);
-            rects.add (rr);
-            if (r.head) paintLabel (g, r.text, rr.withTrimmedLeft (4).withTrimmedTop (6), juce::Justification::centredLeft, 7.5f);
-            else
-            {
-                if (r.selected) { paintPearl (g, rr.toFloat(), 8.0f, true); }
-                else if (rr.contains (hover)) { g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRoundedRectangle (rr.toFloat(), 8.0f); }
-                g.setColour (r.on ? C::text() : C::dim());
-                g.setFont (font (12.0f, r.kind == PadRow ? false : true));
-                const int dotsW = r.dots.size() * 9;
-                g.drawText (r.text, rr.withTrimmedLeft (6).withTrimmedRight (dotsW + 4), juce::Justification::centredLeft, true);
-                int x = rr.getRight() - 6 - dotsW;
-                for (auto c : r.dots)
-                {
-                    g.setColour (c); g.fillEllipse ((float) x, (float) rr.getCentreY() - 3.5f, 7.0f, 7.0f);
-                    g.setColour (juce::Colour (0x701f2925)); g.drawEllipse ((float) x, (float) rr.getCentreY() - 3.5f, 7.0f, 7.0f, 0.8f);
-                    x += 9;
-                }
-            }
-            y += h;
-        }
-    }
-
-    void mouseMove (const juce::MouseEvent& e) override { hover = e.getPosition(); repaint(); }
-    void mouseExit (const juce::MouseEvent&) override { hover = { -1, -1 }; repaint(); }
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        for (int i = 0; i < rows.size() && i < rects.size(); ++i)
-        {
-            if (! rects[i].contains (e.getPosition()) || rows[i].head) continue;
-            const auto& r = rows[i];
-            switch (r.kind)
-            {
-                case PadRow: ctx.room = 0; ctx.select ({ Sel::Pad, r.index }); if (! e.mods.isPopupMenu()) ctx.proc.audition (r.index, 0.85f); break;
-                case ViewRow: ctx.room = 1; ctx.P().matrix.view = r.index; ctx.select ({ Sel::None, 0 }); break;
-                case GridRow: ctx.room = 2; ctx.select ({ Sel::Grid, 0 }); break;
-                case LayerRow: ctx.room = 3; if (ctx.refreshAll) ctx.refreshAll(); break;
-                case FsRow: ctx.openWindow (true, ctx.fsSlot); break;
-                case BdRow: ctx.openWindow (false, ctx.bdSlot); break;
-                default: break;
-            }
-            return;
-        }
-    }
-
-private:
-    Ctx& ctx;
-    juce::Array<Row> rows;
-    juce::Array<juce::Rectangle<int>> rects;
-    juce::Point<int> hover { -1, -1 };
 };
 
 // ================================================================== mod dock
@@ -341,8 +227,16 @@ public:
 
     nb::LfoSpec* lfo() { return ctx.dockSrc == nb::ModSrc::Lfo1 ? &ctx.P().mod.lfo1 : ctx.dockSrc == nb::ModSrc::Lfo2 ? &ctx.P().mod.lfo2 : nullptr; }
 
-    juce::Rectangle<int> tileRect (int i) const { return { 106 + i * 92, 10, 86, getHeight() - 20 }; }
-    juce::Rectangle<int> editorArea() const { return { 1032, 6, 286, getHeight() - 12 }; }
+    // In the MOD room (step 3) the sources sit in rows of five, with the selected one's settings under them; the
+    // old strip layout stays for a window wide and low enough.
+    bool strip() const { return getWidth() >= 1200 && getHeight() < 200; }
+    juce::Rectangle<int> tileRect (int i) const
+    {
+        if (strip()) return { 106 + i * 92, 10, 86, getHeight() - 20 };
+        const int cols = 5, w = (getWidth() - 28 - (cols - 1) * 8) / cols;
+        return { 14 + (i % cols) * (w + 8), 110 + (i / cols) * 128, w, 120 };
+    }
+    juce::Rectangle<int> editorArea() const { return strip() ? juce::Rectangle<int> { 1032, 6, 286, getHeight() - 12 } : juce::Rectangle<int> { 14, 382, std::min (520, getWidth() - 140), 130 }; }
 
     void refresh() override
     {
@@ -378,15 +272,17 @@ public:
         rate.setBounds (row.removeFromLeft (76));
         envA.setBounds (e.withWidth (76).withTrimmedTop (-28));
         envD.setBounds (e.withWidth (76).withX (e.getX() + 80).withTrimmedTop (-28));
-        listAll.setBounds (getWidth() - 84, getHeight() / 2 - 16, 74, 32);
+        listAll.setBounds (strip() ? juce::Rectangle<int> (getWidth() - 84, getHeight() / 2 - 16, 74, 32) : juce::Rectangle<int> (getWidth() - 110, 382, 96, 32));
     }
 
     void paint (juce::Graphics& g) override
     {
         paintPlate (g, getLocalBounds().toFloat());
-        paintLabel (g, "MOD DOCK", { 14, 14, 90, 12 }, juce::Justification::centredLeft, 8.0f);
+        paintLabel (g, strip() ? "MOD DOCK" : "MOD | WHAT MOVES THE KNOBS", { 14, 14, 300, 12 }, juce::Justification::centredLeft, 8.0f);
         g.setColour (C::dim()); g.setFont (font (10.5f));
-        g.drawFittedText ("Drag a source onto any knob. Right-click a knob to remove.", juce::Rectangle<int> (14, 30, 86, 70), juce::Justification::topLeft, 5);
+        if (strip()) g.drawFittedText ("Drag a source onto any knob. Right-click a knob to remove.", juce::Rectangle<int> (14, 30, 86, 70), juce::Justification::topLeft, 5);
+        else g.drawFittedText ("Drag a source onto a knob in the inspector to move it. Click a source to set it up below; right-click a knob to take a source off it. "
+                               "LIST ALL shows every route.", juce::Rectangle<int> (14, 34, getWidth() - 28, 60), juce::Justification::topLeft, 3);
         auto& m = ctx.P().mod;
         for (int i = 0; i < (int) nb::ModSrc::Count; ++i)
         {
@@ -594,7 +490,6 @@ private:
 };
 
 std::unique_ptr<juce::Component> makeHeader (Ctx& c) { return std::make_unique<Header> (c); }
-std::unique_ptr<juce::Component> makeTree (Ctx& c) { return std::make_unique<Tree> (c); }
 std::unique_ptr<juce::Component> makeDock (Ctx& c) { return std::make_unique<Dock> (c); }
 std::unique_ptr<juce::Component> makeRouteList (Ctx& c) { return std::make_unique<RouteList> (c); }
 
@@ -605,19 +500,28 @@ Shell::Shell (NeoBeatProcessor& p) : ctx (p)
     nsui::setSkin (nsui::lookFor (nsui::skins::chromePearlDeep()));
     look.apply();
     setLookAndFeel (&look);
-    header = makeHeader (ctx); tree = makeTree (ctx); inspector = makeInspector (ctx); dock = makeDock (ctx);
+    header = makeHeader (ctx); tree = makeLayerPanel (ctx); inspector = makeInspector (ctx); strip = makeKeyStrip (ctx); start = makeStartScreen (ctx);
     rooms[0] = makeKitRoom (ctx); rooms[1] = makeMatrixRoom (ctx); rooms[2] = makeGridRoom (ctx); rooms[3] = makeKeyMapRoom (ctx); rooms[4] = makeJackRoom (ctx);
+    rooms[5] = makeFxRoom (ctx); rooms[6] = makeModRoom (ctx); rooms[7] = makeMixRoom (ctx);
     fsWindow = makeFrictionWindow (ctx); bdWindow = makeBounceWindow (ctx); bandsWindow = makeBandsWindow (ctx); toneWindow = makeToneWindow (ctx); routeList = makeRouteList (ctx);
     overlays[0] = makeExportPanel (ctx); overlays[1] = makeMidiPanel (ctx); overlays[2] = makeImportPanel (ctx); overlays[3] = makeDefaultPrompt (ctx); overlays[4] = makeNotice (ctx);
-    for (auto* c : { header.get(), tree.get(), inspector.get(), dock.get() }) addAndMakeVisible (c);
+    for (auto* c : { header.get(), tree.get(), inspector.get(), strip.get() }) addAndMakeVisible (c);
+    addChildComponent (unfold);
+    unfold.onClick = [this] { ctx.inspectorFolded = false; refresh(); resized(); };
+    unfold.setTooltip ("Bring the inspector back");
     for (auto& r : rooms) addChildComponent (r.get());
     for (auto* c : { fsWindow.get(), bdWindow.get(), bandsWindow.get(), toneWindow.get(), routeList.get() }) addChildComponent (c);
     for (auto& o : overlays) { addChildComponent (o.get()); if (auto* part = dynamic_cast<Part*> (o.get())) parts.push_back (part); }
     addMouseListener (this, true);       // every child's mouse-up ends a gesture
     setWantsKeyboardFocus (true);
     lateSeen = ctx.proc.lateHits();
-    for (auto* c : { header.get(), tree.get(), inspector.get(), dock.get(), rooms[0].get(), rooms[1].get(), rooms[2].get(), rooms[3].get(), rooms[4].get(), fsWindow.get(), bdWindow.get(), bandsWindow.get(), toneWindow.get(), routeList.get() })
+    for (auto* c : { header.get(), tree.get(), inspector.get(), strip.get(), fsWindow.get(), bdWindow.get(), bandsWindow.get(), toneWindow.get(), routeList.get() })
         if (auto* part = dynamic_cast<Part*> (c)) parts.push_back (part);
+    for (auto& r : rooms) if (auto* part = dynamic_cast<Part*> (r.get())) parts.push_back (part);
+    addChildComponent (*start);                               // over everything but the overlays
+    if (auto* part = dynamic_cast<Part*> (start.get())) parts.push_back (part);
+    ctx.home = p.showStart.load();
+    ctx.layer = 0;
     ctx.refreshAll = [this] { triggerAsyncUpdate(); };
     ctx.refreshNow = [this] { cancelPendingUpdate(); refresh(); };
     setSize (1440, 900);
@@ -639,11 +543,18 @@ void Shell::paint (juce::Graphics& g) { paintChassis (g, getLocalBounds().toFloa
 
 void Shell::resized()
 {
+    // the five regions; the inspector and the keyboard strip fold away, and the room takes their space
+    const int top = 84, stripH = ctx.stripFolded ? 40 : 116, bottom = 900 - 16 - stripH - 12;
+    const int roomW = ctx.inspectorFolded ? 1424 - 244 - 34 : 820;
     header->setBounds (0, 0, 1440, 72);
-    tree->setBounds (16, 84, 216, 664);
-    for (auto& r : rooms) r->setBounds (244, 84, 820, 664);
-    inspector->setBounds (1076, 84, 348, 664);
-    dock->setBounds (16, 760, 1408, 124);
+    tree->setBounds (16, top, 216, bottom - top);
+    for (auto& r : rooms) r->setBounds (244, top, roomW, bottom - top);
+    inspector->setBounds (1076, top, 348, bottom - top);
+    inspector->setVisible (! ctx.inspectorFolded);
+    unfold.setVisible (ctx.inspectorFolded);
+    unfold.setBounds (1424 - 28, top, 28, 120);
+    strip->setBounds (16, 900 - 16 - stripH, 1408, stripH);
+    start->setBounds (getLocalBounds());
     fsWindow->setBounds (130, 60, 1180, 760);
     bdWindow->setBounds (130, 60, 1180, 760);
     bandsWindow->setBounds (70, 52, 1300, 836);      // the shared BANDS panel is laid out at 1280 x 736
@@ -678,6 +589,10 @@ void Shell::mouseUp (const juce::MouseEvent&)
 
 void Shell::refresh()
 {
+    // the folds change the regions' sizes
+    if (inspector->isVisible() == ctx.inspectorFolded || (strip->getHeight() == 40) != ctx.stripFolded) resized();
+    start->setVisible (ctx.home);
+    if (ctx.home) start->toFront (false);
     for (int i = 0; i < (int) rooms.size(); ++i) rooms[(size_t) i]->setVisible (i == ctx.room);
     fsWindow->setVisible (ctx.fsOpen);
     bdWindow->setVisible (ctx.bdOpen);

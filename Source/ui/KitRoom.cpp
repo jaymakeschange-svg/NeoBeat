@@ -592,7 +592,8 @@ public:
         save.setBounds (top.removeFromLeft (58).reduced (2, 3));
         clear.setBounds (top.removeFromLeft (62).reduced (2, 3));
         kitBox.setBounds (top.removeFromLeft (150).reduced (4, 3));
-        modes.setBounds (top.reduced (2, 0));
+        // fixed width, so the three buttons keep their size when the inspector folds and the room widens
+        modes.setBounds (top.removeFromLeft (std::min (top.getWidth(), 224)).reduced (2, 0));
         pads.setBounds (14, 54, 400, 180);
         swing.setBounds (656, 124, 70, 96);
         tempo.setBounds (730, 124, 70, 96);

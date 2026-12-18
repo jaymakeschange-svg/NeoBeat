@@ -1,0 +1,811 @@
+// NeoBeat 3.0 - the frame (build step 3): the start screen, the layer panel on the left, the keyboard strip at
+// the bottom, and the whole-preset rooms the frame adds (FX, MOD, MIX). The user's plan: "NeoBeat: a layered
+// interface plan", "Opening NeoBeat: the start screen" and "The main window" - five regions that stay where
+// they are in every room: the top bar, the layer panel, the room, the inspector and the keyboard strip.
+//
+// A preset holds four kinds of layer - Drums, Matrixxxer, Layermax, Sampler (Rt.h, Layer) - each with its own
+// level, mute and solo on its card. Several layers of a kind come with step 4.
+#include "UI.h"
+
+namespace ui
+{
+juce::Colour layerColour (int k)
+{
+    static const juce::uint32 c[] = { 0xff4fc7b4, 0xffe0a24a, 0xff8ea6f2, 0xffc58ee0 };
+    return juce::Colour (c[juce::jlimit (0, 3, k)]);
+}
+int roomOfLayer (int k) { static const int r[] = { 0, 1, 2, 3 }; return r[juce::jlimit (0, 3, k)]; }
+
+namespace
+{
+// The order layers are shown in, everywhere: the plan's (Drums, Layermax, Matrixxxer, Sampler), as on the start
+// screen. The engine numbers them otherwise (nb::Layer), so cards, the legend and the mix map through this.
+constexpr int kShown[nb::kNumLayers] = { nb::kLayerDrums, nb::kLayerGrid, nb::kLayerMatrix, nb::kLayerSampler };
+int shownAt (int layer) { for (int i = 0; i < nb::kNumLayers; ++i) if (kShown[i] == layer) return i; return 0; }
+
+juce::String dbText (float db) { return db <= -59.5f ? juce::String ("off") : (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB"; }
+
+// what a layer is doing, in a few words, for its card
+juce::String layerState (Ctx& ctx, int k)
+{
+    auto& P = ctx.P();
+    if (k == nb::kLayerDrums)
+    {
+        const auto& ks = nb::kits();
+        return juce::String (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, ctx.proc.currentKit.load())].name) + " | 16 lanes";
+    }
+    if (k == nb::kLayerMatrix)
+    {
+        juce::StringArray on;
+        if (P.matrix.seqOn) on.add ("Draw");
+        if (P.matrix.oneShotOn) on.add ("One Shot");
+        if (P.matrix.sampleOn) on.add ("Sample");
+        return on.isEmpty() ? juce::String ("nothing on") : on.joinIntoString (", ") + " on";
+    }
+    if (k == nb::kLayerGrid)
+    {
+        int follows = 0; for (const auto& f : P.grid.follow) follows += f.on ? 1 : 0;
+        return "Pattern " + juce::String (P.grid.current + 1) + (P.grid.play ? " | playing" : follows > 0 ? " | follows the lanes" : " | off");
+    }
+    int zones = 0;
+    for (const auto& z : P.keymap.zones) zones += (z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) ? 1 : 0;
+    return zones == 0 ? juce::String ("no samples on the keys yet") : juce::String (zones) + (zones == 1 ? " sample zone" : " sample zones");
+}
+} // namespace
+
+// ================================================================== a vertical fader
+// Drag up and down; double-click for 0 dB. Used for the layers and the lanes in MIX.
+class Fader final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    Fader (float lo, float hi) : lo (lo), hi (hi) {}
+    std::function<void (float)> onChange;
+    std::function<juce::String (float)> toText = [] (float v) { return dbText (v); };
+    juce::String label;
+    juce::Colour colour = C::teal();
+    void setValue (float v) { if (v != value) { value = juce::jlimit (lo, hi, v); repaint(); } }
+    float getValue() const { return value; }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        paintLabel (g, label, getLocalBounds().removeFromTop (14), juce::Justification::centred, 6.5f);
+        auto track = travel();
+        paintWell (g, track.expanded (5.0f, 4.0f));
+        const float y = yOf (value);
+        g.setColour (colour.withAlpha (0.55f));
+        g.fillRoundedRectangle (track.withTop (y), 2.5f);
+        const float zero = yOf (0.0f);
+        g.setColour (C::dim()); g.drawHorizontalLine ((int) zero, track.getX() - 7.0f, track.getRight() + 7.0f);
+        auto cap = juce::Rectangle<float> (r.getCentreX() - 13.0f, y - 7.0f, 26.0f, 14.0f);
+        paintPearl (g, cap, 5.0f);
+        g.setColour (C::text()); g.setFont (font (10.0f));
+        g.drawText (toText (value), getLocalBounds().removeFromBottom (14), juce::Justification::centred, true);
+    }
+    void mouseDown (const juce::MouseEvent& e) override { dragStart = value; dragY = e.position.y; }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const float range = hi - lo, perPixel = range / std::max (20.0f, travel().getHeight()) * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+        set (dragStart - (e.position.y - dragY) * perPixel);
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { set (juce::jlimit (lo, hi, 0.0f)); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { set (value + w.deltaY * (hi - lo) * 0.05f); }
+
+private:
+    juce::Rectangle<float> travel() const { return getLocalBounds().toFloat().reduced (0.0f, 22.0f).withSizeKeepingCentre (6.0f, (float) getHeight() - 52.0f); }
+    float yOf (float v) const { auto t = travel(); return t.getBottom() - (v - lo) / (hi - lo) * t.getHeight(); }
+    void set (float v) { v = juce::jlimit (lo, hi, v); if (v == value) return; value = v; repaint(); if (onChange) onChange (v); }
+    float lo, hi, value = 0.0f, dragStart = 0.0f, dragY = 0.0f;
+};
+
+// ================================================================== the layer panel (left)
+// A card per layer - its name, what it is doing, mute, solo, level - then the whole-preset rooms. Click a card or a
+// room to open it. While Drums is open its sixteen lanes are listed under it, one click to pick a lane.
+class LayerPanel final : public juce::Component, public Part
+{
+public:
+    explicit LayerPanel (Ctx& c) : ctx (c) { refresh(); }
+
+    void refresh() override { layout(); repaint(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        paintPlate (g, getLocalBounds().toFloat());
+        paintLabel (g, "LAYERS", { 12, 8, 120, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
+        auto& P = ctx.P();
+        for (int k = 0; k < nb::kNumLayers; ++k)
+        {
+            const auto r = cards[(size_t) k].toFloat();
+            const bool open = ctx.layer == k;
+            paintPearl (g, r, 10.0f, open);
+            if (! open && r.contains (hover.toFloat())) { g.setColour (juce::Colours::white.withAlpha (0.25f)); g.fillRoundedRectangle (r, 10.0f); }
+            g.setColour (layerColour (k)); g.fillRoundedRectangle (r.withWidth (5.0f).reduced (0.0f, 8.0f).translated (6.0f, 0.0f), 2.5f);
+            const auto& m = P.layerMix[(size_t) k];
+            const bool heard = ! m.mute && (! anySolo() || m.solo);
+            g.setColour (heard ? C::text() : C::dim());
+            g.setFont (caps (12.5f));
+            g.drawText (juce::String (nb::layerName (k)).toUpperCase(), cards[(size_t) k].withTrimmedLeft (18).withHeight (24).translated (0, 4), juce::Justification::centredLeft, true);
+            g.setColour (C::dim()); g.setFont (font (10.5f));
+            g.drawText (layerState (ctx, k), cards[(size_t) k].withTrimmedLeft (18).withTrimmedRight (8).withTop (cards[(size_t) k].getY() + 24).withHeight (14), juce::Justification::centredLeft, true);
+            // the level, as a bar along the card's foot: drag it, double-click for 0 dB
+            const auto lv = levelBar (k).toFloat();
+            g.setColour (juce::Colour (0x30000000)); g.fillRoundedRectangle (lv, 3.0f);
+            const float f = (m.levelDb + 60.0f) / 72.0f;
+            g.setColour (layerColour (k).withAlpha (heard ? 0.9f : 0.35f)); g.fillRoundedRectangle (lv.withWidth (lv.getWidth() * juce::jlimit (0.0f, 1.0f, f)), 3.0f);
+            g.setColour (C::dim()); g.setFont (font (9.5f));
+            g.drawText (dbText (m.levelDb), levelBar (k).translated (0, -13).withHeight (12), juce::Justification::centredRight, false);
+            pill (g, muteRect (k), "M", m.mute, juce::Colour (0xffd96b5a));
+            pill (g, soloRect (k), "S", m.solo, juce::Colour (0xffe3c24a));
+        }
+        // Drums' lanes, while Drums is open
+        for (int p = 0; p < (int) laneRows.size(); ++p)
+        {
+            const auto r = laneRows[(size_t) p];
+            const bool sel = ctx.room == 0 && ctx.pad == p;
+            if (sel) paintPearl (g, r.toFloat(), 6.0f, true);
+            else if (r.contains (hover)) { g.setColour (juce::Colours::white.withAlpha (0.3f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
+            g.setColour (C::text()); g.setFont (font (10.5f));
+            g.drawText (juce::String (p + 1).paddedLeft ('0', 2) + "  " + ctx.proc.padName (p), r.withTrimmedLeft (8), juce::Justification::centredLeft, true);
+        }
+        if (! roomRows.empty())
+            paintLabel (g, "ROOMS | THE WHOLE PRESET", { 12, roomRows.front().getY() - 18, 190, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
+        static const char* roomNames[] = { "KEY MAP", "FX", "MOD", "JACK", "MIX" };
+        static const char* roomLines[] = { "which keys start what", "windows, BANDS and TONE", "LFOs, envelope, random, XY", "IDM Jack and ROLL", "every layer and lane level" };
+        for (int i = 0; i < (int) roomRows.size(); ++i)
+        {
+            const auto r = roomRows[(size_t) i];
+            const bool open = ctx.layer < 0 && ctx.room == roomIndex (i);
+            if (open) paintPearl (g, r.toFloat(), 8.0f, true);
+            else if (r.contains (hover)) { g.setColour (juce::Colours::white.withAlpha (0.3f)); g.fillRoundedRectangle (r.toFloat(), 8.0f); }
+            g.setColour (C::text()); g.setFont (caps (11.0f));
+            g.drawText (roomNames[i], r.withTrimmedLeft (10).withWidth (70), juce::Justification::centredLeft, true);
+            g.setColour (C::dim()); g.setFont (font (10.0f));
+            g.drawText (roomLines[i], r.withTrimmedLeft (78).withTrimmedRight (6), juce::Justification::centredLeft, true);
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override { hover = e.getPosition(); repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = { -1, -1 }; repaint(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto pt = e.getPosition();
+        dragging = -1;
+        for (int k = 0; k < nb::kNumLayers; ++k)
+        {
+            auto& m = ctx.P().layerMix[(size_t) k];
+            if (muteRect (k).contains (pt)) { m.mute = ! m.mute; ctx.changed (false); repaint(); return; }
+            if (soloRect (k).contains (pt)) { m.solo = ! m.solo; ctx.changed (false); repaint(); return; }
+            if (levelBar (k).expanded (0, 5).contains (pt))
+            {
+                if (e.getNumberOfClicks() > 1) { m.levelDb = 0.0f; ctx.changed (false); repaint(); return; }
+                dragging = k; dragX = pt.x; dragFrom = m.levelDb; return;
+            }
+            if (cards[(size_t) k].contains (pt)) { open (k); return; }
+        }
+        for (int p = 0; p < (int) laneRows.size(); ++p)
+            if (laneRows[(size_t) p].contains (pt))
+            {
+                ctx.room = 0; ctx.layer = 0; ctx.select ({ Sel::Pad, p });
+                if (! e.mods.isPopupMenu()) ctx.proc.audition (p, 0.85f);
+                return;
+            }
+        for (int i = 0; i < (int) roomRows.size(); ++i)
+            if (roomRows[(size_t) i].contains (pt))
+            {
+                ctx.room = roomIndex (i); ctx.layer = -1;
+                if (ctx.room == 3) ctx.select ({ Sel::None, 0 });
+                if (ctx.refreshAll) ctx.refreshAll();
+                return;
+            }
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging < 0) return;
+        auto& m = ctx.P().layerMix[(size_t) dragging];
+        const float perPixel = 72.0f / (float) levelBar (dragging).getWidth() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+        m.levelDb = juce::jlimit (-60.0f, 12.0f, dragFrom + (float) (e.getPosition().x - dragX) * perPixel);
+        ctx.changed (false);
+        repaint();
+    }
+
+private:
+    static int roomIndex (int i) { static const int r[] = { 3, 5, 6, 4, 7 }; return r[i]; }
+    bool anySolo() const { for (const auto& m : ctx.P().layerMix) if (m.solo) return true; return false; }
+    void open (int k)
+    {
+        ctx.layer = k; ctx.room = roomOfLayer (k);
+        if (k == nb::kLayerDrums) ctx.select ({ Sel::Pad, ctx.pad });
+        else if (k == nb::kLayerGrid) ctx.select ({ Sel::Grid, 0 });
+        else ctx.select ({ Sel::None, 0 });
+    }
+    juce::Rectangle<int> muteRect (int k) const { return { cards[(size_t) k].getRight() - 52, cards[(size_t) k].getY() + 7, 22, 18 }; }
+    juce::Rectangle<int> soloRect (int k) const { return { cards[(size_t) k].getRight() - 28, cards[(size_t) k].getY() + 7, 22, 18 }; }
+    juce::Rectangle<int> levelBar (int k) const { const auto c = cards[(size_t) k]; return { c.getX() + 18, c.getBottom() - 12, c.getWidth() - 28, 5 }; }
+    static void pill (juce::Graphics& g, juce::Rectangle<int> r, const char* t, bool on, juce::Colour onColour)
+    {
+        g.setColour (on ? onColour : juce::Colour (0x22000000)); g.fillRoundedRectangle (r.toFloat(), 5.0f);
+        g.setColour (on ? juce::Colours::black.withAlpha (0.8f) : C::dim()); g.setFont (caps (9.5f));
+        g.drawText (t, r, juce::Justification::centred, false);
+    }
+    void layout()
+    {
+        const int w = getWidth() - 16;
+        int y = 24;
+        laneRows.clear(); roomRows.clear();
+        for (int i = 0; i < nb::kNumLayers; ++i)
+        {
+            const int k = kShown[i];
+            cards[(size_t) k] = { 8, y, w, 56 };
+            y += 60;
+            if (k == nb::kLayerDrums && ctx.layer == nb::kLayerDrums)
+            {
+                for (int p = 0; p < nb::kNumPads; ++p) laneRows.push_back ({ 14, y + p * 14, w - 6, 14 });
+                y += nb::kNumPads * 14 + 4;
+            }
+        }
+        y = std::max (y + 20, getHeight() - 5 * 23 - 8);
+        for (int i = 0; i < 5; ++i) roomRows.push_back ({ 8, y + i * 23, w, 22 });
+    }
+
+    Ctx& ctx;
+    std::array<juce::Rectangle<int>, nb::kNumLayers> cards {};
+    std::vector<juce::Rectangle<int>> laneRows, roomRows;
+    juce::Point<int> hover { -1, -1 };
+    int dragging = -1, dragX = 0;
+    float dragFrom = 0.0f;
+};
+
+// ================================================================== the keyboard strip (bottom)
+// What every key plays, in the colour of the layer it plays: the Drums lanes on their keys, the Sampler's samples,
+// the Layermax patterns and the One Shot cells the key map puts on keys. Press a key to hear it. It folds away.
+class KeyStrip final : public juce::Component, public Part
+{
+public:
+    explicit KeyStrip (Ctx& c) : ctx (c)
+    {
+        addAndMakeVisible (fold);
+        fold.onClick = [this] { ctx.stripFolded = ! ctx.stripFolded; if (ctx.refreshAll) ctx.refreshAll(); };
+        fold.setTooltip ("Fold the keyboard strip away, for a taller room, or bring it back");
+    }
+    static constexpr int kLow = 24, kHigh = 96;   // C0 to C6
+
+    void refresh() override
+    {
+        fold.setButtonText (ctx.stripFolded ? "SHOW KEYS" : "FOLD");
+        owner.fill (-1);
+        const auto& P = ctx.P();
+        for (const auto& z : P.keymap.zones)
+        {
+            const int layer = z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit ? nb::kLayerSampler
+                            : z.src == nb::ZoneSource::GridPattern ? nb::kLayerGrid : nb::kLayerDrums;
+            for (int n = std::max (0, z.loKey); n <= std::min (127, z.hiKey); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
+        }
+        repaint();
+    }
+    void tick() override
+    {
+        // a key the strip holds shows as pressed; nothing else to animate
+    }
+    void resized() override { fold.setBounds (getWidth() - 96, 8, 84, 24); }
+
+    void paint (juce::Graphics& g) override
+    {
+        paintPlate (g, getLocalBounds().toFloat());
+        paintLabel (g, "KEYS", { 14, 10, 80, 12 }, juce::Justification::centredLeft, 8.0f);
+        if (ctx.stripFolded) return;
+        g.setColour (C::dim()); g.setFont (font (10.0f));
+        g.drawFittedText ("Each key in the colour of the layer it plays. Press one to hear it.", juce::Rectangle<int> (14, 28, 130, 60), juce::Justification::topLeft, 4);
+        for (int k = 0; k < nb::kNumLayers; ++k)      // the colours, named
+        {
+            const int x = 14 + (shownAt (k) % 2) * 68, y = 72 + (shownAt (k) / 2) * 14;
+            g.setColour (layerColour (k)); g.fillEllipse ((float) x, (float) y + 2.0f, 7.0f, 7.0f);
+            g.setColour (C::dim()); g.setFont (font (9.5f));
+            g.drawText (nb::layerName (k), x + 10, y - 1, 58, 12, juce::Justification::centredLeft, true);
+        }
+        const auto area = keysArea();
+        // white keys
+        for (int n = kLow; n <= kHigh; ++n)
+        {
+            if (isBlack (n)) continue;
+            auto r = keyRect (n, area).toFloat();
+            g.setColour (n == held ? juce::Colour (0xffd8e0dc) : juce::Colour (0xfff4f6f3)); g.fillRoundedRectangle (r, 3.0f);
+            if (owner[(size_t) n] >= 0) { g.setColour (layerColour (owner[(size_t) n]).withAlpha (0.85f)); g.fillRoundedRectangle (r.withTop (r.getBottom() - 16.0f).reduced (2.0f, 2.0f), 2.0f); }
+            g.setColour (juce::Colour (0x40000000)); g.drawRoundedRectangle (r, 3.0f, 0.8f);
+            if (n % 12 == 0) { g.setColour (C::dim()); g.setFont (font (9.0f)); g.drawText (noteName (n), r.toNearestInt().withTrimmedBottom (18).withTrimmedTop ((int) r.getHeight() - 32), juce::Justification::centred, false); }
+        }
+        for (int n = kLow; n <= kHigh; ++n)
+        {
+            if (! isBlack (n)) continue;
+            auto r = keyRect (n, area).toFloat();
+            g.setColour (n == held ? juce::Colour (0xff59615d) : juce::Colour (0xff2b302d)); g.fillRoundedRectangle (r, 2.5f);
+            if (owner[(size_t) n] >= 0) { g.setColour (layerColour (owner[(size_t) n])); g.fillRoundedRectangle (r.withTop (r.getBottom() - 10.0f).reduced (2.0f, 2.0f), 2.0f); }
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override { press (noteAt (e.getPosition()), e); }
+    void mouseDrag (const juce::MouseEvent& e) override { const int n = noteAt (e.getPosition()); if (n != held) { release(); press (n, e); } }
+    void mouseUp (const juce::MouseEvent&) override { release(); }
+
+private:
+    static bool isBlack (int n) { const int k = n % 12; return k == 1 || k == 3 || k == 6 || k == 8 || k == 10; }
+    juce::Rectangle<int> keysArea() const { return { 160, 10, getWidth() - 160 - 110, getHeight() - 20 }; }
+    int whiteIndex (int n) const { int w = 0; for (int m = kLow; m < n; ++m) if (! isBlack (m)) ++w; return w; }
+    int whiteCount() const { int w = 0; for (int m = kLow; m <= kHigh; ++m) if (! isBlack (m)) ++w; return w; }
+    juce::Rectangle<int> keyRect (int n, juce::Rectangle<int> a) const
+    {
+        const float ww = (float) a.getWidth() / (float) whiteCount();
+        if (! isBlack (n)) return juce::Rectangle<float> (a.getX() + whiteIndex (n) * ww, (float) a.getY(), ww - 1.0f, (float) a.getHeight()).toNearestInt();
+        const float x = a.getX() + whiteIndex (n) * ww - ww * 0.32f;
+        return juce::Rectangle<float> (x, (float) a.getY(), ww * 0.64f, a.getHeight() * 0.6f).toNearestInt();
+    }
+    int noteAt (juce::Point<int> p) const
+    {
+        const auto a = keysArea();
+        if (! a.contains (p)) return -1;
+        for (int n = kLow; n <= kHigh; ++n) if (isBlack (n) && keyRect (n, a).contains (p)) return n;
+        for (int n = kLow; n <= kHigh; ++n) if (! isBlack (n) && keyRect (n, a).contains (p)) return n;
+        return -1;
+    }
+    void press (int n, const juce::MouseEvent& e)
+    {
+        if (n < 0 || ctx.stripFolded) return;
+        held = n;
+        const auto a = keysArea();
+        const float vel = juce::jlimit (0.2f, 1.0f, 0.35f + 0.65f * (float) (e.getPosition().y - a.getY()) / (float) std::max (1, a.getHeight()));
+        ctx.proc.auditionNote (n, vel);
+        repaint();
+    }
+    void release() { if (held >= 0) ctx.proc.auditionNoteOff (held); held = -1; repaint(); }
+
+    Ctx& ctx;
+    Pill fold { "FOLD" };
+    std::array<int, 128> owner {};
+    int held = -1;
+};
+
+// ================================================================== the start screen
+// A new NeoBeat opens here: one tile per function on the left, the presets on the right with the search already
+// focused. Drop a file on a tile to start with it. A project reopened in its host skips this; HOME brings it back.
+class StartScreen final : public juce::Component, public Part, public juce::FileDragAndDropTarget
+{
+public:
+    explicit StartScreen (Ctx& c) : ctx (c)
+    {
+        addAndMakeVisible (search);
+        search.setTextToShowWhenEmpty ("Search presets: a name, a family, a tempo", C::lcdDim());
+        search.setFont (font (15.0f));
+        search.onTextChange = [this] { filter(); };
+        search.onReturnKey = [this] { if (! shown.empty()) choose (shown.front()); };
+        search.onEscapeKey = [this] { close(); };
+        addAndMakeVisible (view);
+        view.setViewedComponent (&list, false);
+        view.setScrollBarsShown (true, false);
+        list.owner = this;
+        addAndMakeVisible (back);
+        back.onClick = [this] { close(); };
+        back.setTooltip ("Back to the preset as it is");
+        addAndMakeVisible (opensHere);
+        opensHere.onClick = [this] { auto st = shared::Settings::load(); st.startupNjq.clear(); st.save(); refresh(); };
+        opensHere.setTooltip ("A new NeoBeat opens on this screen instead of your default preset");
+    }
+
+    void refresh() override
+    {
+        items.clear();
+        for (const auto& f : ctx.proc.njqFiles()) items.push_back ({ 0, 0, f, f.getFileNameWithoutExtension(), "my preset" });
+        for (int k = 0; k < (int) nb::kits().size(); ++k) items.push_back ({ 1, k, {}, juce::String (nb::kits()[(size_t) k].name), "factory kit" });
+        for (int i = 0; i < nb::numPatterns(); ++i)
+        {
+            const auto p = nb::patternPreset (i);
+            items.push_back ({ 2, i, {}, juce::String (p.name), juce::String (p.family) + " | " + juce::String (juce::roundToInt (p.tempo)) + " BPM" });
+        }
+        recentFiles = ctx.proc.recent();
+        const auto st = shared::Settings::load();
+        startsOn = st.startupNjq.isNotEmpty() ? juce::File (st.startupNjq).getFileNameWithoutExtension() : juce::String();
+        opensHere.setVisible (startsOn.isNotEmpty());
+        filter();
+        resized();
+        repaint();
+    }
+    void visibilityChanged() override
+    {
+        if (isVisible()) { refresh(); juce::Component::SafePointer<StartScreen> safe (this); juce::MessageManager::callAsync ([safe] { if (safe != nullptr && safe->isShowing()) safe->search.grabKeyboardFocus(); }); }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        paintChassis (g, getLocalBounds().toFloat());
+        auto brand = juce::Rectangle<float> (40, 28, 220, 64);
+        paintPearl (g, brand, 16.0f);
+        paintGem (g, { brand.getX() + 16, brand.getCentreY() - 6, 12, 12 });
+        g.setFont (caps (22.0f)); g.setColour (C::text());
+        g.drawText ("NEOBEAT", brand.toNearestInt().withTrimmedLeft (38).withTrimmedBottom (18), juce::Justification::centredLeft);
+        paintLabel (g, "3.0 | START", brand.toNearestInt().withTrimmedLeft (38).withTrimmedTop (38), juce::Justification::centredLeft, 7.0f);
+        paintLabel (g, "START WITH | CLICK A TILE, OR DROP A FILE ON ONE", { 44, 112, 600, 14 }, juce::Justification::centredLeft, 8.0f, C::dim());
+        for (int i = 0; i < kTiles; ++i)
+        {
+            const auto r = tileRect (i).toFloat();
+            const bool enabled = i != kDesign;
+            paintPlate (g, r, 16.0f);
+            if (enabled && (r.contains (hover.toFloat()) || i == dropTile)) { g.setColour (C::teal().withAlpha (0.18f)); g.fillRoundedRectangle (r, 16.0f); }
+            static const int tileLayer[] = { nb::kLayerDrums, nb::kLayerGrid, nb::kLayerMatrix, nb::kLayerSampler };
+            if (i < 4) { g.setColour (layerColour (tileLayer[i])); g.fillRoundedRectangle (r.withWidth (6.0f).reduced (0.0f, 18.0f).translated (12.0f, 0.0f), 3.0f); }
+            g.setColour (enabled ? C::text() : C::dim()); g.setFont (caps (17.0f));
+            g.drawText (tileNames[i], tileRect (i).withTrimmedLeft (30).withHeight (40).translated (0, 14), juce::Justification::centredLeft, true);
+            g.setColour (C::dim()); g.setFont (font (12.5f));
+            g.drawFittedText (tileLines[i], tileRect (i).withTrimmedLeft (30).withTrimmedRight (16).withTop (tileRect (i).getY() + 52).withHeight (64), juce::Justification::topLeft, 4, 1.0f);
+        }
+        // recent, under its tile
+        const auto rr = tileRect (kRecent);
+        if (recentFiles.isEmpty())
+        {
+            g.setColour (C::dim()); g.setFont (font (12.0f));
+            g.drawText ("Nothing yet: what you open or save shows here.", rr.withTrimmedLeft (30).withTop (rr.getY() + 90).withHeight (18), juce::Justification::centredLeft, true);
+        }
+        for (int i = 0; i < recentFiles.size(); ++i)
+        {
+            const auto r = recentRow (i);
+            if (r.contains (hover)) { g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
+            g.setColour (C::text()); g.setFont (font (12.0f));
+            g.drawText (recentFiles[i].getFileNameWithoutExtension(), r.withTrimmedLeft (8), juce::Justification::centredLeft, true);
+        }
+        // the presets
+        const auto br = browserRect();
+        paintPlate (g, br.toFloat(), 16.0f);
+        paintLabel (g, "PRESETS | TYPE TO SEARCH, RETURN OPENS THE FIRST", br.withHeight (22).translated (18, 10), juce::Justification::centredLeft, 8.0f);
+        g.setColour (C::dim()); g.setFont (font (11.5f));
+        const juce::String opens = startsOn.isNotEmpty() ? "A new NeoBeat opens on your default preset, " + startsOn + "."
+                                                         : juce::String ("A new NeoBeat opens on this screen. To open on a preset of your own, choose FILE > Make this a default sequence.");
+        g.drawFittedText (opens, juce::Rectangle<int> (br.getX() + 18, br.getBottom() - 46, br.getWidth() - (startsOn.isNotEmpty() ? 200 : 36), 36), juce::Justification::centredLeft, 2);
+    }
+
+    void resized() override
+    {
+        const auto br = browserRect();
+        search.setBounds (br.getX() + 18, br.getY() + 40, br.getWidth() - 36, 34);
+        view.setBounds (br.getX() + 12, br.getY() + 84, br.getWidth() - 20, br.getHeight() - 140);
+        list.setSize (view.getWidth() - 10, std::max (view.getHeight(), (int) shown.size() * kRow));
+        back.setBounds (getWidth() - 150, 40, 110, 36);
+        opensHere.setBounds (br.getRight() - 176, br.getBottom() - 44, 160, 30);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override { hover = e.getPosition(); repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = { -1, -1 }; repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < recentFiles.size(); ++i)
+            if (recentRow (i).contains (e.getPosition())) { openNjq (recentFiles[i]); return; }
+        for (int i = 0; i < kTiles; ++i)
+            if (tileRect (i).contains (e.getPosition())) { tile (i); return; }
+    }
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragMove (const juce::StringArray&, int x, int y) override { const int t = tileAt ({ x, y }); if (t != dropTile) { dropTile = t; repaint(); } }
+    void fileDragExit (const juce::StringArray&) override { dropTile = -1; repaint(); }
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        dropTile = -1;
+        if (files.isEmpty()) return;
+        const juce::File f (files[0]);
+        if (f.hasFileExtension ("njq")) { openNjq (f); return; }   // an .NJQ dropped anywhere opens
+        switch (tileAt ({ x, y }))
+        {
+            case 0:
+                if (f.isDirectory()) { enter (0, 0); ctx.overlay = 3; ctx.overlayFile = f.getFullPathName(); }    // the import asks: all, or the most musical
+                else if (ctx.proc.loadSample (0, f)) { ctx.proc.matchLevel (0); ctx.proc.teachLane (0); enter (0, 0); ctx.select ({ Sel::Pad, 0 }); }
+                break;
+            case 2:
+                if (f.isDirectory() && ctx.proc.loadGridFolder (f) > 0) enter (2, 2);
+                break;
+            case 3:
+                if (! f.isDirectory() && ctx.proc.loadFile (f) != nullptr) { samplerZone (f); enter (3, 3); }
+                break;
+            default: break;
+        }
+        if (ctx.refreshAll) ctx.refreshAll();
+    }
+
+    // the list of presets, one row each
+    struct Item { int kind, index; juce::File file; juce::String name, detail; };
+    void choose (const Item& it)
+    {
+        if (it.kind == 0) { openNjq (it.file); return; }
+        if (it.kind == 1) ctx.proc.loadKit (it.index);
+        else ctx.proc.loadPreset (it.index);
+        ctx.commit();
+        enter (0, 0);
+    }
+
+private:
+    enum { kDrums, kLayermax, kMatrix, kSampler, kDesign, kBrowse, kRecent, kTiles };
+    static constexpr int kRow = 30;
+    const char* tileNames[kTiles] = { "DRUMS", "LAYERMAX", "MATRIXXXER", "SAMPLER", "PRESET DESIGN", "BROWSE PRESETS", "RECENT" };
+    const char* tileLines[kTiles] = {
+        "16 lanes and the sequencer, on the stock kit. Drop a sample for lane 1, or a folder to make a kit of it.",
+        "A grid of up to 64 sounds. Drop a folder to fill its rows.",
+        "Draw with sound, or cut one sample into 32 cells.",
+        "Samples across the keys. Drop a sample to spread it over them.",
+        "A folder of one-shots in, 60 candidates out, in the vibe you pick. It comes with this release.",
+        "Every preset, searchable. Typing goes straight into the search.",
+        "The last eight presets you opened or saved:" };
+
+    juce::Rectangle<int> tileRect (int i) const
+    {
+        const int w = 300, h = 140, x0 = 40, y0 = 136;
+        if (i == kRecent) return { x0, y0 + 3 * (h + 14), 2 * w + 14, getHeight() - (y0 + 3 * (h + 14)) - 40 };
+        return { x0 + (i % 2) * (w + 14), y0 + (i / 2) * (h + 14), w, h };
+    }
+    juce::Rectangle<int> recentRow (int i) const { const auto r = tileRect (kRecent); return { r.getX() + 24 + (i % 2) * (r.getWidth() / 2 - 12), r.getY() + 84 + (i / 2) * 24, r.getWidth() / 2 - 36, 22 }; }
+    juce::Rectangle<int> browserRect() const { return { 700, 112, getWidth() - 740, getHeight() - 152 }; }
+    int tileAt (juce::Point<int> p) const { for (int i = 0; i < kTiles; ++i) if (tileRect (i).contains (p)) return i; return -1; }
+
+    void tile (int i)
+    {
+        switch (i)
+        {
+            case kDrums: enter (0, 0); break;
+            case kLayermax: enter (2, 2); break;
+            case kMatrix: enter (1, 1); break;
+            case kSampler: enter (3, 3); break;
+            case kBrowse: search.grabKeyboardFocus(); break;
+            default: break;
+        }
+    }
+    void enter (int layer, int room)
+    {
+        ctx.layer = layer; ctx.room = room;
+        ctx.home = false; ctx.proc.showStart.store (false);
+        if (layer == 0) ctx.select ({ Sel::Pad, ctx.pad });
+        else if (layer == 2) ctx.select ({ Sel::Grid, 0 });
+        else ctx.select ({ Sel::None, 0 });
+        if (ctx.refreshAll) ctx.refreshAll();
+    }
+    void close() { ctx.home = false; ctx.proc.showStart.store (false); if (ctx.refreshAll) ctx.refreshAll(); }
+    void openNjq (const juce::File& f)
+    {
+        juce::String err;
+        if (ctx.proc.loadNjq (f, err)) { ctx.commit(); enter (0, 0); }
+        else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT LOAD", err); }
+    }
+    // a sample spread across the keys from C1 to C6, its own pitch on C3
+    void samplerZone (const juce::File& f)
+    {
+        auto& km = ctx.P().keymap;
+        int layer = -1;
+        for (int l = 0; l < (int) km.layers.size(); ++l) if (km.layers[(size_t) l].name == "Sampler") layer = l;
+        if (layer < 0) { km.layers.push_back ({ "Sampler", layerColour (nb::kLayerSampler).getARGB(), true }); layer = (int) km.layers.size() - 1; }
+        nb::Zone z; z.name = f.getFileNameWithoutExtension().toStdString(); z.layer = layer;
+        z.src = nb::ZoneSource::Sample; z.file = f.getFullPathName().toStdString();
+        z.loKey = 36; z.hiKey = 96; z.root = 60; z.keytrack = true;
+        km.zones.push_back (z);
+        ctx.changed (false);
+    }
+    void filter()
+    {
+        shown.clear();
+        const auto words = juce::StringArray::fromTokens (search.getText().toLowerCase(), " ", "");
+        for (const auto& it : items)
+        {
+            const auto hay = (it.name + " " + it.detail).toLowerCase();
+            bool all = true;
+            for (const auto& w : words) if (w.isNotEmpty() && ! hay.contains (w)) { all = false; break; }
+            if (all) shown.push_back (it);
+        }
+        list.setSize (std::max (10, view.getWidth() - 10), std::max (view.getHeight(), (int) shown.size() * kRow));
+        list.repaint();
+    }
+
+    struct List final : public juce::Component
+    {
+        StartScreen* owner = nullptr;
+        int hover = -1;
+        void paint (juce::Graphics& g) override
+        {
+            const auto& s = owner->shown;
+            const auto clip = g.getClipBounds();
+            for (int i = std::max (0, clip.getY() / kRow); i < (int) s.size() && i * kRow < clip.getBottom(); ++i)
+            {
+                auto r = juce::Rectangle<int> (4, i * kRow, getWidth() - 8, kRow - 2);
+                if (i == hover) { g.setColour (juce::Colours::white.withAlpha (0.4f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
+                g.setColour (s[(size_t) i].kind == 0 ? C::teal() : s[(size_t) i].kind == 1 ? C::amber() : C::dim());
+                g.fillEllipse ((float) r.getX() + 8.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f);
+                g.setColour (C::text()); g.setFont (font (13.0f));
+                g.drawText (s[(size_t) i].name, r.withTrimmedLeft (22).withWidth (r.getWidth() / 2), juce::Justification::centredLeft, true);
+                g.setColour (C::dim()); g.setFont (font (11.5f));
+                g.drawText (s[(size_t) i].detail, r.withTrimmedLeft (r.getWidth() / 2 + 20).withTrimmedRight (10), juce::Justification::centredRight, true);
+            }
+        }
+        void mouseMove (const juce::MouseEvent& e) override { const int h = e.y / kRow; if (h != hover) { hover = h; repaint(); } }
+        void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            const int i = e.y / kRow;
+            if (i >= 0 && i < (int) owner->shown.size() && e.mouseWasClicked()) { const auto it = owner->shown[(size_t) i]; owner->choose (it); }
+        }
+    };
+
+    Ctx& ctx;
+    juce::TextEditor search;
+    juce::Viewport view;
+    List list;
+    Pill back { "CONTINUE" }, opensHere { "OPEN HERE INSTEAD" };
+    std::vector<Item> items, shown;
+    juce::Array<juce::File> recentFiles;
+    juce::String startsOn;
+    juce::Point<int> hover { -1, -1 };
+    int dropTile = -1;
+};
+
+// ================================================================== FX: the windows, BANDS and TONE
+// The effects that act on the whole preset, each with what it is doing and a button to open it.
+class FxRoom final : public juce::Component, public Part
+{
+public:
+    explicit FxRoom (Ctx& c) : ctx (c)
+    {
+        for (int i = 0; i < 4; ++i) { addAndMakeVisible (open[i]); open[i].setButtonText ("OPEN"); }
+        open[0].onClick = [this] { ctx.openWindow (true, ctx.fsSlot); };
+        open[1].onClick = [this] { ctx.openWindow (false, ctx.bdSlot); };
+        open[2].onClick = [this] { ctx.bandsOpen = true; ctx.fsOpen = ctx.bdOpen = ctx.toneOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
+        open[3].onClick = [this] { ctx.toneOpen = true; ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
+    }
+    void refresh() override { repaint(); }
+    void resized() override { for (int i = 0; i < 4; ++i) open[i].setBounds (card (i).getRight() - 98, card (i).getY() + 14, 84, 30); }
+    void paint (juce::Graphics& g) override
+    {
+        paintPlate (g, getLocalBounds().toFloat());
+        paintLabel (g, "FX | WHAT ACTS ON THE WHOLE PRESET", { 16, 12, 400, 14 }, juce::Justification::centredLeft, 8.0f);
+        auto& P = ctx.P();
+        int fsN = 0, bdN = 0, bands = 0;
+        for (const auto& s : P.fs) fsN += s.on ? 1 : 0;
+        for (const auto& s : P.bd) bdN += s.on ? 1 : 0;
+        for (int p = 0; p < nb::kNumPads; ++p) bands += ctx.proc.getParam (ctx.proc.paramId (p, "bands")) > 0.001f ? 1 : 0;
+        const auto& ch = P.chain;
+        juce::StringArray tone;
+        tone.add ("Colour: " + juce::String (nb::colourModeName (ch.colourMode)) + ", " + juce::String (juce::roundToInt (ch.colourAmount * 100.0f)) + "%");
+        tone.add (juce::String ("Bus compressor: ") + (ch.compOn ? "on" : "off"));
+        tone.add (juce::String ("Transient designer: ") + (ch.transientOn ? "on" : "off"));
+        tone.add (juce::String ("Disperser: ") + (ch.disperserOn ? "on" : "off"));
+        const bool eqFlat = ch.air == 0.5f && ch.fire == 0.5f && ch.stone == 0.5f;
+        tone.add (juce::String ("Mastering EQ: ") + (eqFlat ? "flat" : "shaping"));
+        const juce::String title[4] = { "FRICTION STRETCH", "BOUNCE DELAY", "BANDS", "TONE" };
+        const juce::String what[4] = {
+            juce::String (fsN) + " of 8 slots on. Stretches a lane's hit in time without changing its pitch.",
+            juce::String (bdN) + " of 8 slots on. A bouncing-ball delay on a lane's hit.",
+            juce::String (bands) + (bands == 1 ? " lane sends" : " lanes send") + " to it. The spectral delay: each lane reaches it through its BANDS knob.",
+            "The sound chain every sound passes through.\n" + tone.joinIntoString ("\n") };
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto r = card (i);
+            paintWell (g, r.toFloat());
+            g.setColour (C::text()); g.setFont (caps (13.0f));
+            g.drawText (title[i], r.withTrimmedLeft (16).withHeight (40).translated (0, 8), juce::Justification::centredLeft, false);
+            g.setColour (C::dim()); g.setFont (font (12.5f));
+            g.drawFittedText (what[i], r.reduced (16, 0).withTop (r.getY() + 56).withHeight (r.getHeight() - 70), juce::Justification::topLeft, 8);
+        }
+    }
+private:
+    juce::Rectangle<int> card (int i) const
+    {
+        const int w = (getWidth() - 48) / 2, h = (getHeight() - 60) / 2;
+        return { 16 + (i % 2) * (w + 16), 40 + (i / 2) * (h + 12), w, h };
+    }
+    Ctx& ctx;
+    Pill open[4];
+};
+
+// ================================================================== MOD: the modulation sources
+// The dock, moved from the bottom of the window into a room of its own, with room to work in. Drag a source onto a
+// knob in the inspector. The Mod room gets its rebuild in step 5.
+class ModRoom final : public juce::Component, public Part
+{
+public:
+    explicit ModRoom (Ctx& c) : ctx (c), dock (makeDock (c)) { addAndMakeVisible (*dock); }
+    void refresh() override { if (auto* p = dynamic_cast<Part*> (dock.get())) p->refresh(); }
+    void tick() override { if (auto* p = dynamic_cast<Part*> (dock.get())) p->tick(); }
+    void resized() override { dock->setBounds (getLocalBounds()); }
+private:
+    Ctx& ctx;
+    std::unique_ptr<juce::Component> dock;
+};
+
+// ================================================================== MIX: every layer and lane level
+class MixRoom final : public juce::Component, public Part
+{
+public:
+    explicit MixRoom (Ctx& c) : ctx (c)
+    {
+        for (int k = 0; k < nb::kNumLayers; ++k)
+        {
+            auto* f = layer.add (new Fader (-60.0f, 12.0f));
+            f->label = juce::String (nb::layerName (k)).toUpperCase(); f->colour = layerColour (k);
+            f->onChange = [this, k] (float v) { ctx.P().layerMix[(size_t) k].levelDb = v; ctx.changed (false); };
+            f->setTooltip ("This layer's level: everything it plays. Double-click for 0 dB, shift for fine steps.");
+            addAndMakeVisible (f);
+            for (int b = 0; b < 2; ++b)
+            {
+                auto* p = ms.add (new Pill (b == 0 ? "M" : "S", true));
+                p->onClick = [this, k, b, p] { auto& m = ctx.P().layerMix[(size_t) k]; (b == 0 ? m.mute : m.solo) = p->getToggleState(); ctx.changed (false); };
+                p->setTooltip (b == 0 ? "Mute this layer" : "Solo: hear only the soloed layers");
+                addAndMakeVisible (p);
+            }
+        }
+        master = std::make_unique<Fader> (-30.0f, 6.0f);
+        master->label = "MASTER"; master->colour = C::text();
+        master->onChange = [this] (float v) { ctx.proc.setParam ("master", v); };
+        master->setTooltip ("The master volume, after the sound chain's EQ and before the peak control");
+        addAndMakeVisible (*master);
+        for (int p = 0; p < nb::kNumPads; ++p)
+        {
+            auto* prm = ctx.proc.apvts.getParameter (ctx.proc.paramId (p, "level"));
+            const auto range = prm != nullptr ? prm->getNormalisableRange() : juce::NormalisableRange<float> (-60.0f, 24.0f);
+            auto* f = lane.add (new Fader (range.start, range.end));
+            f->label = juce::String (p + 1).paddedLeft ('0', 2);
+            f->onChange = [this, p] (float v) { ctx.proc.setParam (ctx.proc.paramId (p, "level"), v); };
+            addAndMakeVisible (f);
+            auto* m = laneMute.add (new Pill ("M", true));
+            m->onClick = [this, p, m] { ctx.proc.setParam (ctx.proc.paramId (p, "mute"), m->getToggleState() ? 1.0f : 0.0f); };
+            m->setTooltip ("Mute this lane");
+            addAndMakeVisible (m);
+        }
+    }
+    void refresh() override
+    {
+        for (int k = 0; k < nb::kNumLayers; ++k)
+        {
+            const auto& m = ctx.P().layerMix[(size_t) k];
+            layer[k]->setValue (m.levelDb);
+            ms[2 * k]->setToggleState (m.mute, juce::dontSendNotification);
+            ms[2 * k + 1]->setToggleState (m.solo, juce::dontSendNotification);
+        }
+        for (int p = 0; p < nb::kNumPads; ++p) lane[p]->setTooltip (ctx.proc.padName (p) + ": its level. Double-click for 0 dB.");
+        tick();
+    }
+    void tick() override
+    {
+        master->setValue (ctx.proc.getParam ("master"));
+        for (int p = 0; p < nb::kNumPads; ++p)
+        {
+            lane[p]->setValue (ctx.proc.getParam (ctx.proc.paramId (p, "level")));
+            laneMute[p]->setToggleState (ctx.proc.getParam (ctx.proc.paramId (p, "mute")) > 0.5f, juce::dontSendNotification);
+        }
+    }
+    void resized() override
+    {
+        const int top = 40, fh = 250;
+        for (int k = 0; k < nb::kNumLayers; ++k)
+        {
+            const int x = 24 + shownAt (k) * 110;
+            layer[k]->setBounds (x, top, 70, fh);
+            ms[2 * k]->setBounds (x + 2, top + fh + 4, 32, 22);
+            ms[2 * k + 1]->setBounds (x + 36, top + fh + 4, 32, 22);
+        }
+        master->setBounds (getWidth() - 110, top, 80, fh);
+        const int ly = top + fh + 70, lw = (getWidth() - 32) / nb::kNumPads, lh = getHeight() - ly - 40;
+        for (int p = 0; p < nb::kNumPads; ++p)
+        {
+            lane[p]->setBounds (16 + p * lw, ly, lw - 2, lh);
+            laneMute[p]->setBounds (16 + p * lw + 4, ly + lh + 4, lw - 10, 22);
+        }
+    }
+    void paint (juce::Graphics& g) override
+    {
+        paintPlate (g, getLocalBounds().toFloat());
+        paintLabel (g, "MIX | THE LAYERS", { 16, 12, 300, 14 }, juce::Justification::centredLeft, 8.0f);
+        paintLabel (g, "DRUMS | ITS LANES", { 16, 40 + 250 + 44, 300, 14 }, juce::Justification::centredLeft, 8.0f);
+    }
+private:
+    Ctx& ctx;
+    juce::OwnedArray<Fader> layer, lane;
+    juce::OwnedArray<Pill> ms, laneMute;
+    std::unique_ptr<Fader> master;
+};
+
+std::unique_ptr<juce::Component> makeLayerPanel (Ctx& c) { return std::make_unique<LayerPanel> (c); }
+std::unique_ptr<juce::Component> makeKeyStrip (Ctx& c) { return std::make_unique<KeyStrip> (c); }
+std::unique_ptr<juce::Component> makeStartScreen (Ctx& c) { return std::make_unique<StartScreen> (c); }
+std::unique_ptr<juce::Component> makeFxRoom (Ctx& c) { return std::make_unique<FxRoom> (c); }
+std::unique_ptr<juce::Component> makeModRoom (Ctx& c) { return std::make_unique<ModRoom> (c); }
+std::unique_ptr<juce::Component> makeMixRoom (Ctx& c) { return std::make_unique<MixRoom> (c); }
+} // namespace ui

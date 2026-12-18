@@ -58,6 +58,7 @@ int main (int argc, char** argv)
     }
     proc->projectChanged();
 
+    proc->showStart.store (false);           // the shots start in the rooms; the start screen has its own shot
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditor());
     ed->setSize (1440, 900);
     auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0));
@@ -67,7 +68,8 @@ int main (int argc, char** argv)
 
     struct Shot { const char* name; std::function<void()> set; };
     std::vector<Shot> shots {
-        { "01_kit", [&] { ctx.room = 0; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "00_start_screen", [&] { ctx.home = true; ctx.refreshNow(); } },
+        { "01_kit", [&] { ctx.home = false; ctx.room = 0; ctx.layer = 0; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
         { "02_kit_fx", [&] { ctx.room = 0; ctx.select ({ ui::Sel::Pad, 2 }, 1); } },
         { "03_kit_mod", [&] { ctx.room = 0; ctx.dockSrc = nb::ModSrc::Lfo2; ctx.select ({ ui::Sel::Pad, 2 }, 2); } },
         { "04_matrix_seq", [&] { ctx.room = 1; P.matrix.view = 0; ctx.select ({ ui::Sel::None, 0 }, 0); } },
@@ -97,6 +99,13 @@ int main (int argc, char** argv)
         { "27_tone_changed", [&] { P.chain.colourMode = 5; P.chain.disperserOn = true; P.chain.stone = 0.8f; proc->projectChanged(); } },
         { "28_lane_effects", [&] { ctx.toneOpen = false; P.chain = nb::ChainSettings(); P.lanes[2].hollowOn = true; P.lanes[2].transientOn = true;
                                    P.lanes[2].transient = 0.6f; P.lanes[2].place = 4; proc->projectChanged(); ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "29_layer_matrix", [&] { ctx.layer = 1; ctx.room = 1; P.matrix.view = 0; P.layerMix[2].mute = true; P.layerMix[0].levelDb = -4.5f; proc->projectChanged(); ctx.select ({ ui::Sel::None, 0 }, 0); } },
+        { "30_room_fx", [&] { ctx.layer = -1; ctx.room = 5; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "31_room_mod", [&] { ctx.layer = -1; ctx.room = 6; ctx.dockSrc = nb::ModSrc::Lfo1; ctx.select ({ ui::Sel::Pad, 2 }, 2); } },
+        { "32_room_mix", [&] { ctx.layer = -1; ctx.room = 7; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "33_layer_tab", [&] { ctx.layer = 0; ctx.room = 0; P.layerMix[2].mute = false; P.layerMix[0].levelDb = 0.0f; proc->projectChanged(); ctx.select ({ ui::Sel::Pad, 2 }, 3); } },
+        { "34_folded", [&] { ctx.inspectorFolded = true; ctx.stripFolded = true; ctx.select ({ ui::Sel::Pad, 2 }, 0); ctx.refreshNow(); } },
+        { "35_unfolded", [&] { ctx.inspectorFolded = false; ctx.stripFolded = false; ctx.layer = 2; ctx.room = 2; ctx.select ({ ui::Sel::Grid, 0 }, 0); ctx.refreshNow(); } },
     };
     for (auto& s : shots)
     {

@@ -82,7 +82,10 @@ struct Ctx
     explicit Ctx (NeoBeatProcessor& p) : proc (p) {}
     NeoBeatProcessor& proc;
     nb::Project& P() { return proc.project; }
-    int room = 0;            // 0 SEQUENCER, 1 MATRIXXXER, 2 LAYERMAX, 3 KEY MAP, 4 JACK
+    int room = 0;            // 0 SEQUENCER (Drums), 1 MATRIXXXER, 2 LAYERMAX, 3 KEY MAP (Sampler), 4 JACK, 5 FX, 6 MOD, 7 MIX
+    int layer = 0;           // the layer card open in the layer panel (Rt.h, Layer); -1: a whole-preset room
+    bool home = false;       // the start screen is up
+    bool inspectorFolded = false, stripFolded = false;
     int gridRow = 0;         // the Layermax row last touched (the inspector shows what it follows)
     int scene() const { return proc.scene(); }
     // the part of the scene the step grids show: `viewBars` bars from bar `viewBar`
@@ -197,8 +200,9 @@ private:
     Look look;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseUp (const juce::MouseEvent&) override;      // (every child's: the end of a gesture is an undo step)
-    std::unique_ptr<juce::Component> header, tree, inspector, dock, routeList, fsWindow, bdWindow, bandsWindow, toneWindow;
-    std::array<std::unique_ptr<juce::Component>, 5> rooms;
+    std::unique_ptr<juce::Component> header, tree, inspector, strip, start, routeList, fsWindow, bdWindow, bandsWindow, toneWindow;
+    std::array<std::unique_ptr<juce::Component>, 8> rooms;
+    Pill unfold { "<" };
     std::array<std::unique_ptr<juce::Component>, 5> overlays;   // export, MIDI, import, default prompt, notice
     std::vector<Part*> parts;
     int shownRoom = -1, sinceCommit = 0;
@@ -219,6 +223,14 @@ std::unique_ptr<juce::Component> makeFrictionWindow (Ctx&);
 std::unique_ptr<juce::Component> makeBounceWindow (Ctx&);
 std::unique_ptr<juce::Component> makeBandsWindow (Ctx&);
 std::unique_ptr<juce::Component> makeToneWindow (Ctx&);
+// the frame (Frame.cpp)
+std::unique_ptr<juce::Component> makeLayerPanel (Ctx&);
+std::unique_ptr<juce::Component> makeKeyStrip (Ctx&);
+std::unique_ptr<juce::Component> makeStartScreen (Ctx&);
+std::unique_ptr<juce::Component> makeFxRoom (Ctx&);
+std::unique_ptr<juce::Component> makeModRoom (Ctx&);
+std::unique_ptr<juce::Component> makeMixRoom (Ctx&);
+juce::Colour layerColour (int layer);
 std::unique_ptr<juce::Component> makeRouteList (Ctx&);
 std::unique_ptr<juce::Component> makeExportPanel (Ctx&);
 std::unique_ptr<juce::Component> makeMidiPanel (Ctx&);

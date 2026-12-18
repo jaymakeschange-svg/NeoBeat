@@ -613,7 +613,7 @@ int main (int argc, char** argv)
         CHECK (! t0.hollowOn && ! t0.bodyOn && ! t0.fatOn && ! t0.spaceOn && ! t0.transientOn && t0.place < 0, "it starts with every lane effect off, Hollow included");
         CHECK (std::abs (p3->getParam (p3->paramId (0, "tone"))) < 0.002f && p3->getParam (p3->paramId (0, "drive")) < 0.002f
                && std::abs (p3->getParam (p3->paramId (0, "decay")) - 1.0f) < 0.01f, "and Tone, Drive and Decay back where they leave the sound as it is");
-        p3->project.chain.colourMode = 6; p3->project.chain.colourAmount = 0.35f; p3->project.chain.disperserOn = true; p3->project.chain.stone = 0.7f;
+        p3->project.chain.colourMode = 5; p3->project.chain.colourAmount = 0.35f;   // not the default (Steel), so a lost attribute shows p3->project.chain.disperserOn = true; p3->project.chain.stone = 0.7f;
         auto& t5 = p3->project.lanes[5];
         t5.spaceOn = true; t5.space = 0.4f; t5.transientOn = true; t5.transient = -0.5f; t5.place = 2;
         p3->projectChanged();
@@ -624,6 +624,22 @@ int main (int argc, char** argv)
         CHECK (p4->project.lanes[5] == p3->project.lanes[5] && p4->project.lanes[0] == p3->project.lanes[0], "and so do the lanes' switches and amounts");
         h3.playing = true; h3.run (1.0, true);
         CHECK (! h3.bad, "it plays with them, every sample finite and under full scale");
+    }
+    std::printf ("14. the frame: the start screen, each layer's mix, the window's size\n");
+    {
+        auto p5 = std::make_unique<NeoBeatProcessor>();
+        CHECK (p5->showStart.load(), "a new NeoBeat opens on the start screen");
+        p5->project.layerMix[nb::kLayerGrid].mute = true; p5->project.layerMix[nb::kLayerDrums].levelDb = -7.5f; p5->project.layerMix[nb::kLayerSampler].solo = true;
+        p5->editorScale.store (0.75f);
+        p5->projectChanged();
+        juce::MemoryBlock st; p5->getStateInformation (st);
+        auto p6 = std::make_unique<NeoBeatProcessor>();
+        p6->setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (! p6->showStart.load(), "a project reopened skips it");
+        CHECK (p6->project.layerMix == p5->project.layerMix, "each layer's level, mute and solo come back from a saved state");
+        CHECK (std::abs (p6->editorScale.load() - 0.75f) < 1.0e-6f, "and so does the window's size");
+        Host h6 (*p6); h6.prepare (48000.0, 512); h6.playing = true; h6.run (1.0, true);
+        CHECK (! h6.bad, "it plays with a layer soloed, every sample finite and under full scale");
     }
     tmp.deleteRecursively();
 

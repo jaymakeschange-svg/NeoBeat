@@ -62,6 +62,7 @@ public:
         maxN = std::max (1, maxBlock);
         units->prepare (sr, kSegment);
         scratchL.assign ((size_t) maxN, 0.0f); scratchR.assign ((size_t) maxN, 0.0f); tapBuf.assign ((size_t) maxN, 0.0f);
+        markL.assign ((size_t) kSegment, 0.0f); markR.assign ((size_t) kSegment, 0.0f);
         bandsFx.prepare (sr, kSegment);
         for (auto* v : { &bandBusL, &bandBusR, &bandWetL, &bandWetR }) v->assign ((size_t) kSegment, 0.0f);
         bandsOn = false; bandsQuiet = 0;
@@ -85,6 +86,7 @@ public:
 
     void audition (int pad, float vel) noexcept { if (pad >= 0 && pad < kNumPads) pendingAudition[(size_t) pad].store (vel); }
     void auditionNote (int note, float vel) noexcept { pendingNote.store (note); pendingNoteVel.store (vel); }
+    void auditionNoteOff (int note) noexcept { pendingNoteOff.store (note); }      // the keyboard strip lets go of a key
     void midiTest (int lane) noexcept { pendingMidiTest.store (lane); }
 
     Engine& kit() noexcept { return *engine; }
@@ -142,6 +144,8 @@ public:
             if (a > 0.0f) addEvent ({ 0, Ev::PadDirect, p, 0, a, 0.0f, 0, 0, 0.0, 0 });
         }
         {
+            const int off = pendingNoteOff.exchange (-1);
+            if (off >= 0) addEvent ({ 0, Ev::NoteOff, off, 0, 0.0f, 0.0f, 0, 0, 0.0, 0 });
             const int note = pendingNote.exchange (-1);
             if (note >= 0) addEvent ({ 0, Ev::NoteOn, note, 0, pendingNoteVel.load(), 0.0f, 0, 0, 0.0, 0 });
             const int lane = pendingMidiTest.exchange (-1);
@@ -388,6 +392,15 @@ public:
         engine->chain.apply (lv->chain);
         engine->lanes = lv->lanes;
         engine->useLanes = true;
+        // each layer's level, mute and solo: a soloed layer silences every layer that is not soloed
+        bool anySolo = false;
+        for (const auto& m : lv->layerMix) anySolo = anySolo || m.solo;
+        for (int k = 0; k < kNumLayers; ++k)
+        {
+            const auto& m = lv->layerMix[(size_t) k];
+            const bool heard = ! m.mute && (! anySolo || m.solo);
+            engine->layerTarget[(size_t) k] = heard ? std::pow (10.0f, std::max (-60.0f, std::min (12.0f, m.levelDb)) / 20.0f) : 0.0f;
+        }
     }
 
 private:
@@ -429,8 +442,16 @@ private:
                 engine->band = { bandSendNow.data(), bandDuckNow.data(), bandBusL.data(), bandBusR.data(), kNumPads };
             }
             else engine->band = {};
-            players->render (scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad, engine->band, engine->laneOut());
-            marks->render (scratchL.data(), scratchR.data(), m);
+            engine->beginLayers (m);
+            players->render (scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad, engine->band, engine->laneOut(), &engine->layerGains);
+            std::fill (markL.begin(), markL.begin() + m, 0.0f);
+            std::fill (markR.begin(), markR.begin() + m, 0.0f);
+            marks->render (markL.data(), markR.data(), m);
+            for (int i = 0; i < m; ++i)
+            {
+                const float g = engine->layerGains.at (kLayerMatrix, i);
+                scratchL[(size_t) i] += markL[(size_t) i] * g; scratchR[(size_t) i] += markR[(size_t) i] * g;
+            }
             units->begin (*engine, m);
             engine->renderVoices (m, tapBuf.data() + start, tapPad);
             units->render (*engine, scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad);
@@ -672,7 +693,7 @@ private:
             {
                 if (zfx != nullptr && rz.sample)
                 {   // the zone's effect, live, on its sample
-                    UnitRequest rq; rq.sample = rz.sample; rq.semis = semis + z.tune + key;
+                    UnitRequest rq; rq.sample = rz.sample; rq.semis = semis + z.tune + key; rq.layer = kLayerSampler;
                     addFx (rq, *zfx, zoneFxId (zi), false);
                     rq.gain = dbToGain (z.gainDb) * vel; rq.pan = z.pan; rq.choke = z.choke;
                     rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm; rq.hit.beats = ppq; rq.hit.bpm = bpm; rq.hit.velocity = vel; rq.hit.key = note;
@@ -683,6 +704,7 @@ private:
                 PlayRequest r;
                 if (z.fx.kind != CellFx::None && rz.fxAudio) r.rendered = rz.fxAudio; else r.sample = rz.sample;
                 r.gain = dbToGain (z.gainDb) * vel; r.pan = z.pan; r.semis = semis + z.tune + key; r.choke = z.choke;
+                r.layer = kLayerSampler;
                 if (z.choke > 0) { engine->chokeGroup (z.choke); units->chokeGroup (z.choke); }
                 players->play (r);
                 break;
@@ -695,7 +717,9 @@ private:
                 PadSettings ps = cur->kitPads[(size_t) k][(size_t) pad];
                 ps.levelDb += z.gainDb; ps.pan = std::max (-1.0f, std::min (1.0f, ps.pan + z.pan));
                 if (ps.choke > 0) { players->chokeGroup (ps.choke); units->chokeGroup (ps.choke); }
+                engine->nextLayer = kLayerSampler;      // a kit spread across keys is the Sampler's
                 engine->triggerWith (pad, ps, vel, semis + z.tune, nullptr, nullptr, 0.0f);
+                engine->nextLayer = kLayerDrums;
                 break;
             }
             case ZoneSource::OneShot:
@@ -891,6 +915,7 @@ private:
         {
             PlayRequest q; q.rendered = r; q.gain = gain; q.pan = ps.pan; q.semis = semis + tuneMod; q.pad = pad; q.choke = ps.choke;
             q.algo = algo; q.algoOffset = algoOffset; q.pitchHz = pitchHz; q.mod = vm;
+            q.layer = engine->nextLayer;   // a lane's hit is Drums, unless a kit zone of the Sampler started it
             return q;
         };
         // the lane's own hit, prepared at three strengths (none yet: the voice itself feeds the effects)
@@ -908,6 +933,7 @@ private:
             else rq.gain = level;
             rq.semis = dry != nullptr ? semis + tuneMod : 0.0f;
             rq.pan = ps.pan; rq.pad = pad; rq.choke = ps.choke; rq.algo = algo; rq.algoOffset = algoOffset; rq.pitchHz = pitchHz;
+            rq.layer = engine->nextLayer;
             rq.hit = hc; rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm;
             rq.signature = signatureOf (who * 16 + pad, scene, step, sub);
             rq.byHand = ! fromSeq;
@@ -1080,6 +1106,7 @@ private:
                     const RenderedPtr& a = s.audio[(size_t) (col & 1)] ? s.audio[(size_t) (col & 1)] : s.audio[0];
                     if (! a) continue;
                     PlayRequest q; q.rendered = a; q.gain = s.level * vol * lv; q.pan = pan; q.semis = semis; q.bus = 2;
+                    q.layer = kLayerGrid;      // a Layermax row's window: bus 2 alone would count it as Drums
                     players->play (q);
                     if (s.replace) replaced = true;
                 }
@@ -1088,7 +1115,7 @@ private:
                 {   // the row's Bounce Delay window, live
                     const LiveBounce& b = live->bounce[(size_t) si];
                     bool moved = false;
-                    UnitRequest rq; rq.sample = smp; rq.semis = semis;
+                    UnitRequest rq; rq.sample = smp; rq.semis = semis; rq.layer = kLayerGrid;
                     addFx (rq, bounceSpec (b, hc, moved), bounceFxId (si), moved);
                     rq.gain = b.level * vol * lv; rq.pan = pan;
                     rq.hit = hc; rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm;
@@ -1128,6 +1155,7 @@ private:
     std::vector<Ev> events;
     std::vector<SeqEvent> seqEvents;
     std::vector<float> scratchL, scratchR, tapBuf;
+    std::vector<float> markL, markR;              // the Draw view's marks, before their layer's gain
     const RtState* cur = nullptr;
     const LiveState* live = nullptr;
     MidiSettings midiCfg;
@@ -1141,7 +1169,7 @@ private:
     std::array<uint32_t, 16> rrCounter {};
     std::array<bool, kNumPads> mute {};
     std::array<std::atomic<float>, kNumPads> pendingAudition {};
-    std::atomic<int> pendingNote { -1 }, pendingMidiTest { -1 };
+    std::atomic<int> pendingNote { -1 }, pendingNoteOff { -1 }, pendingMidiTest { -1 };
     std::atomic<float> pendingNoteVel { 0.8f };
     struct PendingOff { int note = -1; int channel = 1; int samplesLeft = 0; };
     std::array<PendingOff, 128> pendingOffs {};
