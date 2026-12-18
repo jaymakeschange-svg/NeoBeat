@@ -9,6 +9,8 @@ is doing the work.
 - He brings the ideas; the assistant writes the code and offers information that strengthens an
   idea or a better way to build it. **Don't redesign his idea — improve how it is made.**
 - **Ask before starting anything long**, and say roughly how long it will take.
+- **Questions go in the chat**, pasted in full and numbered (his request, 18 December 2026). Docs keep
+  them as a record, with the answers.
 - He reads on a phone much of the time. Lead with the answer, keep it short, and send a picture
   when the thing is visual.
 - Commit and push only when he asks, always to the plugin's own branch, **never to `main`**.
