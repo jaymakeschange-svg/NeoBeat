@@ -5,6 +5,15 @@ set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set_property (GLOBAL PROPERTY USE_FOLDERS ON)
 
+# The shared code: Source/neobeat is the repository's 'shared' branch, pulled in with git subtree, and
+# the same in NeoBeat, Batchcut and MidiJaQ. A file changed here alone stops the build, now and on
+# every build after (Source/neobeat/README.md says how shared code is changed).
+include (Source/neobeat/check-shared.cmake)
+add_custom_target (check_shared ALL
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/Source/neobeat/check-shared.cmake
+    COMMENT "Checking the shared code against the shared branch"
+    VERBATIM)
+
 # the sources are UTF-8 (comments use a few symbols); MSVC otherwise reads them in the local code page
 if (MSVC)
     add_compile_options (/utf-8 /Z7)                # /Z7: debug info in the objects (no shared PDB while compiling in parallel)
@@ -49,8 +58,8 @@ set (NEOBEAT_UI_SOURCES
     Source/ui/Panels.cpp
     Source/ui/JackRoom.cpp
     Source/ui/BandsWindow.cpp
-    Source/shared/BandsRoomUi.cpp
-    Source/shared/PresetBar.cpp)
+    Source/neobeat/shared/rooms/BandsRoomUi.cpp
+    Source/neobeat/shared/rooms/PresetBar.cpp)
 
 target_sources (NeoBeat PRIVATE
     Source/plugin/PluginProcessor.cpp
@@ -146,3 +155,11 @@ if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
     target_compile_definitions (NeoBeatHostTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries (NeoBeatHostTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
+
+# every target that compiles shared code waits for the check
+foreach (t NeoBeat NeoBeatFriction NeoBeatBounce neobeat_cli test_fx test_sequencer test_workstation test_jack test_livefx
+           test_room test_analysis NeoBeatSnapshot NeoBeatHostTest FxFrictionHostTest FxBounceHostTest NeoBeatRender)
+    if (TARGET ${t})
+        add_dependencies (${t} check_shared)
+    endif()
+endforeach()

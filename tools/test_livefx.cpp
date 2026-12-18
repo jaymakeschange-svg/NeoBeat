@@ -1,6 +1,6 @@
-#include "../Source/dsp/LiveFx.h"
-#include "../Source/dsp/MatrixFx.h"
-#include "../Source/engine/Sequencer.h"
+#include "../Source/neobeat/dsp/LiveFx.h"
+#include "../Source/neobeat/dsp/MatrixFx.h"
+#include "../Source/neobeat/engine/Sequencer.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

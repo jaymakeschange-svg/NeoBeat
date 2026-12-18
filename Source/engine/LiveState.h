@@ -13,7 +13,7 @@
 // marked prepared: the render worker makes it ahead, as before.
 #pragma once
 
-#include "../dsp/LiveFx.h"
+#include "../neobeat/dsp/LiveFx.h"
 #include "ModSystem.h"
 #include "Rt.h"
 

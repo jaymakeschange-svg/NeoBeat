@@ -13,7 +13,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../plugin/PluginProcessor.h"
-#include "../shared/Ui.h"
+#include "../neobeat/shared/Ui.h"
 
 namespace ui
 {

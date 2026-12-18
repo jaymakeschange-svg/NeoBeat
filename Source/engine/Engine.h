@@ -17,10 +17,10 @@
 
 #include "Library.h"
 #include "../dsp/Character.h"
-#include "../dsp/MaterialSpace.h"
+#include "../neobeat/dsp/MaterialSpace.h"
 #include "ModSystem.h"
 #include "Rt.h"
-#include "../shared/Ceiling.h"
+#include "../neobeat/shared/Ceiling.h"
 #include <atomic>
 
 namespace nb

@@ -9,7 +9,7 @@
 // every lane at least that much. A lane at full send sounds the way the bank was set by ear: its
 // own sound at the Dry level, the bank over it at Wet.
 #include "UI.h"
-#include "../shared/BandsRoom.h"
+#include "../neobeat/shared/rooms/BandsRoom.h"
 
 namespace ui
 {

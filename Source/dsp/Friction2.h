@@ -20,7 +20,7 @@
 // slower, or from part-way through, which is what the sequencer uses.
 #pragma once
 
-#include "Butterworth.h"
+#include "../neobeat/dsp/Butterworth.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

@@ -2,7 +2,7 @@
 //   matrixxxer_demo oneshot <out.wav>   Swingbeat Classic (MaterialLab kit, 4 bars): chosen hits through cell effects
 //   matrixxxer_demo sample  <out.wav>   the same 2-bar loop cut into 32 cells, every cell through a different effect
 #include "../Source/engine/Engine.h"
-#include "../Source/engine/Presets.h"
+#include "../Source/neobeat/engine/Presets.h"
 #include "../Source/engine/Kits.h"
 #include "../Source/engine/MatrixxxerFx.h"
 #include <cstdio>

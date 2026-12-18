@@ -9,9 +9,9 @@
 #include "../engine/Factory.h"
 #include "../engine/Kits.h"
 #include "../engine/Workstation.h"
-#include "../shared/Learner.h"
-#include "../shared/Njq.h"
-#include "../shared/Chaos.h"
+#include "../neobeat/shared/Learner.h"
+#include "../neobeat/shared/Njq.h"
+#include "../neobeat/shared/Chaos.h"
 
 // The four scenes the editor edits and the audio thread plays, shared without locks.
 struct PatternStore

@@ -12,10 +12,10 @@
 // Bounce Delay keys: bd.rate=1/4 (or ms:400) bd.grid=1/16 (or ms:60) bd.swing=0.62 bd.bounce=0.78
 //   bd.start=1.5 bd.end=10 (m) bd.speed=0.3 bd.pan=0.5 bd.center=0 bd.width=1 bd.room=0.25 bd.wet=1 bd.seed=1
 #include "../Source/engine/Engine.h"
-#include "../Source/engine/Presets.h"
+#include "../Source/neobeat/engine/Presets.h"
 #include "../Source/engine/Kits.h"
 #include "../Source/dsp/FrictionStretch.h"
-#include "../Source/dsp/BounceDelay.h"
+#include "../Source/neobeat/dsp/BounceDelay.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>

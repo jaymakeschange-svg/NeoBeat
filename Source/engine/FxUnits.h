@@ -15,7 +15,7 @@
 // hit), 40 effects in all.
 #pragma once
 
-#include "../dsp/LiveFx.h"
+#include "../neobeat/dsp/LiveFx.h"
 #include "Engine.h"
 
 namespace nb

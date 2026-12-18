@@ -12,9 +12,9 @@
 // RtPublisher (load) and a fixed set of capture slots handed back and forth with atomics.
 #pragma once
 
-#include "../dsp/BounceDelay.h"
+#include "../neobeat/dsp/BounceDelay.h"
 #include "../dsp/FrictionStretch.h"
-#include "../dsp/MaterialSpace.h"
+#include "../neobeat/dsp/MaterialSpace.h"
 #include "../engine/Library.h"
 #include "../engine/Players.h"
 #include "../engine/Rt.h"

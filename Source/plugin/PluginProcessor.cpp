@@ -1,8 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ProjectIO.h"
-#include "../shared/LearnerStore.h"
-#include "../shared/Loudness.h"
+#include "../neobeat/shared/LearnerStore.h"
+#include "../neobeat/shared/Loudness.h"
 
 namespace
 {

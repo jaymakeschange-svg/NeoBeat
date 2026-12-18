@@ -3,9 +3,9 @@
 // Bounce Delay, each with its own settings. Everything renders offline, when the cell changes.
 #pragma once
 
-#include "../dsp/MatrixFx.h"
+#include "../neobeat/dsp/MatrixFx.h"
 #include "../dsp/FrictionStretch.h"
-#include "../dsp/BounceDelay.h"
+#include "../neobeat/dsp/BounceDelay.h"
 #include <algorithm>
 #include <cmath>
 #include <string>

@@ -16,7 +16,7 @@
 // Core.h is not needed by anything left in this file, but it was included here before and other
 // headers in this tree reach it through this one. Kept so the include graph is unchanged.
 #include "Core.h"
-#include "../shared/StereoRoom.h"
+#include "../neobeat/shared/StereoRoom.h"
 
 namespace ls
 {

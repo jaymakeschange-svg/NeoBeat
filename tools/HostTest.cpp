@@ -2,7 +2,7 @@
 // with random edits everywhere, MIDI, transport jumps, sample-rate and block-size changes, state
 // round trips and the editor opened, used and closed while it plays. Usage: NeoBeatHostTest [seconds]
 #include <typeinfo>
-#include "../Source/shared/PresetBar.h"
+#include "../Source/neobeat/shared/rooms/PresetBar.h"
 #include <cstdlib>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/plugin/PluginProcessor.h"

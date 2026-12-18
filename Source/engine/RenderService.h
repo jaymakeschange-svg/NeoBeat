@@ -11,12 +11,12 @@
 // are heard as soon as their render lands. Replaced audio is kept two minutes before it is freed.
 #pragma once
 
-#include "../shared/Bands.h"
+#include "../neobeat/shared/rooms/Bands.h"
 #include "Engine.h"
 #include "Kits.h"
 #include "LiveState.h"
 #include "Project.h"
-#include "Sequencer.h"
+#include "../neobeat/engine/Sequencer.h"
 #include <chrono>
 #include <condition_variable>
 #include <deque>

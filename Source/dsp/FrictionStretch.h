@@ -28,7 +28,7 @@
 //   (every frequency in it slips at its own random moment), and its level and pan.
 #pragma once
 
-#include "SwingGrid.h"
+#include "../neobeat/dsp/SwingGrid.h"
 #include "Friction2.h"
 #include "MaterialBody.h"
 #include <algorithm>

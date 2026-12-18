@@ -3,9 +3,9 @@
 // Writes <id>_hit.wav (the dry hit, then the processed hit) and <id>_loop.wav (the processed loop),
 // plus dry_loop.wav once.
 #include "../Source/engine/Engine.h"
-#include "../Source/engine/Presets.h"
+#include "../Source/neobeat/engine/Presets.h"
 #include "../Source/engine/Kits.h"
-#include "../Source/dsp/MatrixFx.h"
+#include "../Source/neobeat/dsp/MatrixFx.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>

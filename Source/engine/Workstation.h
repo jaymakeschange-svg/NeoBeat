@@ -12,14 +12,14 @@
 #pragma once
 
 #include "Engine.h"
-#include "../shared/JackCore.h"
-#include "../shared/Bands.h"
+#include "../neobeat/shared/JackCore.h"
+#include "../neobeat/shared/rooms/Bands.h"
 #include "FxUnits.h"
 #include "LiveState.h"
 #include "MarkSynth.h"
 #include "Players.h"
 #include "RenderService.h"
-#include "Sequencer.h"
+#include "../neobeat/engine/Sequencer.h"
 
 namespace nb
 {

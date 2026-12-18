@@ -4,7 +4,7 @@
 
 #include <juce_core/juce_core.h>
 #include "../engine/Project.h"
-#include "../shared/PatternXml.h"
+#include "../neobeat/shared/PatternXml.h"
 
 namespace io
 {

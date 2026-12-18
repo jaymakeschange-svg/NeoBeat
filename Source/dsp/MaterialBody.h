@@ -21,7 +21,7 @@
 // higher modes) are applied to the parameters at note-on.
 #pragma once
 
-#include "Butterworth.h"
+#include "../neobeat/dsp/Butterworth.h"
 #include <array>
 #include <cmath>
 #include <cstdint>

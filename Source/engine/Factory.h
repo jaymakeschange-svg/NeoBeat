@@ -6,7 +6,7 @@
 // Sequencer presets are drawn with a seeded hand: the same preset always draws the same marks.
 #pragma once
 
-#include "PatternBank.h"
+#include "../neobeat/engine/PatternBank.h"
 #include "Project.h"
 #include <random>
 

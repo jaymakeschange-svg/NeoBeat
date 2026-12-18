@@ -1,7 +1,7 @@
 // NeoBeat 3.0 — the SEQUENCER room: the 16 lanes' pads, the four scenes and their nodes.
 #include "UI.h"
-#include "../shared/PresetBar.h"
-#include "../shared/PatternXml.h"
+#include "../neobeat/shared/rooms/PresetBar.h"
+#include "../neobeat/shared/PatternXml.h"
 
 namespace ui
 {

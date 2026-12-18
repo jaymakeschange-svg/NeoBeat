@@ -12,7 +12,7 @@
 #pragma once
 
 #include "MatrixxxerFx.h"
-#include "Sequencer.h"
+#include "../neobeat/engine/Sequencer.h"
 #include <array>
 #include <cmath>
 #include <cstdint>

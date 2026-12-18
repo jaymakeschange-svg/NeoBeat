@@ -1,4 +1,4 @@
-#include "../Source/shared/Learner.h"
+#include "../Source/neobeat/shared/Learner.h"
 #include <cstdio>
 using namespace nbk;
 static std::vector<float> synth (int kind, float sr, uint32_t seed)

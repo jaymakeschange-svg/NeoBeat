@@ -4,7 +4,7 @@
 // something change how loud it is, does width survive being summed to mono, does a locked element
 // actually refuse to move, does distance sound like distance rather than like turning it down.
 
-#include "../Source/shared/StereoRoom.h"
+#include "../Source/neobeat/shared/StereoRoom.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

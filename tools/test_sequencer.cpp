@@ -1,7 +1,7 @@
 // Checks the sequencer's timing: swing placement, triplet rolls, ratchets,
 // nudge, loop wrap, and that a hit is never lost or doubled across block edges.
-#include "../Source/engine/Sequencer.h"
-#include "../Source/engine/Presets.h"
+#include "../Source/neobeat/engine/Sequencer.h"
+#include "../Source/neobeat/engine/Presets.h"
 #include <cassert>
 #include <cstdio>
 #include <vector>

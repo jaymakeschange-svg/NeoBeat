@@ -10,8 +10,8 @@
 //   neobeat_cli bench                            real-time cost of the busiest preset
 //   neobeat_cli kittour <kit> <out.wav>          every pad of a kit, one after another
 #include "../Source/engine/Engine.h"
-#include "../Source/engine/Sequencer.h"
-#include "../Source/engine/Presets.h"
+#include "../Source/neobeat/engine/Sequencer.h"
+#include "../Source/neobeat/engine/Presets.h"
 #include "../Source/engine/Kits.h"
 
 #include <cctype>
