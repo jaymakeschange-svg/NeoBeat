@@ -613,6 +613,58 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 18 December 2026 — NeoBeat 3.0, step 3: the frame, built
+
+The design is the user's (the plan doc's "The main window" and "Start screen", `PROPOSED-FEATURES.md` step 3). What
+follows is how it was made and the calls made on the way. Code: `Source/ui/Frame.cpp` (start screen, layer panel,
+keyboard strip, the FX, Mod and Mix rooms), the top bar and layout in `Source/ui/Shell.cpp`, the Layer tab in
+`Source/ui/Inspector.cpp`; the layers in the engine: `Layer` and `LayerGains` in `Source/engine/Rt.h`, `LayerMix` in
+`Project.h`, `beginLayers` in `Engine.h`, the gains worked out in `Workstation::applyLaneTone`. Tests: section 6 of
+`tools/test_chain.cpp`, section 14 of `tools/HostTest.cpp`, snapshots 00 and 29-35.
+
+### Answers to step 2's questions (18 Dec, 22:14)
+
+- The colour a new project starts with: *"color should start with steel"*. `ChainSettings::colourMode` now defaults
+  to Steel (6). A project or preset that saved a colour keeps it; everything else, the factory presets included,
+  starts on Steel. Measured on the 144 patterns against Dark: 0.35 dB quieter on average (0.26 to 0.45 dB), peaks within 0.5 dB, a little less below 120 Hz (-0.6 dB) and a little more above 12 kHz (+1.0 dB, on 24 of the patterns).
+- The quieter level: *"keep it"*. Master's default stays at 0 dB.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why, and what was measured |
+|---|---|
+| Which sound belongs to which layer | Drums: the lanes' voices, their prepared hits, Friction Stretch and Bounce Delay windows and effect units. Matrixxxer: the Draw view's marks. Layermax: its rows, the rows that follow a lane, and the rows' windows. Sampler: sample zones on keys, and a kit spread across keys. The Sample view reworks one lane's sound and plays on that lane, so it counts as Drums, like One Shot (the plan moves One Shot into Drums). |
+| A layer's level runs from -60 dB (off) to +12 dB | The same range as a lane's level knob plus headroom to bring a quiet layer up; the peak control catches the rest. |
+| Mute and solo work as on a mixer | A muted layer is silent; when any layer is soloed, only soloed layers play (a muted solo stays silent). |
+| A change glides over one render segment | Jumping a level makes a click on a held sound; the glide is one segment (at most a block), measured in `test_chain`: no step at the change, silence after it (-145 dB, the dither). |
+| The start screen shows on a new NeoBeat only | A project Ableton reopens goes straight to the room it was saved in, so a set with several NeoBeats does not open on several start screens. HOME brings it back. |
+| Recent keeps eight, in the shared user folder | The plan says "the last eight"; one list for every NeoBeat on the computer, like the user presets. |
+| The window size is saved in each project | The plan's proposal ("a project reopens at its last size"); a new NeoBeat opens at today's 1440 x 900. |
+| The console and SAVE keep working until step 7 | The console opens the start screen's preset list and SAVE the .NJQ dialog, so nothing is lost before the browser and one-click Save exist. |
+| The keyboard strip shows C0 to C6 | Six octaves fit at a readable key width; the names are Ableton's (C3 = middle C), as everywhere else in NeoBeat. Keys outside it still play from MIDI. |
+| The layers are shown in the plan's order | Drums, Layermax, Matrixxxer, Sampler, on the start screen, the layer panel, the legend and the Mix room; the engine's own numbering differs and is mapped. |
+
+### Found and fixed on the way
+
+- **Layermax's windows counted as Drums.** A Layermax row's Friction Stretch and Bounce Delay windows played as Drums
+  sounds, so muting Layermax left them playing (and muting Drums silenced them). They now carry Layermax's layer;
+  `test_chain` checks a row with a live Bounce Delay window: silent with Layermax muted, unchanged with Drums muted.
+- **A lane hit started from a Sampler key** (a kit spread across keys) put its voice on the Sampler but its windows and
+  effect units on Drums. They now follow the layer that started the hit.
+- **The mod route rows** drew their depth number under the slider; the slider now ends before it.
+
+### Measured
+
+| What | Result |
+|---|---|
+| All 251 factory presets with every layer at 0 dB, against step 2 | Bit-identical, all 251 (rendered before Steel became the default) |
+| Drums at -6 dB | The same sound at half the level (difference -400 dB once the level has glided) |
+| Drums muted; another layer soloed | Silence (peak -145 dB, the dither) |
+| A Sampler key with Drums muted; then the Sampler muted too | Its tone heard (-24 dB); then silence |
+| A Layermax row with a live Bounce Delay window | Unchanged with Drums muted (-400 dB); silent with Layermax muted |
+| Steel against Dark, 144 patterns | 0.35 dB quieter on average (0.26 to 0.45 dB), peaks within 0.5 dB, a little less below 120 Hz (-0.6 dB) and a little more above 12 kHz (+1.0 dB, on 24 of the patterns) |
+| Tests | `test_chain` 54 checks; the seven others pass; the host test 77 checks on seeds 7, 2026, 31337, 5 and 1234; pluginval strictness 10 on seeds 1, 2 and 3 |
+
 ## Still open — questions asked and not yet answered
 
 | Question | Asked | Where it blocks |

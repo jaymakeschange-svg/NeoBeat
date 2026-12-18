@@ -29,8 +29,8 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Steps 1 and 2 are done ("Step 1, done 18 Dec" and "Step 2, done 18 Dec" below); step 3, the
-frame, is next. Two questions from step 2 wait for the user ("Asked 18 Dec, after step 2" below); neither holds step 3 up. The user asked (18 Dec,
+**Where it stands.** Steps 1 to 3 are done ("Step 1, done 18 Dec" to "Step 3, done 18 Dec" below); step 4, more
+layers of a kind, is next. Both questions from step 2 are answered (below). The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -52,7 +52,7 @@ user's listening between steps and about 20 minutes per Windows build):
    Windows CI job; renders of every factory preset, compared after every step; a stress test that loads presets fast
    during playback, under ThreadSanitizer (the Ableton crash behind fix 8 was never explained).
 2. **Done 18 Dec.** *Sound, 3-5.* The chain below, the lane-effect rule, fix N1.
-3. *The frame, 3-5.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
+3. **Done 18 Dec.** *The frame, 3-5.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
    on the left; inspector on the right with a Layer tab; keyboard strip at the bottom in place of the modulation dock.
    The window starts at 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, 16:10). Proposed: a project reopens at
    its last size (today the editor always opens at 1440 x 900).
@@ -169,12 +169,48 @@ transient designer > disperser > mastering EQ > master volume > peak control.
   snapshots 26-28 (the TONE window, changed, the lane effects) look right. The renders of step 2 are the reference
   for step 3.
 
-**Asked 18 Dec, after step 2 - open.**
-1. Which colour should a new project start with? Dark is first in Airwindows' list, so it is the default for now.
-   Clips 2 and 3 play all eight, in order (Dark, Rock, Lush, Vibe, Halo, Punch, Steel, Tube).
-2. NeoBeat now plays 3.5 dB quieter by default, because the character stage is off. Keep it (recommended: the hits
-   keep their full attack and Master turns it up), or raise Master's default by 3 dB (the loudest presets then
-   reach the peak control)?
+**Step 3, done 18 Dec** (about 19:00 to 23:15). Claude's calls and the measurements are in `DECISIONS.md`, "18
+December 2026 — NeoBeat 3.0, step 3: the frame, built".
+- *Start screen* (`Source/ui/Frame.cpp`, `StartScreen`): tiles for Drums, Layermax, Matrixxxer and Sampler, Preset
+  Design (greyed until step 9), Browse presets and Recent (the last eight presets opened or saved); a search list of
+  your .NJQ, the factory kits and the patterns; CONTINUE. Drops as the plan says: an .NJQ anywhere opens; a sample on
+  Drums goes to lane 1, a folder becomes the kit; a folder on Layermax fills its rows; a sample on Sampler spreads
+  across C1-C6. A new NeoBeat opens on it; a project reopened in Ableton goes straight to its room.
+- *Top bar:* HOME, the console (shows the preset; a click opens the start screen's list until step 7's browser), SAVE
+  (the .NJQ dialog until step 7's one-click Save), UNDO, REDO, FILE (the old kit menu), the status line, TONE, MASTER,
+  PLAY. The row of room buttons and the FS / BD / BANDS buttons left the header: rooms are in the layer panel, and the
+  FX room opens Friction Stretch, Bounce Delay, BANDS and TONE.
+- *Layer panel, left:* a card per layer, in the plan's order (Drums, Layermax, Matrixxxer, Sampler), each in its own
+  colour, with M, S and a level bar (drag; double-click for 0 dB). The Drums card opens its 16 lanes under it. Below:
+  the whole-preset rooms Key Map, FX, Mod, Jack and Mix (the Stereoroom comes in step 6).
+- *A layer's level, mute and solo are heard:* every sound NeoBeat plays belongs to one layer (`nb::Layer`, `Rt.h`) and is
+  multiplied by that layer's gain, which glides over one render segment instead of jumping. Saved with the project and
+  in undo. At 0 dB nothing changes: all 251 factory renders are bit-identical to step 2's.
+- *Inspector:* tabs SOUND, FX, MOD and the new LAYER (level, mute, solo, which keys play the layer, its MIDI); FOLD hides
+  it for a wider room (1146 px instead of 820).
+- *Keyboard strip, bottom,* in place of the modulation dock: C0 to C6 (Ableton's names), each key in the colour of the
+  layer it plays; press a key to hear it, release to stop; FOLD. The dock moved, unchanged, into the MOD room.
+- *MIX room:* a fader with M and S per layer, the master, and the 16 lanes' levels with their mutes.
+- *Window:* each project reopens at its last size (saved in the project).
+- *Default colour Steel and level kept* (the answers below). Steel against Dark on the 144 patterns: 0.35 dB quieter on average (0.26 to 0.45), a
+  little less below 120 Hz (-0.6 dB), a little more above 12 kHz (+1.0 dB); the loudest pattern peaks at -0.4 dBFS.
+- *Found and fixed:* a Layermax row's Friction Stretch and Bounce Delay windows counted as Drums, so muting Layermax
+  left them playing; and a lane hit started from a Sampler key kept its windows on Drums. `test_chain` checks the
+  first. The mod route rows' depth number was drawn under the slider.
+- *Tests:* `test_chain` 54 checks (8 new) and the seven others pass; the host test passes on seeds 7, 2026, 31337, 5 and
+  1234 (77 checks each, 5 new); pluginval at strictness 10 passes on seeds 1, 2 and 3; snapshots 00 and 29-35 (start
+  screen, the rooms, the Layer tab, folded) look right.
+- *Waits for later steps:* + Layer and several layers of a kind (step 4); the Layer tab's key range, velocity and MIDI
+  channel can be read but not yet set (step 4); One Shot's view stays in the Matrixxxer room until step 4 moves it
+  into Drums (its sound is already Drums); levers (step 5); the Stereoroom (step 6); the browser and one-click Save
+  (step 7); dropping a scene or layer on the keyboard strip (step 8); Preset Design (step 9).
+
+**Asked 18 Dec, after step 2 - answered 18 Dec, 22:14.**
+1. Which colour should a new project start with? (Dark was first in Airwindows' list, so it was the default.)
+   *"color should start with steel"* - Steel is the default from step 3 (`ChainSettings::colourMode` 6). Every
+   project and preset that has not saved a colour of its own starts on Steel.
+2. NeoBeat plays 3.5 dB quieter by default, because the character stage is off: keep it, or raise Master's default by
+   3 dB? *"keep it"* - Master's default stays at 0 dB.
 
 **Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang, Xvfb and ffmpeg are present; GitHub and
 the Ubuntu archive are reachable; the ALSA headers are missing until installed.
