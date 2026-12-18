@@ -562,6 +562,57 @@ needed more than the clap's. Nobody has listened to them yet.
 | Snapshots 22-25: a lane's BANDS knob, the window, ALL following its parameter (it did not at first - fixed), the bar at 1/144 | Looked at |
 
 
+## 18 December 2026 — NeoBeat 3.0, step 2: the sound engine, built
+
+The design is the user's (`PROPOSED-FEATURES.md`, "The sound engine (step 2), decided 18 Dec", and his words in
+"The sound engine (the user, 18 Dec, 12:26 and 12:29)"). What follows is how it was made, and the calls made on the
+way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), `Source/dsp/ChainSettings.h`,
+`Source/dsp/airwindows/` (the five ports), `Source/dsp/Disperser.h`, `Source/dsp/SincReader.h` (fix N1),
+`applyLaneTone` and `LaneOut` in `Source/engine/Engine.h` and `Rt.h`, `LaneTone` in `Project.h`,
+`Source/ui/ToneWindow.cpp`, the lane effects in `Source/ui/Inspector.cpp`. Tests: `tools/test_chain.cpp`,
+`tools/airwindows/null_test.sh`, section 13 of `tools/HostTest.cpp`.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why, and what was measured |
+|---|---|
+| "Kit bus" in the chain read as the point where the lanes meet, not as the old glue | The old `KitBus` (compression and saturation at 0.4, no control) is gone; the bus compressor has its place. The project's `glue` value is still read and saved so old projects load, but it is not heard. N1 found the glue to be the third hidden effect. |
+| The transient knobs (the mix's and each lane's) read -1 to +1, and above zero stop at Point +0.8 | Measured on single hits and on factory patterns: the lift of the attacks grows up to Point +0.8 (a kick's crest +4.1 dB, a snare's +4.5 dB); past it Point's slow follower never catches up and it lifts the whole sound instead (+6 dB of level at +1, the crest back where it was). |
+| The mix's transient designer starts at +0.50 (Point +0.4) | On 12 factory patterns: +0.43 dB of crest on average at +0.25, **+1.17 dB at +0.50**, +2.51 dB at +0.75. "A moderate attack lift": the middle one. |
+| A lane's transient knob works on the lane's own bus, after everything the lane plays | Its voices, its prepared hits (inserts made ahead, windows) and its live effect units all sum there (`LaneOut`), so the knob is never silently bypassed when the lane has inserts. Measured in all three cases (`test_chain`, section 3). |
+| The EQ's harmonic stage: a soft curve (tanh, drive 2) on each band, weighted by the fourth power of the boost | Stonefire's own filters already add harmonics as a band is boosted (a loud 100 Hz tone's 3rd at -33 dB with Stone at 0.75, -30 dB at full). The stage adds 0.1 dB to that at 0.75 and takes the 3rd to -17 dB at full: "without audible distortion, unless the knobs are pushed to their limit". |
+| ClipOnly2's look-ahead is reported to the host | ClipOnly2 delays the sound by one 44.1 kHz sample (1 at 48 kHz, 2 at 96 kHz). NeoBeat reports it (`setLatencySamples`), so Ableton lines the track up; the WAV export drops it, so a file starts on the grid. |
+| Amounts below 0 mean "the sound's own" | A lane's Body, Fat and Space start at the sound's own amount when first switched on (a sample's: Body 35%, Fat 35%, Space 20%); turning the knob sets the lane's own. |
+| The old "the sound's own room" (place -2) plays dry | The user, 18 Dec: a MaterialLab sound no longer brings its own room. A project that stored -2 now plays with no room. |
+| Fix N1's resampler: 24 taps, Kaiser window, 16 cutoff tables | 16 taps left 18-20 kHz 1-3.6 dB down; 24 taps are flat to 18 kHz (-0.04 dB), -0.4 dB at 19 kHz, -1.7 dB at 20 kHz, and a 20 kHz tone in a sample tuned up 7 semitones folds back at -73 dB (linear interpolation: -4.2 dB). Used for the voices, prepared hits, the render worker's sample conversion. Not yet for an effect unit playing a prepared hit at another pitch: it copies the whole hit at once on the audio thread, where 24 taps would cost too much at once. |
+
+### Found and fixed on the way
+
+- **A sample could play in a room nobody chose.** A voice set its MaterialLab place only for the built-in sounds, so a
+  sample kept the place of whatever that voice had played last: after a MaterialLab kit, a dropped sample could come
+  out of the "calibrated" room (RT60 1.4 s, 30% wet). It fits the "weird reverb" the user heard (N1). Every voice now
+  takes its lane's Place as it starts; `test_chain` checks a sample after a MaterialLab sound in a room.
+- **The IDM Jack test caught the lane switches being written into the stored kit** (the first version laid them
+  over the engine's pads every block). They are now laid over each voice as it starts, and by the render worker over
+  each hit it prepares (`RenderService::laneOf`), so the kit itself is never written.
+
+### Measured (tools/test_chain.cpp and the preset renders)
+
+| What | Result |
+|---|---|
+| The five Airwindows ports against the originals (`tools/airwindows/null_test.sh`) | Sample-identical: BussColors4 27.1 M samples, Logical4 15.0 M, Point 13.5 M, Stonefire 22.6 M, ClipOnly2 1.5 M; a changed exponent in Point is caught |
+| A raw kick on a lane with every effect off | The kick itself: the difference is -112 dB, the crest 15.33 dB both |
+| Each lane switch: Hollow, Body, Fat, Space, Place | On: the sound changes. Off with its amount set: bit-identical to the raw kick |
+| The chain at Colour 0%, the rest off, the EQ flat | The mix unchanged (-145 dB, after the one-sample look-ahead) |
+| The eight colours | All differ; the closest two, Vibe and Tube, by -33 dB |
+| The master volume after the colour | Half the master is the same sound 6 dB down, exactly |
+| The transient designer's ceiling (6 dB) | Holds: clicks after silence come out +6.00 dB |
+| The peak control | A mix 12 dB over full scale comes out with its peak at 0.955 |
+| The disperser (32 stages at 200 Hz) | Every level within 0.0000 dB; 200 Hz arrives 276 ms late, 5 kHz 0.03 ms |
+| The chain at its defaults, against no chain | Level +0.4 dB, crest +1.1 dB; it costs 0.9% of one core (1.2% with the EQ boosted) |
+| All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
+| The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
+
 ## Still open — questions asked and not yet answered
 
 | Question | Asked | Where it blocks |

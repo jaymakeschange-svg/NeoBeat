@@ -6,7 +6,7 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 18 December 2026 (the NeoBeat build: step 1, the groundwork, done; the handoff at the top says where it stands). Earlier on 18 December: (handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+Last updated 18 December 2026 (the NeoBeat build: step 2, the sound engine, done; the handoff at the top says where it stands). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
 decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
 browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
 dense-noise layer, the house and techno presets).
@@ -29,7 +29,8 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Step 1 is done ("Step 1, done 18 Dec" below); step 2, the sound, is next. The user asked (18 Dec,
+**Where it stands.** Steps 1 and 2 are done ("Step 1, done 18 Dec" and "Step 2, done 18 Dec" below); step 3, the
+frame, is next. Two questions from step 2 wait for the user ("Asked 18 Dec, after step 2" below); neither holds step 3 up. The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -50,7 +51,7 @@ user's listening between steps and about 20 minutes per Windows build):
    the other two. Ask the user where the one place lives before creating a branch for it. Test tools: pluginval in the
    Windows CI job; renders of every factory preset, compared after every step; a stress test that loads presets fast
    during playback, under ThreadSanitizer (the Ableton crash behind fix 8 was never explained).
-2. *Sound, 3-5.* The chain below, the lane-effect rule, fix N1.
+2. **Done 18 Dec.** *Sound, 3-5.* The chain below, the lane-effect rule, fix N1.
 3. *The frame, 3-5.* Start screen; top bar (Home, console, Save, Undo, Redo, Play, Master, the tone panel); layer panel
    on the left; inspector on the right with a Layer tab; keyboard strip at the bottom in place of the modulation dock.
    The window starts at 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, 16:10). Proposed: a project reopens at
@@ -139,6 +140,42 @@ transient designer > disperser > mastering EQ > master volume > peak control.
   0.5 ms, and each hover restarts the pattern at its busiest point. Step 7's hover rules (rest a quarter second, latest
   only) remove the restarts; the cost of starting voices is measured again in step 4, where layers multiply it.
 
+**Step 2, done 18 Dec** (about 16:50 to 19:00). How it was made, Claude's calls and every measurement are in
+`DECISIONS.md`, "18 December 2026 — NeoBeat 3.0, step 2: the sound engine, built".
+- *The chain* (`Source/dsp/MasterChain.h`): the lanes meet at the old master's -9 dB, then Colour (BussColors4, Dark,
+  20%), the bus compressor (Logical4, 50%), the transient designer (Point, +50%, 6 dB ceiling), the disperser (off),
+  the mastering EQ (Stonefire, flat) with its harmonic stage, the master volume, the peak control (ClipOnly2), and
+  Airwindows' dither once at the end. The old kit-bus glue is gone; the compressor has its place. It costs 0.9% of
+  one core. The five ports are sample-identical to Airwindows' code (`tools/airwindows/null_test.sh`).
+- *TONE*, a window from a new header button beside MASTER: the eight colours and the amount, the compressor, the
+  transient designer, the disperser, the EQ, each stage with its switch; BACK TO DEFAULTS. Step 3 moves it into the
+  new top bar.
+- *The lane-effect rule:* each lane has Hollow, Body, Fat, Space and a transient knob, each a switch above its amount,
+  and a Place menu (none, or a MaterialLab room), in the lane's SOUND panel. All off for a new lane; a factory kit
+  switches on the Hollow it was saved with; saved with the project, in undo and in a kit preset. The lane's transient
+  knob works on the lane's own bus, so its inserts and windows go through it too.
+- *Fix N1, all of it:* a dropped sample (or a folder of them) starts with every lane effect off and Tone, Drive and
+  Decay back to neutral; the character stage is off unless switched on; Place is the room control; a MaterialLab
+  sound no longer brings its own room; samples are read with a band-limited reader (flat to 18 kHz for a 44.1 kHz
+  sample in a 48 kHz session, against -3.5 dB at 16 kHz before). A raw kick on a lane comes out as the kick (-112 dB).
+- *Found and fixed:* a sample could play in a MaterialLab room nobody chose - the room of whatever its voice had
+  played last (probably part of the "weird reverb" in N1).
+- *Latency:* the peak control looks ahead one 44.1 kHz sample, now reported to the host (1 sample at 48 kHz).
+- *Level:* every factory preset changes. Patterns are 3.5 dB quieter on average with peaks 2.2 dB higher: the
+  character stage, now off, was adding 3.4 dB of body and density; the chain itself adds 0.4 dB. The busiest pattern
+  costs 16.5% of one core, down from 20.8%.
+- *Tests:* `test_chain` (new, 46 checks, added to the Windows CI) and the seven others pass; the host test passes
+  on seeds 7, 2026, 31337, 5 and 1234 (72 checks each, 9 new); pluginval at strictness 10 passes on seeds 1, 2 and 3;
+  snapshots 26-28 (the TONE window, changed, the lane effects) look right. The renders of step 2 are the reference
+  for step 3.
+
+**Asked 18 Dec, after step 2 - open.**
+1. Which colour should a new project start with? Dark is first in Airwindows' list, so it is the default for now.
+   Clips 2 and 3 play all eight, in order (Dark, Rock, Lush, Vibe, Halo, Punch, Steel, Tube).
+2. NeoBeat now plays 3.5 dB quieter by default, because the character stage is off. Keep it (recommended: the hits
+   keep their full attack and Master turns it up), or raise Master's default by 3 dB (the loudest presets then
+   reach the peak control)?
+
 **Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang, Xvfb and ffmpeg are present; GitHub and
 the Ubuntu archive are reachable; the ALSA headers are missing until installed.
 ```
@@ -149,12 +186,15 @@ apt-get update && apt-get install -y libasound2-dev libfreetype-dev libx11-dev l
 git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git ../JUCE      # one JUCE for every build
 cmake -S . -B ../build -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR=../JUCE -DNEOBEAT_SNAPSHOT=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 cmake --build ../build -j2 --target NeoBeatRender NeoBeatSnapshot NeoBeatHostTest NeoBeatStress NeoBeat_VST3 neobeat_cli \
-  test_sequencer test_livefx test_analysis test_workstation test_jack test_fx test_room
+  test_sequencer test_livefx test_analysis test_workstation test_jack test_fx test_room test_chain
 ```
-The tests, in `../build`: the seven `test_*` programs; `xvfb-run -a NeoBeatSnapshot_artefacts/Release/NeoBeatSnapshot shots`;
+The tests, in `../build`: the eight `test_*` programs (`test_chain`, step 2's, also writes WAVs to a folder given);
+`tools/airwindows/null_test.sh <airwindows checkout>` after any change to a port (it fetches the five originals at
+the pinned commit when the checkout is missing); `xvfb-run -a NeoBeatSnapshot_artefacts/Release/NeoBeatSnapshot shots`;
 `xvfb-run -a NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 20 <seed>` on seeds 7, 2026, 31337, 5 and 1234;
 `xvfb-run -a NeoBeatStress_artefacts/Release/NeoBeatStress 60 <seed>` (add `play` for the control); pluginval
-`--strictness-level 10 --validate-in-process --random-seed <n> --validate NeoBeat_artefacts/Release/VST3/NeoBeat.vst3`.
+`--strictness-level 10 --validate-in-process --random-seed <n> --validate NeoBeat_artefacts/Release/VST3/NeoBeat.vst3`
+under `xvfb-run -a` (its editor test needs a display).
 Every preset before and after a step: `JUCE_DIR=$PWD/../JUCE tools/compare_presets.sh <commit before the step>`.
 ThreadSanitizer: a build folder of its own with `-DNEOBEAT_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo`, then
 `TSAN_OPTIONS=halt_on_error=0 xvfb-run -a .../NeoBeatStress 90 <seed>`.
@@ -482,7 +522,10 @@ high-passed at 240 Hz); the glue takes about 0.4 dB off the attack.
    project loses about 2 dB at 8-16 kHz and 4 dB above 16 kHz, even on a clean lane. A 48 kHz sample loses nothing.
 5. **MaterialLab sounds' convolved room** (above, case 1) - for the stock MaterialLab sounds, not samples.
 
-**Proposed fixes (not built):** a dropped sample resets its lane to neutral (Hollow 0, Tone 0, Drive 0, Decay x1,
+**Built 18 Dec, in step 2** (see "Step 2, done 18 Dec" at the top): every fix below, the glue replaced by the sound
+chain's bus compressor and ROOM by each lane's Place menu.
+
+**Proposed fixes (as proposed 17 Dec):** a dropped sample resets its lane to neutral (Hollow 0, Tone 0, Drive 0, Decay x1,
 Evolve as is); the character stage off for samples unless asked for, with BODY, FAT and SPACE knobs per lane (or one
 CHARACTER switch) saved in the project and the .NJQ; a ROOM control (above); the glue as a master knob; a band-limited
 resampler for samples whose rate differs from the session's. *Open:* raw samples raw by default - yes? And knobs for
