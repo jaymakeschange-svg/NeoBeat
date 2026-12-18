@@ -1,0 +1,597 @@
+// NeoBeat 3.0 - tests for the sound engine (build step 2): the sound chain (Source/dsp/MasterChain.h), each
+// lane's own effects with their switches (the lane-effect rule, Engine.h) and the band-limited sample reader
+// (fix N1, Source/dsp/SincReader.h). Framework-free; each check prints what it measured.
+//   test_chain [outdir]     (also writes WAVs to listen to when given)
+#include "../Source/engine/Factory.h"
+#include "../Source/engine/Workstation.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+
+using namespace nb;
+static int failures = 0;
+#define CHECK(cond, msg) do { const std::string m_ = (msg); if (! (cond)) { std::printf ("  FAIL: %s\n", m_.c_str()); ++failures; } else std::printf ("  ok:   %s\n", m_.c_str()); } while (0)
+static const float SR = 48000.0f;
+static const int BLOCK = 512;
+static const double kPiT = 3.14159265358979323846;     // MSVC has no M_PI without _USE_MATH_DEFINES
+static std::string outDir;
+
+static std::string fmt (const char* f, ...)
+{
+    char buf[512];
+    va_list a; va_start (a, f); std::vsnprintf (buf, sizeof buf, f, a); va_end (a);
+    return buf;
+}
+
+struct Out { std::vector<float> l, r; };
+
+static void writeWav (const std::string& name, const Out& o)
+{
+    if (outDir.empty()) return;
+    std::ofstream f (outDir + "/" + name, std::ios::binary);
+    const int n = (int) o.l.size(); const int bytes = n * 4;
+    auto u32 = [&] (uint32_t v) { f.write ((const char*) &v, 4); };
+    auto u16 = [&] (uint16_t v) { f.write ((const char*) &v, 2); };
+    f.write ("RIFF", 4); u32 (36 + bytes); f.write ("WAVEfmt ", 8); u32 (16); u16 (1); u16 (2); u32 ((uint32_t) SR); u32 ((uint32_t) SR * 4); u16 (4); u16 (16);
+    f.write ("data", 4); u32 (bytes);
+    for (int i = 0; i < n; ++i) for (float x : { o.l[(size_t) i], o.r[(size_t) i] }) { const int16_t s = (int16_t) std::lround (std::max (-1.0f, std::min (1.0f, x)) * 32767.0f); f.write ((const char*) &s, 2); }
+}
+
+static double db (double x) { return 20.0 * std::log10 (std::max (x, 1.0e-30)); }
+static double rmsOf (const Out& o, int a = 0, int b = -1)
+{
+    if (b < 0 || b > (int) o.l.size()) b = (int) o.l.size();
+    double s = 0.0;
+    for (int i = a; i < b; ++i) s += 0.5 * ((double) o.l[(size_t) i] * o.l[(size_t) i] + (double) o.r[(size_t) i] * o.r[(size_t) i]);
+    return std::sqrt (s / std::max (1, b - a));
+}
+static double peakOf (const Out& o)
+{
+    double p = 0.0;
+    for (size_t i = 0; i < o.l.size(); ++i) p = std::max (p, (double) std::max (std::fabs (o.l[i]), std::fabs (o.r[i])));
+    return p;
+}
+static double crestDb (const Out& o) { return db (peakOf (o) / std::max (rmsOf (o), 1.0e-20)); }
+// how far b is from a, against a's level (dB; -inf when identical)
+static double residualDb (const Out& a, const Out& b)
+{
+    double e = 0.0, s = 0.0; const size_t n = std::min (a.l.size(), b.l.size());
+    for (size_t i = 0; i < n; ++i)
+    {
+        e += (double) (a.l[i] - b.l[i]) * (a.l[i] - b.l[i]) + (double) (a.r[i] - b.r[i]) * (a.r[i] - b.r[i]);
+        s += (double) a.l[i] * a.l[i] + (double) a.r[i] * a.r[i];
+    }
+    return e == 0.0 ? -400.0 : 10.0 * std::log10 (e / std::max (s, 1.0e-30));
+}
+static bool same (const Out& a, const Out& b) { return a.l == b.l && a.r == b.r; }
+static bool finite (const Out& o) { for (size_t i = 0; i < o.l.size(); ++i) if (! std::isfinite (o.l[i]) || ! std::isfinite (o.r[i])) return false; return true; }
+
+// the level of a steady sine in x (dB against a sine of amplitude 1)
+static double sineLevelDb (const std::vector<float>& x, int a, int b)
+{
+    double s = 0.0;
+    for (int i = a; i < b; ++i) s += (double) x[(size_t) i] * x[(size_t) i];
+    return 10.0 * std::log10 (std::max (s / std::max (1, b - a) / 0.5, 1.0e-30));
+}
+// the amplitude of frequency hz in x (Goertzel), dB against a sine of amplitude 1
+static double toneDb (const std::vector<float>& x, int a, int b, double hz, double rate)
+{
+    const double w = 2.0 * kPiT * hz / rate, c = 2.0 * std::cos (w);
+    double s1 = 0.0, s2 = 0.0;
+    for (int i = a; i < b; ++i)
+    {
+        const double win = 0.5 - 0.5 * std::cos (2.0 * kPiT * (i - a) / (b - a));   // Hann, so leakage stays low
+        const double s0 = x[(size_t) i] * win + c * s1 - s2; s2 = s1; s1 = s0;
+    }
+    const double power = s1 * s1 + s2 * s2 - c * s1 * s2;
+    return db (2.0 * std::sqrt (std::max (power, 0.0)) / (0.5 * (b - a)));
+}
+
+// ------------------------------------------------------------------ test sounds
+static std::shared_ptr<const SampleData> sineSample (double hz, double rate, float seconds, float amp = 0.3f)
+{
+    auto s = std::make_shared<SampleData>(); s->sampleRate = (float) rate;
+    const int n = (int) (seconds * rate);
+    for (int i = 0; i < n; ++i)
+    {
+        const float fade = (float) std::min ({ 1.0, i / (0.01 * rate), (n - 1 - i) / (0.01 * rate) });
+        const float v = amp * fade * (float) std::sin (2.0 * kPiT * hz * i / rate);
+        s->left.push_back (v); s->right.push_back (v);
+    }
+    return s;
+}
+// a kick with a beater click: a falling sine and 2 ms of noise, stereo (the click a little wider)
+static std::shared_ptr<const SampleData> kickSample (double rate)
+{
+    auto s = std::make_shared<SampleData>(); s->sampleRate = (float) rate;
+    const int n = (int) (0.6 * rate);
+    uint32_t seed = 12345u;
+    double phase = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / rate;
+        const double hz = 45.0 + 105.0 * std::exp (-t * 30.0);
+        phase += 2.0 * kPiT * hz / rate;
+        const double body = 0.6 * std::exp (-t * 7.0) * std::sin (phase);
+        seed = seed * 1664525u + 1013904223u;
+        const double noise = ((seed >> 8) / 8388608.0 - 1.0);
+        const double click = t < 0.002 ? 0.35 * noise * (1.0 - t / 0.002) : 0.0;
+        s->left.push_back ((float) (body + click));
+        s->right.push_back ((float) (body + 0.8 * click));
+    }
+    return s;
+}
+static float rmsOfSample (const SampleData& s)
+{
+    double e = 0.0; for (float v : s.left) e += (double) v * v;
+    return (float) std::sqrt (e / std::max<size_t> (1, s.left.size()));
+}
+static PadSettings sampleLane (const std::shared_ptr<const SampleData>& s)
+{
+    PadSettings ps; ps.useSample = true; ps.sample = s; ps.sampleRms = rmsOfSample (*s);
+    return ps;
+}
+
+// One hit on lane 1 through a fresh engine: the lane's own effects as `lt`, the chain on or off.
+static Out hitOnLane (const PadSettings& ps, const LaneTone& lt, bool chainOn, float seconds)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare (SR);
+    e->useLanes = true; e->lanes[0] = lt; e->chainOn = chainOn;
+    e->pads[0] = ps;
+    Out o; const int n = (int) (seconds * SR);
+    o.l.assign ((size_t) n, 0.0f); o.r.assign ((size_t) n, 0.0f);
+    e->trigger (0, 1.0f);
+    for (int pos = 0; pos < n; pos += BLOCK) e->render (o.l.data() + pos, o.r.data() + pos, std::min (BLOCK, n - pos));
+    return o;
+}
+
+// ------------------------------------------------------------------ the workstation, as the plugin drives it
+static RenderInputs baseInputs (Workstation& w, int preset = 0)
+{
+    RenderInputs in;
+    const Preset p = patternPreset (preset);
+    for (auto& sc : in.scenes) sc = p.pattern;
+    in.bpm = p.tempo; in.swing = p.swing;
+    const auto& lib = w.kit().lib();
+    for (int pad = 0; pad < kNumPads; ++pad) in.pads[(size_t) pad] = kitPadSettings (lib, 0, pad);
+    return in;
+}
+static void load (Workstation& w, const RenderInputs& in)
+{
+    for (int s = 0; s < kNumScenes; ++s) w.setScene (s, in.scenes[(size_t) s]);
+    w.publishLive (buildLiveState (in.project));
+    w.render().renderNow (in, SR);
+}
+static Out play (Workstation& w, const RenderInputs& in, double seconds)
+{
+    Out o; const int total = (int) (seconds * SR);
+    o.l.assign ((size_t) total, 0.0f); o.r.assign ((size_t) total, 0.0f);
+    std::vector<MidiOut> mo; mo.reserve (256);
+    BlockParams bp; bp.swing = in.swing;
+    double ppq = 0.0;
+    for (int pos = 0; pos < total; pos += BLOCK)
+    {
+        const int n = std::min (BLOCK, total - pos);
+        Transport tr; tr.bpm = in.bpm; tr.hostPlaying = true; tr.hostPpq = ppq; tr.hostHasPpq = true;
+        mo.clear();
+        for (int p = 0; p < kNumPads; ++p) w.kit().pads[(size_t) p] = in.pads[(size_t) p];
+        w.process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, nullptr, 0, mo, nullptr);
+        ppq += in.bpm / 60.0 * n / SR;
+    }
+    return o;
+}
+static Out playFresh (const RenderInputs& in, double seconds)
+{
+    auto w = std::make_unique<Workstation>();
+    w->prepare (SR, BLOCK);
+    load (*w, in);
+    return play (*w, in, seconds);
+}
+
+// The chain at its quietest: Colour at 0%, compressor, transient designer and disperser off, the EQ flat.
+static ChainSettings neutralChain()
+{
+    ChainSettings c;
+    c.colourAmount = 0.0f; c.compOn = false; c.transientOn = false; c.disperserOn = false;
+    c.air = c.fire = c.stone = 0.5f;
+    return c;
+}
+
+// A mix at the chain's reference level through a fresh chain with settings s; the master volume after the EQ.
+// The peak control's look-ahead is taken off the start, so the output lines up with the input.
+static Out throughChain (const Out& x, const ChainSettings& s, float master = 1.0f)
+{
+    MasterChain ch; ch.prepare (SR); ch.reset(); ch.apply (s, true);
+    const int lat = ch.latency();
+    Out o = x;
+    o.l.resize (o.l.size() + (size_t) lat, 0.0f); o.r.resize (o.r.size() + (size_t) lat, 0.0f);
+    for (size_t pos = 0; pos < o.l.size(); pos += BLOCK)
+    {
+        const int n = (int) std::min<size_t> (BLOCK, o.l.size() - pos);
+        float* L = o.l.data() + pos; float* R = o.r.data() + pos;
+        ch.processTone (L, R, n);
+        for (int i = 0; i < n; ++i) { L[i] *= master; R[i] *= master; }
+        ch.processOutput (L, R, n);
+    }
+    o.l.erase (o.l.begin(), o.l.begin() + lat); o.r.erase (o.r.begin(), o.r.begin() + lat);
+    return o;
+}
+
+// A factory pattern with factory kit 1, as the plugin plays it (each lane's saved Hollow on, every other lane
+// effect off), mixed to the chain's reference level with the chain itself set neutral: the input the chain sees.
+static Out patternAtReference (int preset, int bars)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare (SR);
+    for (int pad = 0; pad < kNumPads; ++pad) e->pads[(size_t) pad] = kitPadSettings (e->lib(), 0, pad);
+    e->useLanes = true;
+    for (int pad = 0; pad < kNumPads; ++pad) e->lanes[(size_t) pad].hollowOn = e->pads[(size_t) pad].hollow > 0.0f;
+    e->chain.apply (neutralChain());
+    const Preset pr = patternPreset (preset);
+    Sequencer seq; seq.prepare (SR); seq.setPattern (pr.pattern);
+    for (int pad = 0; pad < Engine::kPads; ++pad) seq.setPreroll (pad, e->prerollSeconds (pad));
+    const double bpm = pr.tempo, ppqLen = 4.0 * bars;
+    const size_t n = (size_t) ((ppqLen * 60.0 / bpm + 1.0) * SR);
+    Out o; o.l.assign (n, 0.0f); o.r.assign (n, 0.0f);
+    std::vector<SeqEvent> events; events.reserve (2048);
+    for (size_t pos = 0; pos < n; pos += 256)
+    {
+        const int len = (int) std::min<size_t> (256, n - pos);
+        const double ppq0 = (double) pos / SR * bpm / 60.0;
+        events.clear();
+        seq.collect (ppq0, bpm, len, ppq0 < ppqLen, pr.swing, 0.0f, events);
+        int done = 0;
+        for (const auto& ev : events)
+        {
+            if (ev.offset > done) { e->render (o.l.data() + pos + done, o.r.data() + pos + done, ev.offset - done); done = ev.offset; }
+            e->trigger (ev.pad, ev.velocity);
+        }
+        if (len > done) e->render (o.l.data() + pos + done, o.r.data() + pos + done, len - done);
+    }
+    return o;
+}
+
+int main (int argc, char** argv)
+{
+    if (argc > 1) outDir = argv[1];
+    const auto t0 = std::chrono::steady_clock::now();
+
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("1. a sample at another rate keeps its top end (fix N1: the band-limited reader)\n");
+    {
+        const auto& rd = SincReader::get();
+        const double step = 44100.0 / 48000.0;
+        const int table = rd.tableFor (step);
+        double worstTo18 = 0.0, at20 = 0.0, linAt16 = 0.0;
+        for (double f : { 1000.0, 8000.0, 12000.0, 16000.0, 18000.0, 19000.0, 20000.0 })
+        {
+            const int n = 44100;
+            std::vector<float> x ((size_t) n), lin, snc;
+            for (int i = 0; i < n; ++i) x[(size_t) i] = (float) std::sin (2.0 * kPiT * f * i / 44100.0);
+            for (double pos = 100.0; pos < n - 100; pos += step)
+            {
+                const int i0 = (int) pos; const float fr = (float) (pos - i0);
+                lin.push_back (x[(size_t) i0] + fr * (x[(size_t) i0 + 1] - x[(size_t) i0]));
+                snc.push_back (rd.read (x, pos, table));
+            }
+            const double l = sineLevelDb (lin, 0, (int) lin.size()), s = sineLevelDb (snc, 0, (int) snc.size());
+            std::printf ("     %5.0f Hz: linear %+6.2f dB, the reader %+6.2f dB\n", f, l, s);
+            if (f <= 18000.0) worstTo18 = std::min (worstTo18, s);
+            if (f == 20000.0) at20 = s;
+            if (f == 16000.0) linAt16 = l;
+        }
+        CHECK (worstTo18 > -0.1, fmt ("a 44.1 kHz sample in a 48 kHz session is flat to 18 kHz: worst %.2f dB (linear lost %.1f dB at 16 kHz)", worstTo18, -linAt16));
+        CHECK (at20 > -2.0, fmt ("and at 20 kHz it is %.2f dB", at20));
+
+        // read faster: a 48 kHz sample tuned up 7 semitones. A 20 kHz tone would land at 30 kHz, above the
+        // session's Nyquist, and fold back to 18 kHz; the reader's lower cutoff for that speed keeps it out.
+        const double up = std::exp2 (7.0 / 12.0);
+        const int tUp = rd.tableFor (up);
+        auto readTone = [&] (double f, bool linear)
+        {
+            const int n = 48000;
+            std::vector<float> x ((size_t) n), y;
+            for (int i = 0; i < n; ++i) x[(size_t) i] = (float) std::sin (2.0 * kPiT * f * i / 48000.0);
+            for (double pos = 100.0; pos < n - 100; pos += up)
+            {
+                const int i0 = (int) pos; const float fr = (float) (pos - i0);
+                y.push_back (linear ? x[(size_t) i0] + fr * (x[(size_t) i0 + 1] - x[(size_t) i0]) : rd.read (x, pos, tUp));
+            }
+            return sineLevelDb (y, 0, (int) y.size());
+        };
+        const double foldLin = readTone (20000.0, true), fold = readTone (20000.0, false), kept = readTone (5000.0, false);
+        CHECK (fold < -40.0, fmt ("tuned up 7 semitones, a 20 kHz tone folds back at %.1f dB (linear: %.1f dB)", fold, foldLin));
+        CHECK (kept > -0.1, fmt ("while a 5 kHz tone keeps its level (%.2f dB)", kept));
+
+        // through a lane: a 44.1 kHz sample at 1 kHz and one at 18 kHz, each on a lane with every effect off
+        LaneTone off;
+        auto levelThroughLane = [&] (double hz)
+        {
+            const Out o = hitOnLane (sampleLane (sineSample (hz, 44100.0, 0.5f)), off, false, 0.5f);
+            return sineLevelDb (o.l, (int) (0.05f * SR), (int) (0.4f * SR));
+        };
+        const double l1 = levelThroughLane (1000.0), l18 = levelThroughLane (18000.0);
+        CHECK (std::fabs (l18 - l1) < 0.2, fmt ("on a lane, 18 kHz against 1 kHz from a 44.1 kHz sample: %+.2f dB", l18 - l1));
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("2. a lane plays its sound as it is until an effect is switched on (the lane-effect rule)\n");
+    {
+        const auto kick = kickSample (48000.0);
+        PadSettings ps = sampleLane (kick);
+        LaneTone off;
+        const Out raw = hitOnLane (ps, off, false, 1.0f);
+        writeWav ("lane_raw_kick.wav", raw);
+        // the lane against the sample itself, one gain per channel (the lane's level and pan law)
+        Out ref; ref.l.assign (raw.l.size(), 0.0f); ref.r.assign (raw.r.size(), 0.0f);
+        for (size_t i = 0; i < kick->left.size() && i < ref.l.size(); ++i) { ref.l[i] = kick->left[i]; ref.r[i] = kick->right[i]; }
+        auto fit = [] (const std::vector<float>& y, const std::vector<float>& x)
+        {
+            double xy = 0.0, xx = 0.0;
+            for (size_t i = 0; i < x.size(); ++i) { xy += (double) x[i] * y[i]; xx += (double) x[i] * x[i]; }
+            return xy / std::max (xx, 1.0e-30);
+        };
+        const double gl = fit (raw.l, ref.l), gr = fit (raw.r, ref.r);
+        Out scaled = ref;
+        for (size_t i = 0; i < scaled.l.size(); ++i) { scaled.l[i] *= (float) gl; scaled.r[i] *= (float) gr; }
+        const double res = residualDb (scaled, raw);
+        CHECK (res < -90.0, fmt ("a raw kick on a lane with every effect off comes out as the kick: the difference is %.1f dB (gain %.2f dB)", res, db (gl)));
+        CHECK (crestDb (raw) > crestDb (ref) - 0.05, fmt ("its attack is kept: crest %.2f dB, the kick itself %.2f dB", crestDb (raw), crestDb (ref)));
+
+        struct Case { const char* name; PadSettings ps; LaneTone on, offWithAmount; };
+        std::vector<Case> cases;
+        {
+            Case c { "Hollow", ps, {}, {} }; c.ps.hollow = 1.0f; c.on.hollowOn = true; cases.push_back (c);
+        }
+        { Case c { "Body", ps, {}, {} }; c.on.bodyOn = true; c.on.body = 0.5f; c.offWithAmount.body = 0.5f; cases.push_back (c); }
+        { Case c { "Fat", ps, {}, {} }; c.on.fatOn = true; c.on.fat = 0.5f; c.offWithAmount.fat = 0.5f; cases.push_back (c); }
+        { Case c { "Space", ps, {}, {} }; c.on.spaceOn = true; c.on.space = 0.5f; c.offWithAmount.space = 0.5f; cases.push_back (c); }
+        { Case c { "Place (calibrated room)", ps, {}, {} }; c.on.place = 1; cases.push_back (c); }
+        for (const auto& c : cases)
+        {
+            const Out on = hitOnLane (c.ps, c.on, false, 1.0f);
+            const Out offAgain = hitOnLane (c.ps, c.offWithAmount, false, 1.0f);
+            const double d = residualDb (raw, on);
+            CHECK (d > -40.0 && finite (on), fmt ("%s switched on changes the kick (by %.1f dB against it)", c.name, d));
+            CHECK (same (offAgain, raw), fmt ("%s switched off, its amount still set: the kick exactly as before", c.name));
+        }
+        { const Out on = hitOnLane (cases[0].ps, cases[0].on, false, 1.0f); writeWav ("lane_kick_hollow_on.wav", on); }
+        const Out legacy = [&] { PadSettings p2 = ps; p2.place = -2; return hitOnLane (p2, off, false, 1.0f); }();
+        CHECK (same (legacy, raw), "the old 'the sound's own room' (place -2) now plays dry");
+        // a voice that last played a MaterialLab sound in a room, then the sample (before 18 Dec the sample kept
+        // that voice's room)
+        {
+            auto e = std::make_unique<Engine>();
+            e->prepare (SR);
+            e->useLanes = true; e->chainOn = false;
+            PadSettings clank; clank.sound = std::max (0, e->lib().find ("ml/clank"));
+            e->pads[0] = clank; e->lanes[0].place = 1;
+            std::vector<float> jl (48000), jr (48000);
+            e->trigger (0, 1.0f);
+            for (int k = 0; k < 8; ++k) e->render (jl.data(), jr.data(), 48000);   // until it and its room have died away
+            e->pads[0] = ps; e->lanes[0] = off;
+            Out o; o.l.assign (raw.l.size(), 0.0f); o.r.assign (raw.r.size(), 0.0f);
+            e->trigger (0, 1.0f);
+            for (size_t pos = 0; pos < o.l.size(); pos += BLOCK) e->render (o.l.data() + pos, o.r.data() + pos, (int) std::min<size_t> (BLOCK, o.l.size() - pos));
+            CHECK (residualDb (raw, o) < -90.0, fmt ("a sample on a voice that last played a sound in a room comes out dry (%.1f dB from the raw kick)", residualDb (raw, o)));
+        }
+
+        // the lane's transient designer: +1 lifts the attack, -1 softens it, 0 leaves it close to as it was
+        // (the voices here go straight to the lane's bus; section 3 covers prepared hits and effect units).
+        // The lane 12 dB down, so the lifted attack stays clear of the safety knee that stands in for the chain.
+        PadSettings quiet = ps; quiet.levelDb = -12.0f;
+        const Out rawQuiet = hitOnLane (quiet, off, false, 1.0f);
+        auto withTransient = [&] (float amount) { LaneTone t; t.transientOn = true; t.transient = amount; return hitOnLane (quiet, t, false, 1.0f); };
+        const Out up = withTransient (1.0f), down = withTransient (-1.0f), mid = withTransient (0.0f);
+        writeWav ("lane_kick_transient_up.wav", up);
+        writeWav ("lane_kick_transient_down.wav", down);
+        CHECK (crestDb (up) > crestDb (rawQuiet) + 3.0 && peakOf (up) <= 2.0 * peakOf (rawQuiet) * 1.001, fmt ("the lane's transient knob at +1 lifts the attack: crest %.2f -> %.2f dB, within its 6 dB ceiling", crestDb (rawQuiet), crestDb (up)));
+        CHECK (crestDb (down) < crestDb (rawQuiet) - 0.5, fmt ("at -1 it softens it: crest %.2f -> %.2f dB", crestDb (rawQuiet), crestDb (down)));
+        CHECK (residualDb (rawQuiet, mid) < -30.0, fmt ("at 0 it stays close to the kick (%.1f dB)", residualDb (rawQuiet, mid)));
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("3. the lane's transient knob reaches every way a lane is played\n");
+    {
+        auto w0 = std::make_unique<Workstation>(); w0->prepare (SR, BLOCK);
+        RenderInputs base = baseInputs (*w0, 0);
+        w0.reset();
+        for (auto& sc : base.scenes) { sc = Pattern(); sc.length = 16; for (int s = 0; s < 16; s += 4) sc.steps[role::Snare][(size_t) s].vel = 120; }
+        base.pads[role::Snare] = sampleLane (kickSample (48000.0));
+        base.project.chain = neutralChain();
+        struct Way { const char* name; CellFx fx; };
+        const Way ways[] = { { "its own voices", CellFx() }, { "through a live insert (Chorus)", CellFx::library (MatrixFx::Chorus) },
+                             { "through a prepared insert (Friction Stretch)", CellFx::friction (StretchParams()) } };
+        for (const auto& way : ways)
+        {
+            RenderInputs a = base;
+            a.project.padFx[role::Snare].inserts[0] = way.fx;
+            RenderInputs b = a;
+            b.project.lanes[role::Snare].transientOn = true; b.project.lanes[role::Snare].transient = 1.0f;
+            const Out oa = playFresh (a, 2.0), ob = playFresh (b, 2.0), oa2 = playFresh (a, 2.0);
+            CHECK (same (oa, oa2), fmt ("%s: the same project renders the same twice", way.name));
+            CHECK (residualDb (oa, ob) > -40.0 && finite (ob), fmt ("%s: the transient knob changes the sound (%.1f dB), crest %.2f -> %.2f dB", way.name, residualDb (oa, ob), crestDb (oa), crestDb (ob)));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("4. the sound chain, stage by stage\n");
+    {
+        // a mix to work on: a factory pattern at the chain's reference level
+        const Out mix = patternAtReference (0, 2);
+        CHECK (finite (mix) && rmsOf (mix) > 1.0e-3, fmt ("a factory pattern at the reference level: rms %.1f dB, peak %.1f dB", db (rmsOf (mix)), db (peakOf (mix))));
+        {
+            MasterChain a, b; a.prepare (48000.0); b.prepare (96000.0);
+            CHECK (a.latency() == 1 && b.latency() == 2, fmt ("the peak control looks ahead one 44.1 kHz sample: %d sample at 48 kHz, %d at 96 kHz (reported to the host)", a.latency(), b.latency()));
+        }
+        const Out flat = throughChain (mix, neutralChain());
+        CHECK (residualDb (mix, flat) < -100.0, fmt ("Colour at 0%%, the rest off and the EQ flat: the mix passes unchanged (%.1f dB)", residualDb (mix, flat)));
+
+        ChainSettings d;   // the defaults
+        struct Stage { const char* name; ChainSettings s; };
+        std::vector<Stage> stages;
+        { ChainSettings s = neutralChain(); s.colourAmount = d.colourAmount; stages.push_back ({ "Colour at 20%", s }); }
+        { ChainSettings s = neutralChain(); s.compOn = true; stages.push_back ({ "the bus compressor", s }); }
+        { ChainSettings s = neutralChain(); s.transientOn = true; stages.push_back ({ "the transient designer", s }); }
+        { ChainSettings s = neutralChain(); s.disperserOn = true; stages.push_back ({ "the disperser", s }); }
+        { ChainSettings s = neutralChain(); s.air = 0.75f; stages.push_back ({ "the EQ's Air at 0.75", s }); }
+        for (const auto& st : stages)
+        {
+            const Out o = throughChain (mix, st.s);
+            CHECK (residualDb (mix, o) > -60.0 && finite (o), fmt ("%s alone changes the mix (%.1f dB against it; level %+.2f dB, crest %+.2f dB)", st.name, residualDb (mix, o), db (rmsOf (o) / rmsOf (mix)), crestDb (o) - crestDb (mix)));
+        }
+
+        // the eight colours, each different from the others
+        std::vector<Out> modes;
+        for (int m = 0; m < ChainSettings::kColourModes; ++m) { ChainSettings s = neutralChain(); s.colourAmount = 1.0f; s.colourMode = m; modes.push_back (throughChain (mix, s)); }
+        double closest = 0.0; int ca = 0, cb = 1;
+        for (int a = 0; a < (int) modes.size(); ++a)
+            for (int b = a + 1; b < (int) modes.size(); ++b)
+            {
+                const double r = residualDb (modes[(size_t) a], modes[(size_t) b]);
+                if (a == 0 && b == 1) closest = r;
+                if (r < closest) { closest = r; ca = a; cb = b; }
+            }
+        CHECK (closest > -50.0, fmt ("the eight colours all differ: the closest two, %s and %s, by %.1f dB", colourModeName (ca), colourModeName (cb), closest));
+
+        // 20% colour is the same colour at any master volume: the master comes after the EQ
+        const Out full = throughChain (mix, d, 1.0f), half = throughChain (mix, d, 0.5f);
+        Out halfUp = half; for (size_t i = 0; i < halfUp.l.size(); ++i) { halfUp.l[i] *= 2.0f; halfUp.r[i] *= 2.0f; }
+        CHECK (peakOf (full) < 0.9 && residualDb (full, halfUp) < -100.0, fmt ("the master volume comes after the colour: half the master is the same sound 6 dB down (%.1f dB)", residualDb (full, halfUp)));
+
+        // the transient designer's ceiling: clicks after silence, the designer at its strongest
+        {
+            Out clicks; clicks.l.assign ((size_t) SR, 0.0f); clicks.r.assign ((size_t) SR, 0.0f);
+            for (int k = 0; k < 8; ++k) for (int i = 0; i < 48; ++i) { const float v = 0.2f * std::exp (-i / 8.0f); clicks.l[(size_t) (k * 6000 + i)] = v; clicks.r[(size_t) (k * 6000 + i)] = v; }
+            ChainSettings s = neutralChain(); s.transientOn = true; s.transient = 1.0f;
+            const Out o = throughChain (clicks, s);
+            const double gain = db (peakOf (o) / peakOf (clicks));
+            CHECK (gain <= s.transientCeilingDb + 0.01, fmt ("the transient designer never lifts more than its ceiling of %.0f dB: clicks after silence came out %+.2f dB", s.transientCeilingDb, gain));
+        }
+
+        // the peak control: a mix 12 dB too hot stays under full scale
+        {
+            Out hot = mix; for (size_t i = 0; i < hot.l.size(); ++i) { hot.l[i] *= 4.0f * 2.857f; hot.r[i] *= 4.0f * 2.857f; }
+            const Out o = throughChain (hot, d);
+            CHECK (peakOf (o) <= 1.0, fmt ("a mix pushed 12 dB over full scale comes out with its peak at %.3f", peakOf (o)));
+        }
+
+        // the disperser: every frequency keeps its level, the low ones arrive later
+        {
+            Disperser dsp; dsp.prepare (SR); dsp.set (1.0f, 200.0f, 0.5f);
+            double worst = 0.0;
+            for (double f : { 40.0, 100.0, 200.0, 400.0, 1000.0, 4000.0, 12000.0 })
+            {
+                dsp.reset();
+                const int n = (int) SR;
+                std::vector<float> l ((size_t) n), r ((size_t) n);
+                for (int i = 0; i < n; ++i) l[(size_t) i] = r[(size_t) i] = (float) (0.25 * std::sin (2.0 * kPiT * f * i / SR));
+                dsp.process (l.data(), r.data(), n);
+                worst = std::max (worst, std::fabs (sineLevelDb (l, n / 2, n) - db (0.25)));
+            }
+            CHECK (worst < 0.01, fmt ("the disperser leaves every level as it was (32 sections at 200 Hz: worst %.4f dB)", worst));
+            auto arrival = [&] (double f)
+            {
+                dsp.reset();
+                const int n = (int) (0.4 * SR), c = (int) (0.1 * SR);
+                std::vector<float> l ((size_t) n), r ((size_t) n);
+                const double width = 6.0 / f;   // six cycles either side
+                for (int i = 0; i < n; ++i) { const double t = (i - c) / SR; l[(size_t) i] = r[(size_t) i] = (float) (std::exp (-0.5 * (t / width) * (t / width)) * std::sin (2.0 * kPiT * f * t)); }
+                dsp.process (l.data(), r.data(), n);
+                // the energy's centre of gravity, against the burst's own
+                double m = 0.0, e = 0.0;
+                for (int i = 0; i < n; ++i) { const double v = (double) l[(size_t) i] * l[(size_t) i]; m += v * i; e += v; }
+                return (m / e - c) / SR * 1000.0;
+            };
+            const double at200 = arrival (200.0), at5k = arrival (5000.0);
+            CHECK (at200 > at5k + 1.0, fmt ("and it holds 200 Hz back: %.1f ms, against %.2f ms at 5 kHz", at200, at5k));
+        }
+
+        // the EQ's harmonics: none while a knob is flat, a trace through most of its travel, plain at the top
+        {
+            Out sine; sine.l.assign ((size_t) SR, 0.0f);
+            for (int i = 0; i < (int) SR; ++i) sine.l[(size_t) i] = (float) (0.25 * std::sin (2.0 * kPiT * 100.0 * i / SR));
+            sine.r = sine.l;
+            auto third = [&] (float stone, bool chain)
+            {
+                Out o = sine;
+                if (chain) { ChainSettings s = neutralChain(); s.stone = stone; o = throughChain (sine, s); }
+                else
+                {
+                    aw::Stonefire eq; eq.prepare (SR); eq.reset (1u, 2u); eq.noise = false; eq.C = stone;
+                    // in blocks, as the chain runs it: Stonefire glides to a new setting over its first block
+                    for (size_t pos = 0; pos < o.l.size(); pos += BLOCK)
+                    {
+                        float* io[2] = { o.l.data() + pos, o.r.data() + pos };
+                        eq.processReplacing (io, io, (int) std::min<size_t> (BLOCK, o.l.size() - pos));
+                    }
+                }
+                return toneDb (o.l, (int) (0.25 * SR), (int) SR, 300.0, SR) - toneDb (o.l, (int) (0.25 * SR), (int) SR, 100.0, SR);
+            };
+            std::printf ("     a 100 Hz tone's 3rd harmonic, Stone at 0.5 / 0.75 / 0.9 / 1.0\n");
+            double add75 = 0.0, add100 = 0.0, flat = 0.0;
+            for (float k : { 0.5f, 0.75f, 0.9f, 1.0f })
+            {
+                const double alone = third (k, false), withStage = third (k, true);
+                std::printf ("       %.2f: Stonefire alone %6.1f dB, with the harmonic stage %6.1f dB\n", k, alone, withStage);
+                if (k == 0.5f) flat = withStage;
+                if (k == 0.75f) add75 = withStage - alone;
+                if (k == 1.0f) add100 = withStage - alone;
+            }
+            CHECK (flat < -120.0, fmt ("with the knob flat there are none (%.0f dB)", flat));
+            CHECK (add75 < 0.5 && add100 > 6.0, fmt ("the harmonic stage adds %.1f dB at 0.75 and %.1f dB at full", add75, add100));
+        }
+
+        // the same project gives the same sound, run after run
+        {
+            const Out a = throughChain (mix, d), b = throughChain (mix, d);
+            CHECK (same (a, b), "the chain at its defaults gives the same output twice, dither included");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("5. the defaults, measured on factory patterns (kit 1)\n");
+    {
+        const int patterns[] = { 0, 3, 7, 12, 20, 31, 44, 58, 71, 90, 110, 130 };
+        ChainSettings d;
+        const float tries[] = { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+        std::vector<double> crestChange (std::size (tries), 0.0), crestMin (std::size (tries), 1.0e9);
+        double levelChange = 0.0, crestDefault = 0.0;
+        int count = 0;
+        for (int pi : patterns)
+        {
+            if (pi >= numPatterns()) continue;
+            const Out mix = patternAtReference (pi, 2);
+            if (rmsOf (mix) < 1.0e-4) continue;
+            ++count;
+            for (size_t k = 0; k < std::size (tries); ++k)
+            {
+                ChainSettings s = neutralChain(); s.transientOn = true; s.transient = tries[k];
+                const double c = crestDb (throughChain (mix, s)) - crestDb (mix);
+                crestChange[k] += c; crestMin[k] = std::min (crestMin[k], c);
+            }
+            const Out all = throughChain (mix, d);
+            levelChange += db (rmsOf (all) / rmsOf (mix));
+            crestDefault += crestDb (all) - crestDb (mix);
+            if (pi == 0) { writeWav ("chain_pattern1_before.wav", mix); writeWav ("chain_pattern1_defaults.wav", all); }
+        }
+        for (size_t k = 0; k < std::size (tries); ++k)
+            std::printf ("     transient designer at %+.2f (Point %+.1f): crest %+.2f dB on average, %+.2f at least\n", tries[k], 2.0 * pointAmount (tries[k]) - 1.0, crestChange[k] / count, crestMin[k]);
+        std::printf ("     the whole chain at its defaults: level %+.2f dB, crest %+.2f dB on average (%d patterns)\n", levelChange / count, crestDefault / count, count);
+        size_t def = 0; for (size_t k = 0; k < std::size (tries); ++k) if (tries[k] == d.transient) def = k;
+        CHECK (count >= 8 && crestChange[def] / count > 0.5 && crestChange[def] / count < 3.0,
+               fmt ("the transient designer's default (%+.2f) lifts the attacks moderately: %+.2f dB of crest on average", d.transient, crestChange[def] / count));
+    }
+
+    const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+    if (failures == 0) std::printf ("PASS: 0 failure(s), %.1f s\n", secs);
+    else std::printf ("FAIL: %d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}

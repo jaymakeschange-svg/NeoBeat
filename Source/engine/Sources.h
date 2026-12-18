@@ -13,6 +13,7 @@
 #include "../dsp/MaterialBody.h"
 #include "../dsp/Friction2.h"
 #include "MaterialData.h"
+#include "../dsp/SincReader.h"
 #include <memory>
 #include <vector>
 
@@ -95,10 +96,13 @@ public:
     }
 
     // --- start one hit ------------------------------------------------------
-    void startPatch (const ls::Patch& patch, float velocity, float semis, float timeScale, float toneShift, uint32_t seed) noexcept
+    // withRoom: the patch's own room, if it has one (a lane's Space switch decides; 18 Dec 2026)
+    void startPatch (const ls::Patch& patch, float velocity, float semis, float timeScale, float toneShift, uint32_t seed,
+                     bool withRoom = true) noexcept
     {
         kind = Kind::Patch;
         scratch = patch;
+        if (! withRoom) scratch.roomLevel = 0.0f;
         scalePatchTime (scratch, timeScale);
         scratch.hardness = clampf (scratch.hardness + 0.3f * toneShift, 0.0f, 1.0f);
         voice.start (scratch, velocity, semis, seed);
@@ -111,6 +115,7 @@ public:
         if (! sample) return;
         pos = 0.0;
         step = (double) std::exp2 (semis / 12.0f) * sample->sampleRate / sr;
+        sincTable = SincReader::get().tableFor (step);
         gain = std::pow (clampf (velocity, 0.0f, 1.0f), 1.2f);
         len = (double) sample->left.size();
         // Decay < 1 fades the sample out early; > 1 leaves it as recorded.
@@ -273,9 +278,16 @@ private:
         const int64_t i = (int64_t) pos;
         const int64_t sz = (int64_t) sample->left.size();
         if (i + 1 >= sz) { pos = len; return; }
-        const float fr = (float) (pos - (double) i);
-        l = sample->left[(size_t) i] + fr * (sample->left[(size_t) i + 1] - sample->left[(size_t) i]);
-        r = sample->right[(size_t) i] + fr * (sample->right[(size_t) i + 1] - sample->right[(size_t) i]);
+        if (step == 1.0 && pos == (double) i)          // at its own rate and speed: the sample as stored
+        {
+            l = sample->left[(size_t) i]; r = sample->right[(size_t) i];
+        }
+        else                                           // between samples: band-limited, so the top end stays (fix N1)
+        {
+            const auto& sinc = SincReader::get();
+            l = sinc.read (sample->left, pos, sincTable);
+            r = sinc.read (sample->right, pos, sincTable);
+        }
         float g = gain;
         if (pos > fadeStart) g *= (float) std::max (0.0, 1.0 - (pos - fadeStart) / fadeLen);
         l *= g; r *= g;
@@ -317,6 +329,7 @@ private:
     // sample
     std::shared_ptr<const SampleData> sample;
     double pos = 0.0, step = 1.0, len = 0.0, fadeStart = 0.0, fadeLen = 1.0;
+    int sincTable = 0;
     float gain = 1.0f;
     // recipe layers
     Recipe recipe = Recipe::HornBonk;

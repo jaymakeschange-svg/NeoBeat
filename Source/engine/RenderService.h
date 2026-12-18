@@ -239,7 +239,7 @@ private:
     {
         h.i (p.sound).f (p.tune).f (p.decay).f (p.tone).f (p.drive).f (p.hollow).f (p.evolve).i (p.choke).f (p.body).f (p.fat).f (p.space)
          .i (p.character).i (p.useSample).p (p.sample.get()).f (p.sampleRms).i (p.place).i (p.variation).i (p.gesture).f (p.gestureSeconds)
-         .i (p.bounces).f (p.bounceFlight).f (p.restitution).f (p.width);
+         .i (p.bounces).f (p.bounceFlight).f (p.restitution).f (p.width).i (p.patchRoom ? 1 : 0);
     }
     static void hashRate (Hasher& h, const RateSpec& r) { h.i (r.tempo).d (r.beats).d (r.ms).f (r.swing); }
     static void hashFx (Hasher& h, const CellFx& c)
@@ -267,6 +267,14 @@ private:
 
     // ------------------------------------------------------------------ renders
     static PadSettings neutral (PadSettings p) { p.levelDb = 0.0f; p.pan = 0.0f; return p; }
+    // a lane as the voices hear it: its own effects, switches and amounts, laid over its knobs (the lane-effect
+    // rule), so a prepared hit sounds as the same hit played live
+    static PadSettings laneOf (const RenderInputs& in, int pad)
+    {
+        PadSettings ps = in.pads[(size_t) pad];
+        applyLaneTone (ps, in.project.lanes[(size_t) pad]);
+        return ps;
+    }
 
     uint64_t dryKey (const PadSettings& ps, float vel) const
     {
@@ -342,12 +350,14 @@ private:
         const int m = std::max (1, (int) (n / ratio));
         r.l.resize ((size_t) m); r.r.resize ((size_t) m);
         const auto& R = s.right.empty() ? s.left : s.right;
+        if (ratio == 1.0) { r.l = s.left; r.r = R; r.l.resize ((size_t) m); r.r.resize ((size_t) m); return r; }
+        const auto& sinc = SincReader::get();                 // band-limited, so the top end stays (fix N1)
+        const int table = sinc.tableFor (ratio);
         for (int i = 0; i < m; ++i)
         {
-            const double x = i * ratio; const int i0 = (int) x; const float f = (float) (x - i0);
-            const int i1 = std::min (i0 + 1, n - 1);
-            r.l[(size_t) i] = s.left[(size_t) i0] + f * (s.left[(size_t) i1] - s.left[(size_t) i0]);
-            r.r[(size_t) i] = R[(size_t) i0] + f * (R[(size_t) i1] - R[(size_t) i0]);
+            const double x = i * ratio;
+            r.l[(size_t) i] = sinc.read (s.left, x, table);
+            r.r[(size_t) i] = sinc.read (R, x, table);
         }
         return r;
     }
@@ -520,7 +530,7 @@ private:
             if (needDry[(size_t) p])
                 for (int L = 0; L < 3; ++L)
                 {
-                    const PadSettings ps = in.pads[(size_t) p];
+                    const PadSettings ps = laneOf (in, p);
                     const float v = kLayers[L];
                     const uint64_t dk = dryKey (ps, v);
                     K.dry[(size_t) p][(size_t) L] = dk; wanted.push_back (dk);
@@ -531,7 +541,7 @@ private:
             if (! S.hasInserts[(size_t) p]) continue;
             for (int L = 0; L < 3; ++L)
             {
-                const PadSettings ps = in.pads[(size_t) p];
+                const PadSettings ps = laneOf (in, p);
                 const float v = kLayers[L];
                 const uint64_t dk = dryKey (ps, v);
                 Hasher h; h.s ("chain").u (dk).d (bpm); for (const auto& c : P.padFx[(size_t) p].inserts) hashFx (h, c);
@@ -572,7 +582,7 @@ private:
             const double stepSec = 15.0 / bpm;
             if (fx.kind == CellFx::FrictionStretchFx && fx.stretch.gateBeats <= 0.0 && fx.stretch.gateMs <= 0.0)
             { if (fx.stretch.rate.tempo) fx.stretch.gateBeats = rc.span * 0.25; else fx.stretch.gateMs = rc.span * stepSec * 1000.0; }
-            const PadSettings ps = in.pads[(size_t) rc.pad];
+            const PadSettings ps = laneOf (in, rc.pad);
             const PadFx pfx = P.padFx[(size_t) rc.pad];
             Hasher h; h.s ("cell").u (dryKey (ps, vel)).d (bpm).f (in.swing).i (rc.step).i (rc.span); hashFx (h, fx);
             for (const auto& c2 : pfx.inserts) hashFx (h, c2);
@@ -607,7 +617,7 @@ private:
         {
             for (int p = 0; p < kNumPads; ++p)
             {
-                const PadSettings ps = in.pads[(size_t) p];
+                const PadSettings ps = laneOf (in, p);
                 if (ps.useSample && ps.sample) { S.gridSamples.push_back (ps.sample); continue; }
                 const uint64_t k = dryKey (ps, 0.85f); wanted.push_back (k);
                 K.kitRows[(size_t) p] = k;
@@ -627,7 +637,7 @@ private:
         {
             if (src.kind == SourceKind::Pad && src.index >= 0 && src.index < kNumPads)
             {
-                const PadSettings ps = in.pads[(size_t) src.index];
+                const PadSettings ps = laneOf (in, src.index);
                 const PadFx pfx = P.padFx[(size_t) src.index];
                 const bool ins = hasInserts (pfx);
                 Hasher h; h.s ("src-pad").u (dryKey (ps, 0.85f)); if (ins) for (const auto& c : pfx.inserts) hashFx (h, c);
@@ -753,7 +763,7 @@ private:
                 const float vel = (z.loVel + z.hiVel) * 0.5f / 127.0f;
                 if (z.src == ZoneSource::Pad && z.index >= 0 && z.index < kNumPads)
                 {
-                    const PadSettings ps = in.pads[(size_t) z.index];
+                    const PadSettings ps = laneOf (in, z.index);
                     Hasher h; h.s ("zone").u (dryKey (ps, vel)).d (bpm); hashFx (h, z.fx);
                     const uint64_t key = h.h; wanted.push_back (key); zk = key;
                     rz.fxAudio = find (key);
@@ -793,7 +803,7 @@ private:
             }
             else
             {
-                const PadSettings ps = in.pads[(size_t) pad];
+                const PadSettings ps = laneOf (in, pad);
                 sampleSrcKey = dryKey (ps, 0.9f);
                 sampleSrc = [this, ps] { return dry (ps, 0.9f); };
             }
@@ -825,7 +835,7 @@ private:
         if (S.seq.engine == MarkEngine::Smp)
         {
             const int gp = S.seq.samplePad >= 0 ? std::min (S.seq.samplePad, kNumPads - 1) : 0;
-            const PadSettings ps = in.pads[(size_t) gp];
+            const PadSettings ps = laneOf (in, gp);
             if (ps.useSample && ps.sample) S.grains = ps.sample;
             else
             {

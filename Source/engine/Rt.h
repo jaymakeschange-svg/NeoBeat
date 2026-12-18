@@ -27,6 +27,23 @@ struct BandSend
     bool to (int pad) const noexcept { return L != nullptr && pad >= 0 && pad < lanes && send[pad] > 0.0f; }
 };
 
+// Each lane's own bus while its transient designer is on (Engine::laneOut). A lane's voices, its prepared
+// hits and its effect units all sum there, so the designer hears the whole lane; the engine works each
+// bus once per segment, before the sound chain. A lane without one goes straight into the mix.
+struct LaneOut
+{
+    float* const* L = nullptr;            // per lane; null for a lane that goes straight into the mix
+    float* const* R = nullptr;
+    bool* used = nullptr;
+    int lanes = 0;
+    // points l/r at the lane's bus when it has one, and leaves them as given otherwise
+    void pick (int pad, float*& l, float*& r) const noexcept
+    {
+        if (L == nullptr || pad < 0 || pad >= lanes || L[pad] == nullptr) return;
+        l = L[pad]; r = R[pad]; used[pad] = true;
+    }
+};
+
 // A rendered sound at the engine's sample rate.
 struct Rendered
 {

@@ -588,6 +588,43 @@ int main (int argc, char** argv)
         CHECK (! p3->exporting() && wavs >= 4 && mids == 1, "the mix, a stem for each lane that plays, and a MIDI file");
         CHECK (mixSize > (juce::int64) (2.0 * 48000 * 6), "the mix is at least the bar (24 bit stereo), plus its tail");
     }
+    std::printf ("13. the sound engine: each lane's effects off until switched on, the chain saved, the look-ahead reported\n");
+    {
+        auto p3 = std::make_unique<NeoBeatProcessor>();
+        Host h3 (*p3); h3.prepare (48000.0, 512); h3.playing = false; h3.run (0.1, false);
+        CHECK (p3->getLatencySamples() == 1, "the peak control's look-ahead is reported to the host: 1 sample at 48 kHz");
+        h3.prepare (96000.0, 512); h3.run (0.05, false);
+        CHECK (p3->getLatencySamples() == 2, "and 2 samples at 96 kHz");
+        h3.prepare (48000.0, 512);
+        bool hollowMatches = true, restOff = true;
+        for (int p = 0; p < NeoBeatProcessor::kPads; ++p)
+        {
+            const auto& t = p3->project.lanes[(size_t) p];
+            hollowMatches = hollowMatches && t.hollowOn == (p3->getParam (p3->paramId (p, "hollow")) > 0.0f);
+            restOff = restOff && ! t.bodyOn && ! t.fatOn && ! t.spaceOn && ! t.transientOn && t.place < 0;
+        }
+        CHECK (hollowMatches && restOff, "the default kit: Hollow on where its knob is up; Body, Fat, Space, the transient knob and Place off");
+        p3->project.lanes[0].bodyOn = true; p3->project.lanes[0].place = 3; p3->project.lanes[0].hollowOn = true;
+        p3->setParam (p3->paramId (0, "tone"), 0.6f); p3->setParam (p3->paramId (0, "drive"), 0.5f); p3->setParam (p3->paramId (0, "decay"), 2.0f);
+        const auto wav = tmp.getChildFile ("drop.wav");
+        writeWav (wav, 0, 0.5f);
+        CHECK (p3->loadSample (0, wav), "a sample dropped on lane 1");
+        const auto& t0 = p3->project.lanes[0];
+        CHECK (! t0.hollowOn && ! t0.bodyOn && ! t0.fatOn && ! t0.spaceOn && ! t0.transientOn && t0.place < 0, "it starts with every lane effect off, Hollow included");
+        CHECK (std::abs (p3->getParam (p3->paramId (0, "tone"))) < 0.002f && p3->getParam (p3->paramId (0, "drive")) < 0.002f
+               && std::abs (p3->getParam (p3->paramId (0, "decay")) - 1.0f) < 0.01f, "and Tone, Drive and Decay back where they leave the sound as it is");
+        p3->project.chain.colourMode = 6; p3->project.chain.colourAmount = 0.35f; p3->project.chain.disperserOn = true; p3->project.chain.stone = 0.7f;
+        auto& t5 = p3->project.lanes[5];
+        t5.spaceOn = true; t5.space = 0.4f; t5.transientOn = true; t5.transient = -0.5f; t5.place = 2;
+        p3->projectChanged();
+        juce::MemoryBlock st; p3->getStateInformation (st);
+        auto p4 = std::make_unique<NeoBeatProcessor>();
+        p4->setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (p4->project.chain == p3->project.chain, "the chain's settings come back from a saved state");
+        CHECK (p4->project.lanes[5] == p3->project.lanes[5] && p4->project.lanes[0] == p3->project.lanes[0], "and so do the lanes' switches and amounts");
+        h3.playing = true; h3.run (1.0, true);
+        CHECK (! h3.bad, "it plays with them, every sample finite and under full scale");
+    }
     tmp.deleteRecursively();
 
     proc2.reset();

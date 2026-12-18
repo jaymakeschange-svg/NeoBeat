@@ -93,6 +93,8 @@ NeoBeatProcessor::NeoBeatProcessor()
     }
     pattern.loadScene (0, nb::presets()[0].pattern);
     for (int s = 1; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = nb::presets()[0].pattern.length; pattern.loadScene (s, empty); }
+    hollowSwitchesFromKnobs();          // the default kit keeps the Hollow it was saved with
+    setLatencySamples (1);              // the peak control's look-ahead at 44.1 and 48 kHz, for hosts that ask before prepareToPlay
     midiIn.reserve (1024);
     midiOut.reserve (2048);
     registerPadTargets();
@@ -281,6 +283,7 @@ void NeoBeatProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
     sampleRate = newSampleRate;
     maxBlock = std::max (samplesPerBlock, 32);
     ws->prepare ((float) sampleRate, std::max (maxBlock, 4096));
+    setLatencySamples (ws->latency());      // the peak control's look-ahead: one 44.1 kHz sample
     ws->startRenderer();
     seenScene.fill (0);
     tapScratch.assign ((size_t) std::max (maxBlock, 4096), 0.0f);
@@ -296,7 +299,7 @@ bool NeoBeatProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void NeoBeatProcessor::readParameters() noexcept
 {
     auto& eng = ws->kit();
-    ws->masterBase = 0.35f * juce::Decibels::decibelsToGain (masterParam->load());
+    ws->masterBase = juce::Decibels::decibelsToGain (masterParam->load());   // the chain sets its own reference level
     const int numSounds = (int) eng.lib().sounds.size();
     for (int p = 0; p < kPads; ++p)
     {
@@ -327,8 +330,35 @@ std::array<nb::PadSettings, NeoBeatProcessor::kPads> NeoBeatProcessor::padSettin
         ps.useSample = useSample[(size_t) p].load() && samples[(size_t) p] != nullptr;
         ps.sample = ps.useSample ? samples[(size_t) p] : nullptr;
         ps.sampleRms = sampleRms[(size_t) p].load();
+        // the lanes' own effects are laid over these by the engine and by the render worker (nb::applyLaneTone)
     }
     return a;
+}
+
+// A lane's own effects off, as for a new lane: a sample dropped on it plays raw, through the chain only.
+void NeoBeatProcessor::laneEffectsOff (int pad)
+{
+    if (pad < 0 || pad >= kPads) return;
+    project.lanes[(size_t) pad] = nb::LaneTone();
+}
+
+// A sample put on a lane plays as it is (fix N1, 18 Dec 2026): every lane effect off, and the knobs that colour a
+// sound - Tone, Drive and Decay - back where they leave it untouched. Tune, Evolve, Pan, Level and Width stay as the
+// lane had them; Hollow keeps its amount for when its switch is turned on.
+void NeoBeatProcessor::sampleLaneNeutral (int pad)
+{
+    if (pad < 0 || pad >= kPads) return;
+    laneEffectsOff (pad);
+    setParam (paramId (pad, "tone"), 0.0f);
+    setParam (paramId (pad, "drive"), 0.0f);
+    setParam (paramId (pad, "decay"), 1.0f);
+}
+
+// Hollow switched on wherever the lane's HOLLOW knob is above zero: what a factory kit, an .NJQ or a project
+// saved before the switches existed meant by its Hollow.
+void NeoBeatProcessor::hollowSwitchesFromKnobs()
+{
+    for (int p = 0; p < kPads; ++p) project.lanes[(size_t) p].hollowOn = getParam (paramId (p, "hollow")) > 0.0f;
 }
 
 void NeoBeatProcessor::pushTap (const float* data, int n) noexcept
@@ -528,8 +558,11 @@ void NeoBeatProcessor::loadKit (int index)
         setParam (paramId (p, "pan"), ps.pan); setParam (paramId (p, "level"), ps.levelDb); setParam (paramId (p, "choke"), (float) ps.choke);
         setParam (paramId (p, "width"), 1.0f);
         clearSample (p);
+        laneEffectsOff (p);
+        project.lanes[(size_t) p].hollowOn = ps.hollow > 0.0f;     // the kit keeps the Hollow it was saved with
     }
     currentKit.store (index);
+    projectChanged();
 }
 
 std::shared_ptr<const nb::SampleData> NeoBeatProcessor::loadFile (const juce::File& file)
@@ -595,6 +628,7 @@ bool NeoBeatProcessor::loadSample (int pad, const juce::File& file)
 {
     auto ptr = loadFile (file);
     if (! ptr) return false;
+    sampleLaneNeutral (pad);               // a dropped sample plays as it is (fix N1)
     setPadSample (pad, ptr);
     return true;
 }
@@ -717,6 +751,7 @@ NeoBeatProcessor::Sections NeoBeatProcessor::captureSections()
     child ("matrix", [&] (juce::XmlElement& r) { io::writeMatrix (r, project); });
     child ("mod", [&] (juce::XmlElement& r) { r.setAttribute ("glue", (double) project.glue); io::writeMod (*r.createNewChildElement ("MOD"), project.mod); });
     child ("midi", [&] (juce::XmlElement& r) { io::writeMidi (*r.createNewChildElement ("MIDI"), project.midi); });
+    child ("tone", [&] (juce::XmlElement& r) { io::writeChain (r, project); io::writeLanes (r, project); });
     child ("song", [&] (juce::XmlElement& r) { io::writeSong (*r.createNewChildElement ("SONG"), project.song); });
     child ("layermax", [&] (juce::XmlElement& r) { io::writeGrid (*r.createNewChildElement ("GRID"), project.grid, false); });
     for (int i = 0; i < (int) project.grid.patterns.size(); ++i)
@@ -920,6 +955,7 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
             if (si >= 0) setParam (paramId (p, "sound"), (float) si);
         }
     }
+    for (int p = 0; p < kPads; ++p) if (kit->lanes[(size_t) p].set) { laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = kit->lanes[(size_t) p].hollow > 0.0f; }
     for (int s = 0; s < nb::kNumScenes; ++s) pattern.loadScene (s, kit->scenes[(size_t) s]);
     project.song = kit->song;
     setParam ("swing", kit->swing);
@@ -1023,6 +1059,7 @@ NeoBeatProcessor::ImportReport NeoBeatProcessor::importFolder (const juce::File&
     {
         const int i = pick[(size_t) lane];
         if (i < 0) continue;
+        sampleLaneNeutral (lane);              // each sample plays as it is (fix N1)
         setPadSample (lane, items[(size_t) i].data);
         const auto lv = nbk::measureLevel (items[(size_t) i].data->left, items[(size_t) i].data->right, items[(size_t) i].data->sampleRate);
         const float gain = nbk::matchGainDb (lv);
@@ -1184,6 +1221,7 @@ std::unique_ptr<juce::XmlElement> NeoBeatProcessor::sectionXml (const juce::Stri
             if (id.startsWith ("p")) ke->setAttribute (id, (double) c.getProperty ("value"));
         }
         for (int p = 0; p < kPads; ++p) if (useSample[(size_t) p].load() && samples[(size_t) p]) ke->setAttribute ("sample" + juce::String (p), juce::String (samples[(size_t) p]->path));
+        io::writeLanes (*e, project);
     }
     return e;
 }
@@ -1220,6 +1258,9 @@ void NeoBeatProcessor::applySectionXml (const juce::String& section, const juce:
                 if (auto ptr = resolveSample (path)) setPadSample (p, ptr);
                 else clearSample (p);
             }
+            for (int p = 0; p < kPads; ++p) laneEffectsOff (p);
+            if (auto* ls = e.getChildByName ("LANES")) io::readLanes (*ls, project);
+            else hollowSwitchesFromKnobs();                  // a kit saved before the switches existed
         }
     }
     reloadProjectFiles();
@@ -1367,7 +1408,9 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
         currentKit.store (juce::jlimit (0, (int) nb::kits().size() - 1, meta->getIntAttribute ("kit", 0)));
         currentNjq = meta->getStringAttribute ("njq");
     }
-    if (auto* pr = xml->getChildByName ("PROJECT")) io::fromXml (*pr, project);
+    const auto* projectXml = xml->getChildByName ("PROJECT");
+    const bool hasLaneSwitches = projectXml != nullptr && projectXml->getChildByName ("LANES") != nullptr;
+    if (projectXml != nullptr) io::fromXml (*projectXml, project);
     else project = nb::Project();
     std::unique_ptr<juce::XmlElement> smpCopy;
     if (auto* smp = xml->getChildByName ("SAMPLES")) smpCopy = std::make_unique<juce::XmlElement> (*smp);
@@ -1430,6 +1473,7 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     for (auto* name : { "PATTERN", "SCENES", "META", "SAMPLES", "PROJECT", "JACK", "BANDS" })
         while (auto* c = xml->getChildByName (name)) xml->removeChildElement (c, true);
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    if (! hasLaneSwitches) hollowSwitchesFromKnobs();     // saved before the switches: its Hollow plays as it did
     // IDM Jack is held through a host parameter, and host parameters are saved with the session, so
     // a session saved mid-seizure would open seizing. It opens let go; automation, if there is any,
     // takes it from there.

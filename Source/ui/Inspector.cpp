@@ -146,6 +146,69 @@ private:
 };
 
 // ------------------------------------------------------------------ the inspector
+// ------------------------------------------------------------------ a lane's own effects
+// The lane-effect rule (the user, 18 Dec 2026): every effect on a lane is a switch above its amount, off until it is
+// switched on, so a sound never carries an effect that no control shows. A switched-off effect keeps its amount,
+// drawn faded, ready for when it is switched on again.
+class LaneFxRow final : public juce::Component
+{
+public:
+    struct Item
+    {
+        juce::String name, tip;
+        float lo = 0.0f, hi = 1.0f, value = 0.0f;
+        bool on = false;
+        std::function<void (bool)> setOn;
+        std::function<void (float)> setAmount;
+        std::function<juce::String (float)> fmt;
+        juce::RangedAudioParameter* param = nullptr;     // HOLLOW's amount is the lane's host parameter
+        juce::String dest;                               // a modulation destination, if the amount is one
+    };
+
+    LaneFxRow (Ctx& c, const std::vector<Item>& items)
+    {
+        for (const auto& it : items) addAndMakeVisible (cols.add (new Col (c, it)));
+    }
+
+    void resized() override
+    {
+        const int n = cols.size();
+        if (n == 0) return;
+        const int w = getWidth() / n;
+        for (int i = 0; i < n; ++i) cols[i]->setBounds (i * w, 0, w, getHeight());
+    }
+
+private:
+    struct Col final : public juce::Component
+    {
+        Col (Ctx& c, const Item& it) : knob (c, it.name, it.lo, it.hi, it.value)
+        {
+            addAndMakeVisible (pill);
+            addAndMakeVisible (knob);
+            pill.setToggleState (it.on, juce::dontSendNotification);
+            show (it.on);
+            auto setOn = it.setOn;
+            pill.onClick = [this, setOn] { show (pill.getToggleState()); if (setOn) setOn (pill.getToggleState()); };
+            if (it.param != nullptr) knob.attach (it.param);
+            else { knob.setValue (it.value); knob.onChange = it.setAmount; }
+            if (it.fmt) knob.toText = it.fmt;
+            knob.setDest (it.dest);
+            pill.setTooltip (it.tip);
+            knob.setTooltip (it.tip);
+        }
+        void show (bool on) { pill.setButtonText (on ? "ON" : "OFF"); knob.setAlpha (on ? 1.0f : 0.45f); }
+        void resized() override
+        {
+            auto b = getLocalBounds();
+            pill.setBounds (b.removeFromTop (22).reduced (5, 0));
+            knob.setBounds (b.withTrimmedTop (2));
+        }
+        Pill pill { "OFF", true };
+        Knob knob;
+    };
+    juce::OwnedArray<Col> cols;
+};
+
 class Inspector final : public juce::Component, public Part
 {
 public:
@@ -276,21 +339,22 @@ private:
                 if (soundParam) soundParam->setValueNotifyingHost (soundParam->convertTo0to1 ((float) i));
                 ctx.proc.clearSample (p); ctx.proc.audition (p, 0.85f); if (ctx.refreshAll) ctx.refreshAll();
             });
-            const char* ids[] = { "tune", "decay", "tone", "drive", "hollow", "evolve", "pan", "level", "width", "bands" };
-            const char* labels[] = { "TUNE", "DECAY", "TONE", "DRIVE", "HOLLOW", "EVOLVE", "PAN", "LEVEL", "WIDTH", "BANDS" };
-            for (int i = 0; i < 10; ++i)
+            const juce::String ids[] = { "tune", "decay", "tone", "drive", "evolve", "pan", "level", "width", "bands" };
+            const char* labels[] = { "TUNE", "DECAY", "TONE", "DRIVE", "EVOLVE", "PAN", "LEVEL", "WIDTH", "BANDS" };
+            for (int i = 0; i < 9; ++i)
             {
-                auto* prm = ctx.proc.apvts.getParameter (ctx.proc.paramId (p, ids[i]));
+                auto* prm = ctx.proc.apvts.getParameter (ctx.proc.paramId (p, ids[i].toRawUTF8()));
                 // BANDS is a send, not a sound parameter: no modulation destination for it (yet)
-                auto& k = f.knob (labels[i], 0, 1, 0, false, nullptr, i == 9 ? juce::String() : dp + ids[i]);
+                auto& k = f.knob (labels[i], 0, 1, 0, false, nullptr, ids[i] == "bands" ? juce::String() : dp + ids[i]);
                 k.attach (prm);
                 k.toText = [prm] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (v); };
-                if (i == 1) k.setRange (0.25f, 4.0f, true);
-                if (i == 7) k.setTooltip ("Up to +24 dB, so a quiet recording can sit beside the stock sounds");
-                if (i == 8) k.setTooltip ("Stereo: 0 is mono, 100 % is the sound as it is, 200 % is wide (the widening disappears in mono, it never thins the sound)");
-                if (i == 9) k.setTooltip ("How much of this lane goes through BANDS, the spectral delay (open it from the header). "
-                                          "At full the lane sounds as BANDS is set: its own sound at the Dry level, the bank over it at Wet. At 0 it is untouched.");
+                if (ids[i] == "decay") k.setRange (0.25f, 4.0f, true);
+                if (ids[i] == "level") k.setTooltip ("Up to +24 dB, so a quiet recording can sit beside the stock sounds");
+                if (ids[i] == "width") k.setTooltip ("Stereo: 0 is mono, 100 % is the sound as it is, 200 % is wide (the widening disappears in mono, it never thins the sound)");
+                if (ids[i] == "bands") k.setTooltip ("How much of this lane goes through BANDS, the spectral delay (open it from the header). "
+                                                     "At full the lane sounds as BANDS is set: its own sound at the Dry level, the bank over it at Wet. At 0 it is untouched.");
             }
+            laneEffects (f, p);
             if (ctx.proc.padUsesSample (p))
             {
                 f.button ("MATCH LEVEL", [this, p] { ctx.proc.matchLevel (p); if (ctx.refreshAll) ctx.refreshAll(); }).setTooltip ("Set LEVEL so this sample is as loud as the stock sounds");
@@ -364,6 +428,62 @@ private:
             for (const auto& ap : nb::algoPresets()) pres.add (ap.name);
             f.combo ("PRESET", pres, 0, [this, p] (int i) { if (i > 0) { ctx.P().mod.algos[(size_t) p] = nb::algoPresets()[(size_t) i - 1].algo; ctx.changed(); } });
         }
+    }
+
+    // the lane's own effects: Hollow, Body, Fat, Space and the transient knob, each a switch above its amount, and Place
+    void laneEffects (FlowPanel& f, int p)
+    {
+        f.section ("LANE EFFECTS | EACH ONE IS OFF UNTIL YOU SWITCH IT ON");
+        const auto& lt = ctx.P().lanes[(size_t) p];
+        // what Body, Fat and Space start at when switched on: the lane's own amount, or else its sound's
+        nb::CharacterSpec own = nb::sampleCharacter();
+        if (! ctx.proc.padUsesSample (p))
+        {
+            const int s = (int) ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (p, "sound"))->load();
+            const auto& sounds = ctx.proc.library().sounds;
+            if (s >= 0 && s < (int) sounds.size()) own = sounds[(size_t) s].character;
+        }
+        auto lane = [this, p] () -> nb::LaneTone& { return ctx.P().lanes[(size_t) p]; };
+        auto ch = [this] { ctx.changed (false); };
+        auto pct = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
+        std::vector<LaneFxRow::Item> items;
+        {
+            LaneFxRow::Item it; it.name = "HOLLOW"; it.on = lt.hollowOn;
+            it.param = ctx.proc.apvts.getParameter (ctx.proc.paramId (p, "hollow"));
+            it.dest = "pad/" + juce::String (p) + "/hollow";
+            it.setOn = [lane, ch] (bool on) { lane().hollowOn = on; ch(); };
+            it.fmt = [prm = it.param] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (v); };
+            it.tip = "Plays the sound inside a hollow, ringing body, as if it were struck inside a tube. The amount is how much of the sound goes in.";
+            items.push_back (it);
+        }
+        auto character = [&] (const char* name, bool on, float amount, float sounds, float nb::LaneTone::* amt, bool nb::LaneTone::* sw, const char* tip)
+        {
+            LaneFxRow::Item it; it.name = name; it.on = on; it.value = amount >= 0.0f ? amount : sounds;
+            it.setOn = [lane, ch, sw] (bool v) { lane().*sw = v; ch(); };
+            it.setAmount = [lane, ch, amt] (float v) { lane().*amt = v; ch(); };
+            it.fmt = pct; it.tip = tip;
+            items.push_back (it);
+        };
+        character ("BODY", lt.bodyOn, lt.body, own.body, &nb::LaneTone::body, &nb::LaneTone::bodyOn,
+                   "A ringing body under the hit, tuned to the sound, like the shell of a drum.");
+        character ("FAT", lt.fatOn, lt.fat, own.fat, &nb::LaneTone::fat, &nb::LaneTone::fatOn,
+                   "Pushes the sound into soft clipping just after it starts, so it sounds thicker and louder.");
+        character ("SPACE", lt.spaceOn, lt.space, own.space, &nb::LaneTone::space, &nb::LaneTone::spaceOn,
+                   "A short room around the sound. A built-in sound that has a room of its own plays it only while this is on.");
+        {
+            LaneFxRow::Item it; it.name = "TRANSIENT"; it.on = lt.transientOn; it.lo = -1.0f; it.hi = 1.0f; it.value = lt.transient;
+            it.setOn = [lane, ch] (bool v) { lane().transientOn = v; ch(); };
+            it.setAmount = [lane, ch] (float v) { lane().transient = v; ch(); };
+            it.fmt = [] (float v) { const int q = juce::roundToInt (v * 100.0f); return (q > 0 ? "+" : "") + juce::String (q) + "%"; };
+            it.tip = "Shapes the start of every hit on this lane: up makes the attack sharper, down makes it softer. "
+                     "It works on all the lane plays, its inserts and windows included.";
+            items.push_back (it);
+        }
+        f.custom (new LaneFxRow (ctx, items), 104);
+        juce::StringArray places { "NONE" };
+        for (int i = 0; i < nb::kNumPlaces; ++i) places.add (juce::String (nb::placePreset (i).name).toUpperCase());
+        auto& c = f.combo ("PLACE", places, juce::jlimit (-1, nb::kNumPlaces - 1, lt.place) + 1, [lane, ch] (int i) { lane().place = i - 1; ch(); });
+        c.setTooltip ("Puts the sound in one of MaterialLab's rooms, at that room's distance and width. None leaves it where it is.");
     }
 
     void assign (bool fs, int p)

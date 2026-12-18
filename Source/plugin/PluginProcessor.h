@@ -246,6 +246,9 @@ private:
     std::unique_ptr<juce::XmlElement> sectionXml (const juce::String& section);
     void applySectionXml (const juce::String& section, const juce::XmlElement& e);
     void setPadSample (int pad, std::shared_ptr<const nb::SampleData> ptr);
+    void laneEffectsOff (int pad);
+    void sampleLaneNeutral (int pad);
+    void hollowSwitchesFromKnobs();
     std::shared_ptr<const nb::SampleData> resolveSample (const juce::String& key);
     void publishLive();
     void registerPadTargets();

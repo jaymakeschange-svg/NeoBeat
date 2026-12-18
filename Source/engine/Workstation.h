@@ -117,6 +117,7 @@ public:
             engine->glue = rt->glue;
         }
         if (lv != nullptr) { sequencer.setSong (lv->song); midiCfg = lv->midi; }
+        applyLaneTone (lv);
 
         // ---- transport
         const bool keysWereHeld = heldKeys > 0;
@@ -373,9 +374,21 @@ public:
     int activePlayers() const noexcept { return players->activeCount(); }
     int activeMarks() const noexcept { return marks->activeCount(); }
     int activeUnits() const noexcept { return units->activeCount(); }
+    int latency() const noexcept { return engine->latency(); }      // the sound chain's look-ahead, in samples
     uint32_t lateHits() const noexcept { return units->lateHits.load (std::memory_order_relaxed); }           // played by hand
     uint32_t lateSeqHits() const noexcept { return units->lateSeqHits.load (std::memory_order_relaxed); }     // the sequencer's (only at a start or a jump)
-    float masterBase = 0.35f;
+    float masterBase = 1.0f;        // the master volume as a gain; the chain's reference level is separate (MasterChain)
+
+    // Each lane's own effects, switches and amounts (the lane-effect rule): the engine lays them over the
+    // stored kit as each voice starts, so the kit itself is never written. With no live state yet, every
+    // lane effect stays off, as PadSettings starts. The sound chain takes its settings here too.
+    void applyLaneTone (const LiveState* lv) noexcept
+    {
+        if (lv == nullptr) return;
+        engine->chain.apply (lv->chain);
+        engine->lanes = lv->lanes;
+        engine->useLanes = true;
+    }
 
 private:
     struct Ev
@@ -416,7 +429,7 @@ private:
                 engine->band = { bandSendNow.data(), bandDuckNow.data(), bandBusL.data(), bandBusR.data(), kNumPads };
             }
             else engine->band = {};
-            players->render (scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad, engine->band);
+            players->render (scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad, engine->band, engine->laneOut());
             marks->render (scratchL.data(), scratchR.data(), m);
             units->begin (*engine, m);
             engine->renderVoices (m, tapBuf.data() + start, tapPad);

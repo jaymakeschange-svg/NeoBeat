@@ -12,7 +12,12 @@
 //   Pan, Level, Choke group
 //   Body    resonant body network + Wave-style tone under the hit (depth)
 //   Fat     Wave-style drive into a sharp-knee clipper (fatness)
-//   Space   a short room of early reflections
+//   Space   a short room of early reflections (and a voice patch's own room, if it has one)
+//
+// Every effect a lane carries is one the user can see, with its switch and its amount (18 Dec 2026): Hollow,
+// Body, Fat, Space, the lane's transient and its Place arrive here already resolved, 0 (or -1 for Place)
+// when switched off, and nothing is added that no control shows. Then everything passes the sound chain
+// (Source/dsp/MasterChain.h).
 #pragma once
 
 #include "Library.h"
@@ -21,6 +26,8 @@
 #include "ModSystem.h"
 #include "Rt.h"
 #include "../neobeat/shared/Ceiling.h"
+#include "../dsp/MasterChain.h"
+#include "../dsp/SincReader.h"
 #include <atomic>
 
 namespace nb
@@ -30,13 +37,13 @@ struct PadSettings
     int sound = 0;
     float tune = 0.0f, decay = 1.0f, tone = 0.0f, drive = 0.0f, hollow = 0.0f, evolve = 0.5f, pan = 0.0f, levelDb = 0.0f;
     int choke = 0;
-    float body = -1.0f, fat = -1.0f, space = -1.0f;   // < 0: the sound's own default
+    float body = 0.0f, fat = 0.0f, space = 0.0f;      // the character stage: 0 off (the default), < 0 the sound's own amount
     bool character = true;                             // false: build-1 voicing (for A/B)
     bool useSample = false;
     std::shared_ptr<const SampleData> sample;
     float sampleRms = 0.05f;
     // MaterialLab space and gestures (the Matrixxxer effects and modulation-matrix destinations)
-    int place = -2;                // -2: the sound's own; -1: NeoBeat's short room (Space macro); 0..7: a MaterialLab place
+    int place = -1;                // -1: none (the default); 0..7: a MaterialLab place and its room (the old -2, the sound's own, plays dry)
     int variation = -1;            // learned bodies: -1 the sound's own, else a learner variation (0 = as learned)
     int gesture = 0;               // 0 none, 1..5 the MaterialLab strokes (gesturePreset)
     float gestureSeconds = 3.0f;   // how long one stroke takes
@@ -45,7 +52,35 @@ struct PadSettings
     float restitution = 0.79f;     // each flight and impact speed times this (measured: 0.79; > 1 gains energy)
     float width = 1.0f;            // stereo: 0 mono, 1 as the sound is, 2 wide (the widening cancels in mono)
     float bands = 0.0f;            // BANDS send, 0..1: how much of this lane goes through the spectral delay
+    bool patchRoom = false;        // a voice patch's own room (on with the lane's Space switch)
+    bool transientOn = false;      // the lane's transient designer (Airwindows Point on the lane's own sum)
+    float transient = 0.0f;        // -1 softens attacks, 0 leaves them, +1 lifts them
 };
+
+// What Body, Fat and Space do on a sample when its lane switches them on with no amount of its own (a built-in
+// sound brings its own CharacterSpec from the library).
+inline CharacterSpec sampleCharacter() noexcept
+{
+    CharacterSpec cs;
+    cs.body = 0.35f; cs.fat = 0.35f; cs.space = 0.2f; cs.waveLayer = false; cs.bodyT60 = 0.25f;
+    return cs;
+}
+
+// A lane's own effects laid over what its knobs set (the lane-effect rule, 18 Dec 2026): a switch that is
+// off sends 0 (Place: -1), so the voice starts without that effect; an amount below 0 is the sound's own.
+// The engine lays it over each voice as it starts (Engine::fire) and the render worker over each hit it
+// prepares (RenderService::laneOf), so both sound the same. Applying it twice changes nothing.
+inline void applyLaneTone (PadSettings& ps, const LaneTone& t) noexcept
+{
+    if (! t.hollowOn) ps.hollow = 0.0f;
+    ps.body = t.bodyOn ? t.body : 0.0f;
+    ps.fat = t.fatOn ? t.fat : 0.0f;
+    ps.space = t.spaceOn ? t.space : 0.0f;
+    ps.patchRoom = t.spaceOn;
+    ps.place = t.place;
+    ps.transientOn = t.transientOn;
+    ps.transient = t.transient;
+}
 
 // A sound's stereo width. Narrowing scales the side; widening adds a decorrelated copy of the middle
 // (above the bass) to the side only, so the mono sum is untouched.
@@ -120,6 +155,9 @@ public:
                 const VoicePlacement& vp = {}) noexcept
     {
         pad = padIndex; order = startOrder; chokeGroup = ps.choke;
+        // the lane's Place, for every kind of sound. (Before 18 Dec only the built-in sounds set it, so a sample
+        // kept the place of whatever the voice had played last: a room nobody chose, on a sample.)
+        placeIndex = vp.place;
         const float v = clampf (velocity, 0.0f, 1.0f);
         const float h = clampf (ps.hollow, 0.0f, 1.0f);
         dryGain = std::cos (h * 0.5f * kPi);
@@ -144,8 +182,7 @@ public:
                 chain.start (hs, &feed, tuneRatio, ts, ps.evolve, ps.sampleRms * std::pow (v, 1.2f));
             }
         }
-        CharacterSpec cs;
-        cs.body = 0.35f; cs.fat = 0.35f; cs.space = 0.2f; cs.waveLayer = false; cs.bodyT60 = 0.25f;
+        CharacterSpec cs = sampleCharacter();
         float pitch = 130.8f, peakRef = ps.sampleRms * 4.0f;
         levelComp = 1.0f;
         if (! (ps.useSample && ps.sample))
@@ -165,7 +202,6 @@ public:
             const float vt = ps.character && ! material ? 0.55f + 0.45f * v : v;
             levelComp = material ? 1.0f : std::pow (std::max (v, 0.02f) / std::max (vt, 0.02f), curve);
             // MaterialLab: the place decides how wide the two listening points are
-            placeIndex = vp.place;
             const PlaceSpec spc = placeIndex >= 0 ? placePreset (placeIndex) : placePreset (0);
             auto begin = [&] (HitSource& s)
             {
@@ -193,7 +229,7 @@ public:
                     s.startStretch (lib.tables.rubbers[(size_t) sd.material], sp,
                                     (size_t) sd.material < prepTable.size() ? &prepTable[(size_t) sd.material] : nullptr);
                 }
-                else s.startPatch (lib.patches[(size_t) sd.patchIndex], vt, ps.tune, ts, ps.tone, seed);
+                else s.startPatch (lib.patches[(size_t) sd.patchIndex], vt, ps.tune, ts, ps.tone, seed, ps.patchRoom);
             };
             if (dryGain > 1.0e-3f) begin (dry);
             if (wetGain > 1.0e-3f)
@@ -452,12 +488,17 @@ public:
 
     void prepare (float sampleRate)
     {
+        SincReader::get();          // the resampler's tables, built here rather than at the first hit
         sr = sampleRate;
         mixL.assign ((size_t) kMixBlock, 0.0f); mixR.assign ((size_t) kMixBlock, 0.0f);
+        laneMix.assign ((size_t) (2 * kPads * kMixBlock), 0.0f);
+        laneUsed.fill (false);
+        for (auto& p : lanePoint) { p.prepare (sr); p.reset (0x9E3779B9u, 0x7F4A7C15u); p.noise = false; p.ceiling = 2.0; }
+        chain.prepare (sr);
+        chain.reset();
         routeL.fill (nullptr); routeR.fill (nullptr);
         limiter.prepare (sr, 120.0f);
         for (auto& v : voices) v.prepare (sr);
-        bus.prepare (sr);
         library.tables.materialNoise->prepare (sr);
         if (library.tables.rubberPrep.size() != library.tables.rubbers.size()
             || (! library.tables.rubberPrep.empty() && library.tables.rubberPrep[0].fs != sr))
@@ -585,11 +626,13 @@ private:
     void fire (int pad, float velocity, float extraSemis, int route = -1) noexcept
     {
         PadSettings ps = nextSettings != nullptr ? *nextSettings : pads[(size_t) pad];
+        if (useLanes) applyLaneTone (ps, lanes[(size_t) pad]);
         ps.tune += extraSemis;
         // where it is heard and the stroke that moves it
         VoicePlacement vp;
-        const auto& sd0 = library.sounds[(size_t) std::max (0, std::min (ps.sound, (int) library.sounds.size() - 1))];
-        vp.place = ps.place >= -1 ? ps.place : (ps.useSample ? -1 : sd0.defaultPlace);
+        // a MaterialLab room comes only from the lane's Place: a sound no longer brings its own (the user, 18 Dec:
+        // too much CPU for a room nobody chose), so the old "the sound's own place" (-2) plays dry
+        vp.place = ps.place >= 0 && ps.place < kNumPlaces ? ps.place : -1;
         if (ps.gesture > 0 && ps.gesture <= kNumPlaces)
         {
             if (vp.place < 0) vp.place = 1;
@@ -645,7 +688,11 @@ public:
             const int n = std::min (kMixBlock, numSamples - done);
             renderVoices (n, tap != nullptr ? tap + done : nullptr, tapPad, withMaster);
             if (withMaster) finishMix (left + done, right + done, n, addL != nullptr ? addL + done : nullptr, addR != nullptr ? addR + done : nullptr);
-            else for (int i = 0; i < n; ++i) { left[done + i] += mixL[(size_t) i]; right[done + i] += mixR[(size_t) i]; }
+            else
+            {
+                mixLanes (n);
+                for (int i = 0; i < n; ++i) { left[done + i] += mixL[(size_t) i]; right[done + i] += mixR[(size_t) i]; }
+            }
             done += n;
         }
     }
@@ -654,6 +701,7 @@ public:
     // rooms into the engine's own mix (routed voices into their route buffers) ...
     void renderVoices (int numSamples, float* tap, int tapPad, bool tapAdds = true) noexcept
     {
+        routeLanes();
         for (int i = 0; i < numSamples; ++i)
         {
             // scheduled bounces
@@ -687,7 +735,12 @@ public:
                     if (v.pad == tapPad) T += 0.5f * (l + r) * (1.0f - d);   // the tap hears the whole lane
                     l *= d; r *= d;
                 }
-                L += l; R += r;
+                if (float* bl = laneL[(size_t) v.pad])      // the lane's own bus, for its transient designer
+                {
+                    bl[i] += l; laneR[(size_t) v.pad][i] += r;
+                    laneUsed[(size_t) v.pad] = true;
+                }
+                else { L += l; R += r; }
                 if (v.bus() >= 0) sends[(size_t) v.bus()] += v.roomSend;
                 if (v.pad == tapPad) T += 0.5f * (l + r);
             }
@@ -707,23 +760,66 @@ public:
             if (tap != nullptr) { if (tapAdds) tap[i] += T; else tap[i] = T; }
         }
     }
-    // ... then everything else (players, marks, live effects: addL/addR), the master, the kit bus and the safety knee.
+
+    // Where each lane's sound goes this segment (see LaneOut): the players and effect units take this before
+    // they add their sound, the voices use the same table.
+    LaneOut laneOut() noexcept
+    {
+        routeLanes();
+        return { laneL.data(), laneR.data(), laneUsed.data(), kPads };
+    }
+
+    // The lanes whose transient designer is on: each lane's own bus through its own Point, into the mix.
+    // A lane bus that nothing reached this segment is skipped, so a quiet lane costs nothing.
+    void mixLanes (int numSamples) noexcept
+    {
+        for (int p = 0; p < kPads; ++p)
+        {
+            if (! laneUsed[(size_t) p]) continue;
+            float* l = laneMix.data() + (size_t) (2 * p) * kMixBlock;
+            float* r = laneMix.data() + (size_t) (2 * p + 1) * kMixBlock;
+            auto& pt = lanePoint[(size_t) p];
+            pt.B = pointAmount (lanes[(size_t) p].transient);
+            float* io[2] = { l, r };
+            pt.processReplacing (io, io, numSamples);
+            for (int i = 0; i < numSamples; ++i) { mixL[(size_t) i] += l[i]; mixR[(size_t) i] += r[i]; }
+            std::fill (l, l + numSamples, 0.0f);
+            std::fill (r, r + numSamples, 0.0f);
+            laneUsed[(size_t) p] = false;
+        }
+    }
+    // ... then everything else (players, marks, live effects: addL/addR) into the sound chain: Colour, the
+    // compressor, the transient designer, the disperser and the EQ at the reference level, then the master
+    // volume, IDM Jack's limiter while it works, the peak control and the dither (Source/dsp/MasterChain.h).
+    // n <= kMixBlock; the voices' own mix is worked on in place.
     void finishMix (float* left, float* right, int numSamples, const float* addL, const float* addR) noexcept
     {
+        mixLanes (numSamples);
+        float* L = mixL.data();
+        float* R = mixR.data();
+        const float ref = chainOn ? MasterChain::kReference : 1.0f;
         for (int i = 0; i < numSamples; ++i)
         {
-            float L = mixL[(size_t) i], R = mixR[(size_t) i];
-            if (addL != nullptr) { L += addL[i]; R += addR[i]; }
-            L *= master; R *= master;
-            bus.process (L, R, glue);
-            // IDM Jack can push the kit well over: seizures stack. While it is working, a limiter
-            // takes the level down ahead of the knee, so a seizure keeps its shape instead of
-            // being squashed into the knee's tanh. Off, this line does nothing and nothing else in
-            // NeoBeat changes. Zero latency, so nothing in the mix is delayed for it.
-            if (limiting) { const float g = limiter.gain (std::max (std::fabs (L), std::fabs (R))); L *= g; R *= g; }
-            left[i] += safety (L);
-            right[i] += safety (R);
+            float l = L[i], r = R[i];
+            if (addL != nullptr) { l += addL[i]; r += addR[i]; }
+            L[i] = l * ref; R[i] = r * ref;
         }
+        if (! chainOn)          // the bare path some tools measure with: the master and the old safety knee only
+        {
+            for (int i = 0; i < numSamples; ++i) { left[i] += safety (L[i] * master); right[i] += safety (R[i] * master); }
+            return;
+        }
+        chain.processTone (L, R, numSamples);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float l = L[i] * master, r = R[i] * master;
+            // IDM Jack can push the kit well over: seizures stack. While it is working, a limiter takes the
+            // level down ahead of the peak control, so a seizure keeps its shape. Off, this does nothing.
+            if (limiting) { const float g = limiter.gain (std::max (std::fabs (l), std::fabs (r))); l *= g; r *= g; }
+            L[i] = l; R[i] = r;
+        }
+        chain.processOutput (L, R, numSamples);
+        for (int i = 0; i < numSamples; ++i) { left[i] += L[i]; right[i] += R[i]; }
     }
 
     void allNotesOff() noexcept { pendingCount = 0; for (auto& v : voices) if (v.isActive()) v.choke(); }
@@ -745,11 +841,22 @@ public:
     std::array<PadSettings, kPads> pads {};
     std::array<std::atomic<uint32_t>, kPads> hitCounter {};
     std::array<Gesture, kNumPlaces + 1> gestures {};   // the strokes the pads can follow (editable: the Matrixxxer draws them)
-    float master = 0.35f;  // -9 dB: kick, snare and hats landing together stay clear of the knee
+    // The master volume with its modulation, applied after the chain's EQ. The mix meets the chain at a fixed
+    // reference (MasterChain::kReference, -9 dB). With chainOn false (tools measuring bare sounds) the chain
+    // is skipped and `master` alone sets the level, as it did before the chain.
+    float master = 1.0f;
+    bool chainOn = true;
+    int latency() const noexcept { return chainOn ? chain.latency() : 0; }   // samples the chain delays the sound by
+    // Each lane's own effects, laid over the stored kit as a voice starts (set every block by the workstation).
+    // Off (useLanes false), the settings a voice is given are taken as complete: the offline renders, which
+    // are handed settings the processor has already laid the lanes over, and the tools.
+    std::array<LaneTone, kPads> lanes {};
+    bool useLanes = false;
+    MasterChain chain;             // its settings come from the project (the live state), set by the workstation
     bool limiting = false;         // set by the workstation while IDM Jack is working
     BandSend band;                 // set by the workstation, per segment
     nsr::PeakLimiter limiter;
-    float glue = 0.4f;     // kit-bus glue compression and saturation
+    float glue = 0.4f;     // the old kit-bus glue's amount: kept for old projects, no longer heard (the chain replaced it)
 
 private:
     int64_t roomTail (int b) const noexcept { return (int64_t) ((placePreset (b).rt60 * 1.6f + 0.6f) * sr); }
@@ -772,9 +879,22 @@ private:
     std::array<int64_t, kNumPlaces> roomIdle {};
     Library library;
     std::array<PadVoice, kVoices> voices;
-    KitBus bus;
+    std::vector<float> laneMix;                          // [2 * pad + channel][kMixBlock]: lanes with a transient on
+    std::array<float*, kPads> laneL {}, laneR {};         // each lane's bus in laneMix, or null (routeLanes)
+    std::array<bool, kPads> laneUsed {};
+    std::array<aw::Point, kPads> lanePoint;               // each lane's transient designer
     float sr = 48000.0f;
     uint32_t seedCounter = 12345u;
     uint64_t orderCounter = 0;
+
+    void routeLanes() noexcept
+    {
+        for (int p = 0; p < kPads; ++p)
+        {
+            const bool on = useLanes && lanes[(size_t) p].transientOn && ! laneMix.empty();
+            laneL[(size_t) p] = on ? laneMix.data() + (size_t) (2 * p) * kMixBlock : nullptr;
+            laneR[(size_t) p] = on ? laneMix.data() + (size_t) (2 * p + 1) * kMixBlock : nullptr;
+        }
+    }
 };
 } // namespace nb

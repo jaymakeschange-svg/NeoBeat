@@ -13,6 +13,7 @@
 
 #include "MatrixxxerFx.h"
 #include "../neobeat/engine/Sequencer.h"
+#include "../dsp/ChainSettings.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -306,6 +307,24 @@ struct MidiSettings
 };
 
 // ------------------------------------------------------------------ the whole project
+// A lane's own effects, each with its switch and its amount, so no sound carries an effect no control shows
+// (the lane-effect rule, 18 Dec 2026). All off for a new lane and for a dropped sample; a factory kit switches
+// on the Hollow it was saved with. Hollow's amount is the lane's HOLLOW knob (a host parameter).
+struct LaneTone
+{
+    bool hollowOn = false;
+    bool bodyOn = false;  float body = -1.0f;      // amount; < 0: the sound's own
+    bool fatOn = false;   float fat = -1.0f;
+    bool spaceOn = false; float space = -1.0f;     // NeoBeat's short room, and a voice patch's own room
+    bool transientOn = false; float transient = 0.5f;   // -1 softens attacks, +1 lifts them (as the mix's)
+    int place = -1;                                // -1 none, 0..7 a MaterialLab place (with its room)
+    bool operator== (const LaneTone& o) const noexcept
+    {
+        return hollowOn == o.hollowOn && bodyOn == o.bodyOn && body == o.body && fatOn == o.fatOn && fat == o.fat && spaceOn == o.spaceOn
+            && space == o.space && transientOn == o.transientOn && transient == o.transient && place == o.place;
+    }
+};
+
 struct Project
 {
     SongSettings song;        // the chain of scenes
@@ -317,6 +336,8 @@ struct Project
     MatrixState matrix;
     GridState grid;
     ModState mod;
-    float glue = 0.4f;
+    float glue = 0.4f;        // the old kit-bus glue: read from old projects, no longer heard
+    ChainSettings chain;      // the sound chain everything passes through (Source/dsp/MasterChain.h)
+    std::array<LaneTone, kNumPads> lanes {};
 };
 } // namespace nb

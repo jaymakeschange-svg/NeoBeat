@@ -366,6 +366,72 @@ inline void writeMatrix (juce::XmlElement& root, const nb::Project& P)
     writeSample (*mx->createNewChildElement ("SAMPLE"), P.matrix.sample);
 }
 
+// The sound chain and each lane's own effects (step 2 of the 3.0 build, 18 Dec 2026)
+inline void writeChain (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* c = root.createNewChildElement ("CHAIN");
+    const auto& s = P.chain;
+    c->setAttribute ("colourMode", s.colourMode); c->setAttribute ("colour", (double) s.colourAmount);
+    c->setAttribute ("compOn", s.compOn ? 1 : 0); c->setAttribute ("compThreshold", (double) s.compThreshold);
+    c->setAttribute ("compRatio", (double) s.compRatio); c->setAttribute ("compSpeed", (double) s.compSpeed);
+    c->setAttribute ("compMakeup", (double) s.compMakeup); c->setAttribute ("compMix", (double) s.compMix);
+    c->setAttribute ("transientOn", s.transientOn ? 1 : 0); c->setAttribute ("transient", (double) s.transient);
+    c->setAttribute ("transientSpeed", (double) s.transientSpeed); c->setAttribute ("transientCeiling", (double) s.transientCeilingDb);
+    c->setAttribute ("disperserOn", s.disperserOn ? 1 : 0); c->setAttribute ("disperserAmount", (double) s.disperserAmount);
+    c->setAttribute ("disperserFrequency", (double) s.disperserFrequency); c->setAttribute ("disperserPinch", (double) s.disperserPinch);
+    c->setAttribute ("air", (double) s.air); c->setAttribute ("fire", (double) s.fire); c->setAttribute ("stone", (double) s.stone);
+    c->setAttribute ("range", (double) s.range);
+}
+inline void readChain (const juce::XmlElement& c, nb::ChainSettings& s)
+{
+    const nb::ChainSettings d;
+    auto f = [&] (const char* k, float v) { return (float) c.getDoubleAttribute (k, v); };
+    s.colourMode = juce::jlimit (0, nb::ChainSettings::kColourModes - 1, c.getIntAttribute ("colourMode", d.colourMode));
+    s.colourAmount = f ("colour", d.colourAmount);
+    s.compOn = c.getIntAttribute ("compOn", d.compOn ? 1 : 0) != 0;
+    s.compThreshold = f ("compThreshold", d.compThreshold); s.compRatio = f ("compRatio", d.compRatio);
+    s.compSpeed = f ("compSpeed", d.compSpeed); s.compMakeup = f ("compMakeup", d.compMakeup); s.compMix = f ("compMix", d.compMix);
+    s.transientOn = c.getIntAttribute ("transientOn", d.transientOn ? 1 : 0) != 0;
+    s.transient = f ("transient", d.transient); s.transientSpeed = f ("transientSpeed", d.transientSpeed);
+    s.transientCeilingDb = f ("transientCeiling", d.transientCeilingDb);
+    s.disperserOn = c.getIntAttribute ("disperserOn", d.disperserOn ? 1 : 0) != 0;
+    s.disperserAmount = f ("disperserAmount", d.disperserAmount); s.disperserFrequency = f ("disperserFrequency", d.disperserFrequency);
+    s.disperserPinch = f ("disperserPinch", d.disperserPinch);
+    s.air = f ("air", d.air); s.fire = f ("fire", d.fire); s.stone = f ("stone", d.stone); s.range = f ("range", d.range);
+}
+inline void writeLanes (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* ls = root.createNewChildElement ("LANES");
+    for (int p = 0; p < nb::kNumPads; ++p)
+    {
+        const auto& t = P.lanes[(size_t) p];
+        auto* e = ls->createNewChildElement ("LANE");
+        e->setAttribute ("index", p);
+        e->setAttribute ("hollowOn", t.hollowOn ? 1 : 0);
+        e->setAttribute ("bodyOn", t.bodyOn ? 1 : 0); e->setAttribute ("body", (double) t.body);
+        e->setAttribute ("fatOn", t.fatOn ? 1 : 0); e->setAttribute ("fat", (double) t.fat);
+        e->setAttribute ("spaceOn", t.spaceOn ? 1 : 0); e->setAttribute ("space", (double) t.space);
+        e->setAttribute ("transientOn", t.transientOn ? 1 : 0); e->setAttribute ("transient", (double) t.transient);
+        e->setAttribute ("place", t.place);
+    }
+}
+inline void readLanes (const juce::XmlElement& ls, nb::Project& P)
+{
+    for (auto* e : ls.getChildWithTagNameIterator ("LANE"))
+    {
+        const int p = e->getIntAttribute ("index", -1);
+        if (p < 0 || p >= nb::kNumPads) continue;
+        auto& t = P.lanes[(size_t) p];
+        const nb::LaneTone d;
+        t.hollowOn = e->getIntAttribute ("hollowOn", 0) != 0;
+        t.bodyOn = e->getIntAttribute ("bodyOn", 0) != 0; t.body = (float) e->getDoubleAttribute ("body", d.body);
+        t.fatOn = e->getIntAttribute ("fatOn", 0) != 0; t.fat = (float) e->getDoubleAttribute ("fat", d.fat);
+        t.spaceOn = e->getIntAttribute ("spaceOn", 0) != 0; t.space = (float) e->getDoubleAttribute ("space", d.space);
+        t.transientOn = e->getIntAttribute ("transientOn", 0) != 0; t.transient = (float) e->getDoubleAttribute ("transient", d.transient);
+        t.place = juce::jlimit (-1, 7, e->getIntAttribute ("place", -1));
+    }
+}
+
 inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
 {
     auto root = std::make_unique<juce::XmlElement> ("PROJECT");
@@ -379,6 +445,8 @@ inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
     writeMatrix (*root, P);
     writeGrid (*root->createNewChildElement ("GRID"), P.grid);
     writeMod (*root->createNewChildElement ("MOD"), P.mod);
+    writeChain (*root, P);
+    writeLanes (*root, P);
     return root;
 }
 
@@ -427,6 +495,8 @@ inline void readInto (const juce::XmlElement& root, nb::Project& P)
     if (auto* m = root.getChildByName ("MOD")) readMod (*m, P.mod);
     if (auto* m = root.getChildByName ("MIDI")) readMidi (*m, P.midi);
     if (auto* sg = root.getChildByName ("SONG")) readSong (*sg, P.song);
+    if (auto* c = root.getChildByName ("CHAIN")) readChain (*c, P.chain);
+    if (auto* ls = root.getChildByName ("LANES")) readLanes (*ls, P);
 }
 inline void fromXml (const juce::XmlElement& root, nb::Project& P)
 {

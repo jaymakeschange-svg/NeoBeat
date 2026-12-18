@@ -93,6 +93,10 @@ int main (int argc, char** argv)
         { "23_bands_window", [&] { ctx.bandsOpen = true; } },
         { "24_bands_all", [&] { proc->setParam ("bands_all", 0.5f); } },
         { "25_preset_bar", [&] { ctx.bandsOpen = false; proc->setParam ("bands_all", 0.0f); ctx.room = 0; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "26_tone_window", [&] { ctx.toneOpen = true; } },
+        { "27_tone_changed", [&] { P.chain.colourMode = 5; P.chain.disperserOn = true; P.chain.stone = 0.8f; proc->projectChanged(); } },
+        { "28_lane_effects", [&] { ctx.toneOpen = false; P.chain = nb::ChainSettings(); P.lanes[2].hollowOn = true; P.lanes[2].transientOn = true;
+                                   P.lanes[2].transient = 0.6f; P.lanes[2].place = 4; proc->projectChanged(); ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
     };
     for (auto& s : shots)
     {

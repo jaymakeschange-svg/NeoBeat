@@ -213,7 +213,7 @@ public:
                 if (m < n) { u.overdue += n - m; if (u.overdue > kTolerance) { release (engine, i); continue; } }
             }
             if (u.live) u.srcDone = u.fed > 0 && ! engine.routeBusy (i);
-            if (m > 0) feed (u, m, outL, outR, tap, tapPad, true, engine.band);
+            if (m > 0) feed (u, m, outL, outR, tap, tapPad, true, engine.band, engine.laneOut());
             if (u.finished) release (engine, i);
         }
     }
@@ -357,7 +357,8 @@ private:
     }
 
     // m samples of the hit through the chain. outL == nullptr: fed ahead, nothing is heard.
-    void feed (Unit& u, int m, float* outL, float* outR, float* tap, int tapPad, bool fromBlock, const BandSend& band = {}) noexcept
+    void feed (Unit& u, int m, float* outL, float* outR, float* tap, int tapPad, bool fromBlock, const BandSend& band = {},
+               const LaneOut& lanes = {}) noexcept
     {
         float* x = u.inL.data(); float* y = u.inR.data();
         if (! u.live)
@@ -423,6 +424,7 @@ private:
         u.fed += m; u.untilHit = std::max (0, u.untilHit - m);
         if (upstreamDone) u.finished = true;
         if (outL == nullptr) return;
+        lanes.pick (u.pad, outL, outR);       // the lane's own bus while its transient designer is on
         const bool tapped = tap != nullptr && u.pad == tapPad;
         const bool sends = band.to (u.pad);      // after the lane's effects: the effected sound goes through BANDS
         for (int i = 0; i < m; ++i)

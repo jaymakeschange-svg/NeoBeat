@@ -57,15 +57,18 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
     for (int s = 0; s < kNumScenes; ++s) ws->setScene (s, in.scenes[(size_t) s]);
     ws->publishLive (buildLiveState (in.project));
     ws->render().renderNow (in, sr);
-    ws->masterBase = 0.35f * std::pow (10.0f, masterDb / 20.0f);
+    ws->masterBase = std::pow (10.0f, masterDb / 20.0f);   // the chain sets its own reference level
     ws->bandsSettings.write (in.bands);
     ws->bandsAll.store (in.bandsAll);
 
     const double bpm = std::max (20.0, in.bpm);
     const int body = (int) std::ceil (beats * 60.0 / bpm * sr);
     const int maxTail = (int) (std::max (0.0, range.tailSeconds) * sr);
+    // the peak control looks ahead by one 44.1 kHz sample (MasterChain::latency): that much more is rendered and
+    // then dropped from the start, so the file sits on the grid
+    const int lat = ws->latency();
     Rendered out; out.sampleRate = sr;
-    out.l.assign ((size_t) (body + maxTail), 0.0f); out.r.assign ((size_t) (body + maxTail), 0.0f);
+    out.l.assign ((size_t) (body + maxTail + lat), 0.0f); out.r.assign ((size_t) (body + maxTail + lat), 0.0f);
     BlockParams bp; bp.swing = in.swing; bp.scene = std::max (0, std::min (range.scene, kNumScenes - 1));
     if (onlyLane >= 0) for (int p = 0; p < kNumPads; ++p) bp.mute[(size_t) p] = p != onlyLane;
     if (onlyLane == -2) bp.mute.fill (true);
@@ -74,10 +77,10 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
     { Transport tr; tr.bpm = bpm; std::vector<float> zl ((size_t) B), zr ((size_t) B); ws->process (zl.data(), zr.data(), B, tr, bp, nullptr, 0, mo, nullptr); }
     int pos = 0, quiet = 0;
     const double ppqPerSample = bpm / 60.0 / sr;
-    while (pos < body + maxTail)
+    while (pos < body + maxTail + lat)
     {
         const bool inBody = pos < body;
-        const int n = std::min (B, (inBody ? body : body + maxTail) - pos);
+        const int n = std::min (B, (inBody ? body : body + maxTail + lat) - pos);
         Transport tr; tr.bpm = bpm; tr.hostPlaying = inBody; tr.hostPpq = startBeat + pos * ppqPerSample; tr.hostHasPpq = true;
         mo.clear();
         ws->process (out.l.data() + pos, out.r.data() + pos, n, tr, bp, nullptr, 0, mo, nullptr);
@@ -90,7 +93,9 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
         pos += n;
         if (progress && ! progress ((float) pos / (float) (body + maxTail / 4))) { out.l.clear(); out.r.clear(); return out; }
     }
-    int end = std::max (body, pos);
+    out.l.erase (out.l.begin(), out.l.begin() + lat); out.r.erase (out.r.begin(), out.r.begin() + lat);
+    pos = std::max (0, pos - lat);
+    int end = std::min ((int) out.l.size(), std::max (body, pos));
     while (end > body && std::fabs (out.l[(size_t) end - 1]) < 5.0e-5f && std::fabs (out.r[(size_t) end - 1]) < 5.0e-5f) --end;
     out.l.resize ((size_t) end); out.r.resize ((size_t) end);
     return out;

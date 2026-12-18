@@ -60,18 +60,24 @@ public:
     void startChoke() noexcept { choking = true; }
 
     // adds into the outputs
-    void render (float* outL, float* outR, int n, float* tap, int tapPad, const BandSend& band = {}) noexcept
+    void render (float* outL, float* outR, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {}) noexcept
     {
         if (! active) return;
+        lanes.pick (pad, outL, outR);           // the lane's own bus while its transient designer is on
         const bool sends = band.to (pad);
         for (int i = 0; i < n; ++i)
         {
             if (tick-- <= 0) { tick = 31; if (mod.active()) { mod.update (32, sr); applyMod(); } }
             const int i0 = (int) pos;
             if (i0 >= len - 1) { finish(); return; }
-            const float f = (float) (pos - i0);
-            float l = L[i0] + f * (L[i0 + 1] - L[i0]);
-            float r = R[i0] + f * (R[i0 + 1] - R[i0]);
+            float l, r;
+            if (inc == 1.0 && pos == (double) i0) { l = L[i0]; r = R[i0]; }          // at its own speed: as stored
+            else                                                                        // band-limited (fix N1)
+            {
+                const auto& sinc = SincReader::get();
+                l = sinc.read (L, len, pos, sincTable);
+                r = sinc.read (R, len, pos, sincTable);
+            }
             pos += inc;
             if (algoOn) algo.process (l, r);
             if (fade < 1.0f) { fade = std::min (1.0f, fade + fadeStep); l *= fade; r *= fade; }
@@ -97,6 +103,7 @@ private:
         gL = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
         gR = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
         inc = baseInc * (mod.active() ? std::exp2 (mod.pitch / 12.0) : 1.0);
+        sincTable = SincReader::get().tableFor (inc);
     }
     RenderedPtr rendered;
     std::shared_ptr<const SampleData> sample;
@@ -106,6 +113,7 @@ private:
     float chokeGain = 1.0f, chokeStep = 0.01f, fade = 1.0f, fadeStep = 1.0f;
     bool choking = false, algoOn = false;
     double pos = 0.0, inc = 1.0, baseInc = 1.0;
+    int sincTable = 0;
     AlgoState algo;
 };
 
@@ -133,9 +141,9 @@ public:
     void chokePad (int pad) noexcept { for (auto& v : voices) if (v.active && v.pad == pad) v.startChoke(); }
     void allOff() noexcept { for (auto& v : voices) if (v.active) v.startChoke(); }
 
-    void render (float* L, float* R, int n, float* tap, int tapPad, const BandSend& band = {}) noexcept
+    void render (float* L, float* R, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {}) noexcept
     {
-        for (auto& v : voices) if (v.active) v.render (L, R, n, tap, tapPad, band);
+        for (auto& v : voices) if (v.active) v.render (L, R, n, tap, tapPad, band, lanes);
     }
     int activeCount() const noexcept { int c = 0; for (auto& v : voices) c += v.active ? 1 : 0; return c; }
 
