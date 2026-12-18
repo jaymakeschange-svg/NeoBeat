@@ -20,6 +20,14 @@ if (MSVC)
     add_link_options (/DEBUG /OPT:REF /OPT:ICF)     # a PDB beside each binary, for readable crash stacks; the code is unchanged
 endif()
 
+# ThreadSanitizer for the Linux test tools, in a build folder of its own (-DNEOBEAT_TSAN=ON): every
+# access two threads make to the same memory without synchronising is reported (tools/PresetStress.cpp).
+option (NEOBEAT_TSAN "Build with ThreadSanitizer (Linux test builds only)" OFF)
+if (NEOBEAT_TSAN)
+    add_compile_options (-fsanitize=thread -g -O1)
+    add_link_options (-fsanitize=thread)
+endif()
+
 # JUCE: a local checkout (-DJUCE_DIR=...) or fetched at configure time.
 if (DEFINED JUCE_DIR)
     add_subdirectory (${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
@@ -154,12 +162,23 @@ if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
     target_sources (NeoBeatHostTest PRIVATE tools/HostTest.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatHostTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries (NeoBeatHostTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    # every factory preset rendered through the whole plugin, so two builds can be compared (tools/compare_renders.py)
+    juce_add_console_app (NeoBeatRender PRODUCT_NAME "NeoBeatRender")
+    target_sources (NeoBeatRender PRIVATE tools/RenderPresets.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_compile_definitions (NeoBeatRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries (NeoBeatRender PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    # presets loaded as fast as the mouse sweeps the list while NeoBeat plays on its own audio thread (fix 8)
+    juce_add_console_app (NeoBeatStress PRODUCT_NAME "NeoBeatStress")
+    target_sources (NeoBeatStress PRIVATE tools/PresetStress.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_compile_definitions (NeoBeatStress PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries (NeoBeatStress PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
-# every target that compiles shared code waits for the check
-foreach (t NeoBeat NeoBeatFriction NeoBeatBounce neobeat_cli test_fx test_sequencer test_workstation test_jack test_livefx
-           test_room test_analysis NeoBeatSnapshot NeoBeatHostTest FxFrictionHostTest FxBounceHostTest NeoBeatRender)
-    if (TARGET ${t})
+# every target here waits for the shared-code check
+get_property (_neobeat_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach (t IN LISTS _neobeat_targets)
+    get_target_property (_neobeat_type ${t} TYPE)
+    if (NOT t STREQUAL "check_shared" AND NOT _neobeat_type STREQUAL "INTERFACE_LIBRARY")
         add_dependencies (${t} check_shared)
     endif()
 endforeach()
