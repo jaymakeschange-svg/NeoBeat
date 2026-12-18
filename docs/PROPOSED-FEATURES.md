@@ -6,7 +6,7 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 18 December 2026 (handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+Last updated 18 December 2026 (the NeoBeat build: step 1, the groundwork, done; the handoff at the top says where it stands). Earlier on 18 December: (handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
 decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
 browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
 dense-noise layer, the house and techno presets).
@@ -29,9 +29,11 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Nothing is built. Branch tips, unchanged since 3 Dec except for this docs commit: `neobeat-3.0`
-`85da45d` (the build branch), `batchcut-3.0` `4c3a4ba`, `midijaq` `c64f312`. This file and `docs/house-rules.md` are
-identical on all three. Batchcut's open items (the 3 Dec handoff below, the merge) wait until NeoBeat is done.
+**Where it stands.** Step 1 is done ("Step 1, done 18 Dec" below); step 2, the sound, is next. The user asked (18 Dec,
+16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
+commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
+(the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
+(the 3 Dec handoff below, the merge) wait until NeoBeat is done.
 
 **How the user wants it built.**
 - One release: NeoBeat built in one go, step by step, each step tested here before the next; one Windows build at the
@@ -43,7 +45,7 @@ identical on all three. Batchcut's open items (the 3 Dec handoff below, the merg
 
 **The nine steps** (rough working hours, re-estimated 18 Dec from the commit history; about 20-35 in all, plus the
 user's listening between steps and about 20 minutes per Windows build):
-1. *Groundwork, 2-3.* Shared code in one place for the three branches, pulled into each (git subtree), with a check
+1. **Done 18 Dec.** *Groundwork, 2-3.* Shared code in one place for the three branches, pulled into each (git subtree), with a check
    that fails the build when a copy differs. `Chaos.h` already differs: md5 `ef501939` on `neobeat-3.0`, `fb5bf6eb` on
    the other two. Ask the user where the one place lives before creating a branch for it. Test tools: pluginval in the
    Windows CI job; renders of every factory preset, compared after every step; a stress test that loads presets fast
@@ -59,7 +61,7 @@ user's listening between steps and about 20 minutes per Windows build):
    voice applies modulation every 32 samples and `applyMod()` (`Source/engine/Engine.h`) jumps to each new value with
    no smoothing. Eight levers at the keyboard strip's left end, each named for what it moves; Ableton sees Lever 1-8;
    today's host parameters (8 global + 13 per lane x 16 = 216) stay, for the first Drums layer.
-6. *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/shared/StereoRoom.h`.
+6. *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/neobeat/shared/StereoRoom.h`.
 7. *Presets, 2-3.5.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
    hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
@@ -96,7 +98,11 @@ transient designer > disperser > mastering EQ > master volume > peak control.
 - The research behind it (Airwindows, Disperser, Aphex Twin's mastering) is in the doc's Sound section and in the
   entry "The sound engine (the user, 18 Dec, 12:26 and 12:29)" further down.
 
-**Answered 18 Dec, 12:59 - nothing is left open** except where the shared code lives (step 1, ask):
+**Answered 18 Dec - nothing is left open.**
+- Where the shared code lives (14:00): *"Use the shared branch"* - the `shared` branch of this repository.
+- Why build three plugins (14:01, the user's question): they need not be. Only NeoBeat's files change in step 1;
+  Batchcut and MidiJaQ take the shared branch with their files byte-identical, checked by comparison, and their own
+  Windows CI builds them when pushed. So only NeoBeat is built here.
 - Own vibes: not now; ship the default vibes already outlined.
 - Sequence keys: held by default; lifting the key stops the sequence.
 - The levers: the name and the first eight (Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack) confirmed.
@@ -105,15 +111,54 @@ transient designer > disperser > mastering EQ > master volume > peak control.
 - A MaterialLab sound's own room: *"Eliminate it coming with its own room, too much processing on cpu. Keep it
   simple."*
 
-**Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang and Xvfb are present; GitHub and the
-Ubuntu archive are reachable; the ALSA headers are missing.
+**Step 1, done 18 Dec** (14:00 to about 17:00).
+- *The `shared` branch* holds Batchcut's `Source/neobeat/` as it was (MidiJaQ's copy was identical, lacking only
+  `shared/learner`), plus `check-shared.cmake`, `SHARED.sha256` (63 files) and a README saying how shared code is changed.
+  It is pulled into all three plugins at `Source/neobeat/` with git subtree, without `--squash`.
+- *The check* runs when a plugin configures and again on every build (target `check_shared`); a file changed, added or
+  removed in one tree alone stops the build with a list. Line endings do not count. Tested: a CRLF checkout passes; an
+  edit, a new file and a deleted file each fail.
+- *NeoBeat:* its flat `Source/shared/` and its shared copies in `Source/dsp/` and `Source/engine/` are gone (34 files:
+  28 identical to the shared branch, 6 differing only in include lines); 44 includes in 28 files point at
+  `Source/neobeat/`. No code changed.
+- *Batchcut and MidiJaQ:* one merge commit each; every file they had is byte-identical, MidiJaQ also gains the learner
+  headers; not built (the user's question above), but both configure with the check.
+- *Tests on the moved NeoBeat:* the seven test programs of the Windows CI pass, with output identical to before apart
+  from timings; pluginval at strictness 10 passes on seeds 1, 2 and 3; the host test passes on seeds 7, 2026, 31337, 5 and 1234 (63 checks each); the snapshots look right.
+- *Renders:* `NeoBeatRender` plays all 251 factory presets (144 patterns, 4 kits, 33 One Shot, 32 Draw, 32 Sample, 6
+  modulation algorithms), each on a pattern that triggers it: every preset but the three INITs changes the sound of its
+  pattern. All 251 are bit-identical before and after the move, rendered side by side on a loaded machine. The first
+  version waited for the render worker to go quiet and got 4 presets different under load; it now prepares on the
+  rendering thread with `renderNow`, as the WAV export does. The renders of step 1 are the reference for step 2.
+- *Stress (fix 8):* `NeoBeatStress` sweeps the preset list about 1,000 rows a second for 60 s while NeoBeat plays on its
+  own audio thread: on seeds 1, 2 and 3, no crash, every sample finite, every row loaded. ThreadSanitizer, two passes
+  (124,000 rows): one race only, harmless - the header's voice count (`ui::Header::tick` -> `Engine::activeVoices`) reads
+  voice flags the audio thread writes, for display. **Found:** browsing makes the audio thread itself heavy: 921 of
+  11,130 blocks took more of their own CPU time than they last (5.3 ms; worst 11.6 ms), against 3 with no browsing (the
+  control: `NeoBeatStress 60 1 play`). Starting voices is the cost: 16 in one block take 4.3 ms here, one hit 0.1 to
+  0.5 ms, and each hover restarts the pattern at its busiest point. Step 7's hover rules (rest a quarter second, latest
+  only) remove the restarts; the cost of starting voices is measured again in step 4, where layers multiply it.
+
+**Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang, Xvfb and ffmpeg are present; GitHub and
+the Ubuntu archive are reachable; the ALSA headers are missing until installed.
 ```
 git clone https://github.com/jaymakeschange-svg/NeoBeat neobeat && cd neobeat && git checkout neobeat-3.0
-git worktree add ../wt-batchcut batchcut-3.0 && git worktree add ../wt-midijaq midijaq
+git worktree add ../wt-batchcut batchcut-3.0 && git worktree add ../wt-midijaq midijaq && git worktree add ../wt-shared shared
 apt-get update && apt-get install -y libasound2-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev \
-  libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+  libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev ccache
+git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git ../JUCE      # one JUCE for every build
+cmake -S . -B ../build -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR=../JUCE -DNEOBEAT_SNAPSHOT=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+cmake --build ../build -j2 --target NeoBeatRender NeoBeatSnapshot NeoBeatHostTest NeoBeatStress NeoBeat_VST3 neobeat_cli \
+  test_sequencer test_livefx test_analysis test_workstation test_jack test_fx test_room
 ```
-JUCE is fetched by CMake (curl and WebKit are off in `CMakeLists.txt`). The engine is framework-free, so its tests
+The tests, in `../build`: the seven `test_*` programs; `xvfb-run -a NeoBeatSnapshot_artefacts/Release/NeoBeatSnapshot shots`;
+`xvfb-run -a NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 20 <seed>` on seeds 7, 2026, 31337, 5 and 1234;
+`xvfb-run -a NeoBeatStress_artefacts/Release/NeoBeatStress 60 <seed>` (add `play` for the control); pluginval
+`--strictness-level 10 --validate-in-process --random-seed <n> --validate NeoBeat_artefacts/Release/VST3/NeoBeat.vst3`.
+Every preset before and after a step: `JUCE_DIR=$PWD/../JUCE tools/compare_presets.sh <commit before the step>`.
+ThreadSanitizer: a build folder of its own with `-DNEOBEAT_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo`, then
+`TSAN_OPTIONS=halt_on_error=0 xvfb-run -a .../NeoBeatStress 90 <seed>`.
+JUCE can also be fetched by CMake (curl and WebKit are off in `CMakeLists.txt`). The engine is framework-free, so its tests
 build with g++ alone (for N1: `g++ -std=c++17 -O2 -I<tree> -I<tree>/Source`). pluginval: the Linux release from
 github.com/Tracktion/pluginval. Push with `git -c push.negotiate=true push`; mark docs-only commits `[skip ci]`. For
 step 9's tests on real sounds the user can connect `D:\01TxtSamplerSounds\Learner` (ask first).

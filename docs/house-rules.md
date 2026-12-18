@@ -40,15 +40,19 @@ exclamation marks or sales talk. Comments explain *why* a thing is done, not wha
 Tooltips are written for someone who has never seen a sequencer. Tests print a sentence a person
 can read, with the measured number in it, so a passing test still says something.
 
-## The shared-header convention
+## The shared code
 
-Each plugin is its own tree, but they share code by keeping a set of headers **identical in every
-tree**, under `Source/neobeat/`. Change one and copy it to the others in the same stretch of work —
-that convention is the whole reason the three programs agree with each other.
+Each plugin is its own tree, but the code they have in common lives **once, on the repository's
+`shared` branch** (his choice, 18 December 2026), and every tree keeps an identical copy of it at
+`Source/neobeat/`, pulled in with git subtree. **Shared code is changed on the `shared` branch, never
+inside a plugin's tree**; each plugin then takes it with
+`git subtree pull --prefix=Source/neobeat origin shared` (without `--squash`). Every build checks the
+copy against `Source/neobeat/SHARED.sha256` first and stops on a file changed in one tree alone. The
+commands are in `Source/neobeat/README.md`.
 
-> **Known defect, 26 Nov:** NeoBeat's tree is flat (`Source/shared/`) where the other two are
-> nested (`Source/neobeat/shared/rooms/`), so byte-identity is impossible there and copies differ
-> by include depth. This has produced two unbuildable headers so far.
+Until 18 December NeoBeat kept its copies in a flat `Source/shared/`, so they could never match the
+other two byte for byte, and two headers became unbuildable (the defect noted on 26 November). NeoBeat
+now uses `Source/neobeat/` like the other two.
 
 ## And look at the snapshots
 
