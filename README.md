@@ -25,10 +25,12 @@ git commit -am "Shared code: what changed and why"
 From the plugin's own branch (`neobeat-3.0`, `batchcut-3.0`, `midijaq`):
 
 ```
-git subtree pull --prefix=Source/neobeat origin shared --squash    # or a local branch: . shared
+git subtree pull --prefix=Source/neobeat origin shared -m "Shared code: pulled from the shared branch"
 ```
 
-Then build that plugin as usual: the check runs first, at configure time and again on every build.
+Pull without `--squash`: the folder was added that way, and the shared branch's own commits come
+along, so each plugin's history shows which shared commit it carries. Then build that plugin as
+usual: the check runs first, at configure time and again on every build.
 
 ## What is where
 
