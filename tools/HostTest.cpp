@@ -764,6 +764,72 @@ int main (int argc, char** argv)
         char line[160]; std::snprintf (line, sizeof line, "it plays with every lever at one end and then the other: every sample finite and under full scale (peak %.2f)", h10.maxAbs);
         CHECK (! h10.bad, line);
     }
+    std::printf ("17. the Stereoroom (step 6)\n");
+    {
+        auto p13 = std::make_unique<NeoBeatProcessor>();
+        const auto fresh = nb::StereoSettings::defaultPlaces();
+        bool asNew = ! p13->project.stereo.anyOn() && p13->project.stereo.stage.on;
+        for (int d = 0; d < nb::kMaxDrums; ++d) asNew = asNew && p13->project.stereo.places[(size_t) nb::stageNodeOfLane (d, 0)].locked;
+        CHECK (asNew, "a new NeoBeat has nothing on the stage, its room on, and the kick of every Drums layer locked for when it is put there");
+        // places, a drawn path and the room come back from a saved state
+        p13->addDrumsLayer(); p13->addSamplerLayer();
+        auto& pl = p13->project.stereo.places;
+        pl[3].on = true; pl[3].x = -0.7f; pl[3].y = 0.4f; pl[3].width = 0.8f; pl[3].travel = nsr::Travel::Circle; pl[3].bars = 2.0f; pl[3].depth = 0.6f; pl[3].phase = 0.25f;
+        pl[(size_t) nb::stageNodeOfLane (1, 5)].on = true; pl[(size_t) nb::stageNodeOfLane (1, 5)].path = { -1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f };
+        pl[(size_t) nb::kStageSampler + 1].on = true; pl[(size_t) nb::kStageSampler + 1].x = 0.5f;
+        pl[(size_t) nb::stageNodeOfLane (0, 0)].on = true;
+        p13->project.stereo.stage.size = 0.8f; p13->project.stereo.stage.monoBelowHz = 90.0f; p13->project.stereo.stage.on = false;
+        p13->projectChanged();
+        juce::MemoryBlock st; p13->getStateInformation (st);
+        auto p14 = std::make_unique<NeoBeatProcessor>();
+        p14->setStateInformation (st.getData(), (int) st.getSize());
+        bool same = p14->project.stereo.stage == p13->project.stereo.stage;
+        int differ = 0;
+        for (int k = 0; k < nb::kStageNodes; ++k)
+        {
+            const auto& a = p13->project.stereo.places[(size_t) k]; const auto& b = p14->project.stereo.places[(size_t) k];
+            bool eq = a.on == b.on && a.locked == b.locked && std::abs (a.x - b.x) < 1e-4f && std::abs (a.y - b.y) < 1e-4f && std::abs (a.width - b.width) < 1e-4f
+                   && a.travel == b.travel && std::abs (a.bars - b.bars) < 1e-4f && std::abs (a.depth - b.depth) < 1e-4f && std::abs (a.phase - b.phase) < 1e-4f && a.path.size() == b.path.size();
+            for (size_t i = 0; eq && i < a.path.size(); ++i) eq = std::abs (a.path[i] - b.path[i]) < 1e-3f;
+            if (! eq) ++differ;
+        }
+        CHECK (same && differ == 0, "every node's place, path and lock, and the room, come back from a saved state");
+        // a project saved before the Stereoroom opens with nothing on its stage
+        auto xml = juce::AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize());
+        std::function<void (juce::XmlElement&)> strip = [&strip] (juce::XmlElement& e) { e.deleteAllChildElementsWithTagName ("STEREO"); for (auto* c : e.getChildIterator()) strip (*c); };
+        strip (*xml);
+        juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        auto p15 = std::make_unique<NeoBeatProcessor>();
+        p15->project.stereo.places[7].on = true;
+        p15->setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (! p15->project.stereo.anyOn() && p15->project.stereo.places == fresh, "a project saved before the Stereoroom opens with nothing on the stage");
+        // removing Drums 2 takes its lanes off the stage; removing Sampler 2 likewise; Undo brings both back
+        const auto before = p13->project.stereo.places;
+        p13->undoCommit (0);
+        p13->removeDrumsLayer (1);
+        p13->removeSamplerLayer (1);
+        const bool gone = ! p13->project.stereo.places[(size_t) nb::stageNodeOfLane (1, 5)].on && ! p13->project.stereo.places[(size_t) nb::kStageSampler + 1].on
+                          && p13->project.stereo.places[3].on;
+        p13->undo (0);
+        CHECK (gone && p13->project.stereo.places == before, "removing Drums 2 and Sampler 2 takes their places off the stage, the first layer's stay, and Undo brings them back");
+        // everything placed and travelling while it plays, with random MIDI
+        Host h11 (*p14); h11.prepare (48000.0, 512); h11.playing = true;
+        for (int k = 0; k < nb::kStageNodes; ++k)
+        {
+            auto& q = p14->project.stereo.places[(size_t) k];
+            q.on = true; q.locked = k % 11 == 0; q.x = std::sin ((float) k); q.y = (float) (k % 4) / 3.0f; q.width = (float) (k % 5) / 4.0f;
+            q.travel = (nsr::Travel) (k % 5); q.bars = 0.25f + (float) (k % 3); q.depth = 1.0f;
+        }
+        p14->project.stereo.stage.on = true;
+        p14->projectChanged();
+        h11.run (3.0, true);
+        char line[160]; std::snprintf (line, sizeof line, "it plays with every node on the stage and travelling, the room on: every sample finite and under full scale (peak %.2f)", h11.maxAbs);
+        CHECK (! h11.bad, line);
+        // and all off again mid-play: the room's tail rings out, then the stage costs nothing
+        p14->project.stereo.places = fresh; p14->projectChanged();
+        h11.run (4.0, true);
+        CHECK (! h11.bad, "taken off the stage while it plays: it carries on cleanly");
+    }
     tmp.deleteRecursively();
 
     proc2.reset();

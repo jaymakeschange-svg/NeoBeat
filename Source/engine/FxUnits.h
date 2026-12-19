@@ -430,7 +430,7 @@ private:
         u.fed += m; u.untilHit = std::max (0, u.untilHit - m);
         if (upstreamDone) u.finished = true;
         if (outL == nullptr) return;
-        lanes.pick (u.pad, outL, outR);       // the lane's own bus while its transient designer is on
+        lanes.pick (u.pad, u.layer, outL, outR);     // the lane's own bus (transient designer, Stereoroom), or its layer's
         const bool tapped = tap != nullptr && u.pad == tapPad;
         const bool sends = band.to (u.pad);      // after the lane's effects: the effected sound goes through BANDS
         const bool scaled = layers != nullptr && ! layers->unity (u.layer);

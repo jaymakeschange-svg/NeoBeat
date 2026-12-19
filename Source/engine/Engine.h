@@ -24,6 +24,7 @@
 #include "../dsp/Character.h"
 #include "../neobeat/dsp/MaterialSpace.h"
 #include "ModSystem.h"
+#include "Stage.h"
 #include "Rt.h"
 #include "../neobeat/shared/Ceiling.h"
 #include "../dsp/MasterChain.h"
@@ -713,7 +714,7 @@ public:
     void renderAdd (float* left, float* right, int n, const LayerGains& g, int layer) noexcept
     {
         renderVoices (n, nullptr, -1);
-        mixLanes (n);
+        mixLanes (n, &g, layer);
         const bool unity = g.unity (layer);
         for (int i = 0; i < n; ++i)
         {
@@ -787,7 +788,9 @@ public:
                     if (v.pad == tapPad) T += 0.5f * (l + r) * (1.0f - d);   // the tap hears the whole lane
                     l *= d; r *= d;
                 }
-                if (float* bl = laneL[(size_t) v.pad])      // the lane's own bus, for its transient designer
+                float* yl = nullptr; float* yr = nullptr;
+                if (stage.pickLayer (v.mixLayer, yl, yr)) { yl[i] += l; yr[i] += r; }     // a layer on the stage as one node
+                else if (float* bl = laneL[(size_t) v.pad])      // the lane's own bus: transient designer, Stereoroom
                 {
                     bl[i] += l; laneR[(size_t) v.pad][i] += r;
                     laneUsed[(size_t) v.pad] = true;
@@ -818,23 +821,35 @@ public:
     LaneOut laneOut() noexcept
     {
         routeLanes();
-        return { laneL.data(), laneR.data(), laneUsed.data(), kPads };
+        return { laneL.data(), laneR.data(), laneUsed.data(), kPads, stage.layerL, stage.layerR, stage.layerUsed };
     }
 
-    // The lanes whose transient designer is on: each lane's own bus through its own Point, into the mix.
-    // A lane bus that nothing reached this segment is skipped, so a quiet lane costs nothing.
-    void mixLanes (int numSamples) noexcept
+    // The lanes with a bus: each through its transient designer when that is on, then onto the Stereoroom's
+    // stage when the lane is placed there, else into the mix. A lane bus that nothing reached this segment is
+    // skipped, so a quiet lane costs nothing. g/layer: a Drums layer after the first, whose gain is applied
+    // after its mix (renderAdd), so a placed lane takes it here.
+    void mixLanes (int numSamples, const LayerGains* g = nullptr, int layer = -1) noexcept
     {
         for (int p = 0; p < kPads; ++p)
         {
             if (! laneUsed[(size_t) p]) continue;
             float* l = laneMix.data() + (size_t) (2 * p) * kMixBlock;
             float* r = laneMix.data() + (size_t) (2 * p + 1) * kMixBlock;
-            auto& pt = lanePoint[(size_t) p];
-            pt.B = pointAmount (lanes[(size_t) p].transient);
-            float* io[2] = { l, r };
-            pt.processReplacing (io, io, numSamples);
-            for (int i = 0; i < numSamples; ++i) { mixL[(size_t) i] += l[i]; mixR[(size_t) i] += r[i]; }
+            if (lanes[(size_t) p].transientOn)
+            {
+                auto& pt = lanePoint[(size_t) p];
+                pt.B = pointAmount (lanes[(size_t) p].transient);
+                float* io[2] = { l, r };
+                pt.processReplacing (io, io, numSamples);
+            }
+            if (StageStrip* s = stage.on() ? stage.strip (p) : nullptr)
+            {
+                if (g != nullptr && ! g->unity (layer))
+                    for (int i = 0; i < numSamples; ++i) { const float k = g->at (layer, i); l[i] *= k; r[i] *= k; }
+                s->process (l, r, stage.L, stage.R, stage.sendL, stage.sendR, numSamples);
+            }
+            else
+                for (int i = 0; i < numSamples; ++i) { mixL[(size_t) i] += l[i]; mixR[(size_t) i] += r[i]; }
             std::fill (l, l + numSamples, 0.0f);
             std::fill (r, r + numSamples, 0.0f);
             laneUsed[(size_t) p] = false;
@@ -903,6 +918,7 @@ public:
     // starts (Drums unless the caller says otherwise, as a Kit zone of the key map does).
     std::array<float, kNumLayers> layerTarget = LayerGains::ones();
     LayerGains layerGains;
+    StageBus stage;          // the Stereoroom this segment (Workstation::renderSegment): off unless something is placed
     int nextLayer = kLayerDrums;
     void beginLayers (int n) noexcept
     {
@@ -969,7 +985,7 @@ private:
     {
         for (int p = 0; p < kPads; ++p)
         {
-            const bool on = useLanes && lanes[(size_t) p].transientOn && ! laneMix.empty();
+            const bool on = useLanes && (lanes[(size_t) p].transientOn || (stage.on() && stage.strip (p) != nullptr)) && ! laneMix.empty();
             laneL[(size_t) p] = on ? laneMix.data() + (size_t) (2 * p) * kMixBlock : nullptr;
             laneR[(size_t) p] = on ? laneMix.data() + (size_t) (2 * p + 1) * kMixBlock : nullptr;
         }

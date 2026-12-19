@@ -121,6 +121,8 @@ struct LiveState
     ChainSettings chain;                                           // the sound chain
     std::array<LaneTone, kNumPads> lanes {};                       // each lane's own effects, switches and amounts
     std::array<LayerMix, kNumLayers> layerMix {};                  // each layer's level, mute and solo
+    StereoSettings stereo;                                         // the Stereoroom (step 6)
+    bool stereoAny = false;                                        // a node on its stage
 
     const LiveNode* nodeAt (int scene, int pad, int step) const noexcept
     {
@@ -145,6 +147,14 @@ inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
     auto out = std::make_unique<LiveState>();
     LiveState& S = *out;
     S.midi = P.midi; S.song = P.song;
+    S.stereo = P.stereo;
+    S.stereoAny = false;
+    for (int k = 0; k < kStageNodes; ++k)       // a node counts only while its layer is in the preset
+    {
+        auto& pl = S.stereo.places[(size_t) k];
+        if (pl.on && ! layerExists (P, layerOfStageNode (k))) pl.on = false;
+        S.stereoAny = S.stereoAny || pl.on;
+    }
     S.oneShotOn = P.matrix.oneShotOn;
     S.chain = P.chain; S.lanes = P.lanes; S.layerMix = P.layerMix;
     auto latent = [&] (const LiveSpec& s) { if (LiveFx::latencyOf (s) > 0) S.anyLatency = true; };

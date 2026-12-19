@@ -464,6 +464,65 @@ inline void readLevers (const juce::XmlElement& ls, nb::Project& P)
     }
 }
 
+// The Stereoroom (step 6): the room, and each node that is not as a new preset has it. A node is kept by its
+// index (Project.h: Drums layer n's lanes, then Matrixxxer, Layermax and the Samplers), a drawn path as x,y pairs.
+inline void writeStereo (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* st = root.createNewChildElement ("STEREO");
+    const auto& g = P.stereo.stage;
+    st->setAttribute ("room", g.on ? 1 : 0); st->setAttribute ("size", (double) g.size); st->setAttribute ("decay", (double) g.decay);
+    st->setAttribute ("damp", (double) g.damp); st->setAttribute ("level", (double) g.level); st->setAttribute ("monoBelow", (double) g.monoBelowHz);
+    const auto fresh = nb::StereoSettings::defaultPlaces();
+    for (int k = 0; k < nb::kStageNodes; ++k)
+    {
+        const auto& pl = P.stereo.places[(size_t) k];
+        if (pl == fresh[(size_t) k]) continue;
+        auto* e = st->createNewChildElement ("NODE");
+        e->setAttribute ("index", k); e->setAttribute ("on", pl.on ? 1 : 0); e->setAttribute ("locked", pl.locked ? 1 : 0);
+        e->setAttribute ("x", (double) pl.x); e->setAttribute ("y", (double) pl.y); e->setAttribute ("width", (double) pl.width);
+        e->setAttribute ("travel", (int) pl.travel); e->setAttribute ("bars", (double) pl.bars);
+        e->setAttribute ("reach", (double) pl.depth); e->setAttribute ("phase", (double) pl.phase);
+        if (! pl.path.empty())
+        {
+            juce::StringArray pts;
+            for (float v : pl.path) pts.add (juce::String (v, 4));
+            e->setAttribute ("path", pts.joinIntoString (" "));
+        }
+    }
+}
+inline void readStereo (const juce::XmlElement& st, nb::Project& P)
+{
+    auto& g = P.stereo.stage;
+    g.on = st.getIntAttribute ("room", 1) != 0;
+    g.size = juce::jlimit (0.0f, 1.0f, (float) st.getDoubleAttribute ("size", 0.5));
+    g.decay = juce::jlimit (0.0f, 1.0f, (float) st.getDoubleAttribute ("decay", 0.5));
+    g.damp = juce::jlimit (0.0f, 1.0f, (float) st.getDoubleAttribute ("damp", 0.5));
+    g.level = juce::jlimit (0.0f, 1.0f, (float) st.getDoubleAttribute ("level", 0.35));
+    g.monoBelowHz = juce::jlimit (0.0f, 400.0f, (float) st.getDoubleAttribute ("monoBelow", 120.0));
+    P.stereo.places = nb::StereoSettings::defaultPlaces();
+    for (auto* e : st.getChildWithTagNameIterator ("NODE"))
+    {
+        const int k = e->getIntAttribute ("index", -1);
+        if (k < 0 || k >= nb::kStageNodes) continue;
+        auto& pl = P.stereo.places[(size_t) k];
+        pl.on = e->getIntAttribute ("on") != 0; pl.locked = e->getIntAttribute ("locked") != 0;
+        pl.x = juce::jlimit (-1.0f, 1.0f, (float) e->getDoubleAttribute ("x"));
+        pl.y = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("y"));
+        pl.width = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("width", 0.5));
+        pl.travel = (nsr::Travel) juce::jlimit (0, (int) nsr::Travel::Count - 1, e->getIntAttribute ("travel"));
+        pl.bars = juce::jlimit (0.25f, 16.0f, (float) e->getDoubleAttribute ("bars", 4.0));
+        pl.depth = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("reach"));
+        pl.phase = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("phase"));
+        pl.path.clear();
+        const auto pts = juce::StringArray::fromTokens (e->getStringAttribute ("path"), " ", "");
+        for (int i = 0; i + 1 < pts.size() && (int) pl.path.size() < 2 * nb::kPathPoints; i += 2)
+        {
+            pl.path.push_back (juce::jlimit (-1.0f, 1.0f, pts[i].getFloatValue()));
+            pl.path.push_back (juce::jlimit (0.0f, 1.0f, pts[i + 1].getFloatValue()));
+        }
+    }
+}
+
 // The Drums layers after the first and how many Sampler layers there are (step 4). Their scenes are written by
 // the processor beside this (they live in its pattern stores), under each DRUMS element as SCENE children.
 inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
@@ -571,6 +630,7 @@ inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
     writeLayerMix (*root, P);
     writeDrumsLayers (*root, P);
     writeLevers (*root, P);
+    writeStereo (*root, P);
     return root;
 }
 
@@ -624,6 +684,7 @@ inline void readInto (const juce::XmlElement& root, nb::Project& P)
     if (auto* lm = root.getChildByName ("LAYERMIX")) readLayerMix (*lm, P);
     if (auto* ds = root.getChildByName ("DRUMSLAYERS")) readDrumsLayers (*ds, P);
     if (auto* lv = root.getChildByName ("LEVERS")) readLevers (*lv, P);
+    if (auto* st = root.getChildByName ("STEREO")) readStereo (*st, P);
 }
 inline void fromXml (const juce::XmlElement& root, nb::Project& P)
 {

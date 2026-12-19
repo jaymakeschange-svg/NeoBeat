@@ -629,7 +629,7 @@ Shell::Shell (NeoBeatProcessor& p) : ctx (p)
     setLookAndFeel (&look);
     header = makeHeader (ctx); tree = makeLayerPanel (ctx); inspector = makeInspector (ctx); strip = makeKeyStrip (ctx); start = makeStartScreen (ctx);
     rooms[0] = makeKitRoom (ctx); rooms[1] = makeMatrixRoom (ctx); rooms[2] = makeGridRoom (ctx); rooms[3] = makeKeyMapRoom (ctx); rooms[4] = makeJackRoom (ctx);
-    rooms[5] = makeFxRoom (ctx); rooms[6] = makeModRoom (ctx); rooms[7] = makeMixRoom (ctx);
+    rooms[5] = makeFxRoom (ctx); rooms[6] = makeModRoom (ctx); rooms[7] = makeMixRoom (ctx); rooms[8] = makeStereoRoom (ctx);
     fsWindow = makeFrictionWindow (ctx); bdWindow = makeBounceWindow (ctx); bandsWindow = makeBandsWindow (ctx); toneWindow = makeToneWindow (ctx); routeList = makeRouteList (ctx);
     overlays[0] = makeExportPanel (ctx); overlays[1] = makeMidiPanel (ctx); overlays[2] = makeImportPanel (ctx); overlays[3] = makeDefaultPrompt (ctx); overlays[4] = makeNotice (ctx);
     for (auto* c : { header.get(), tree.get(), inspector.get(), strip.get() }) addAndMakeVisible (c);

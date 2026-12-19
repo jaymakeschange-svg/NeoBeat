@@ -65,6 +65,7 @@ set (NEOBEAT_UI_SOURCES
     Source/ui/Windows.cpp
     Source/ui/Panels.cpp
     Source/ui/JackRoom.cpp
+    Source/ui/StereoRoom.cpp
     Source/ui/BandsWindow.cpp
     Source/ui/ToneWindow.cpp
     Source/ui/Frame.cpp

@@ -21,19 +21,20 @@ juce::Colour layerColour (int k)
 // the room a layer opens: Drums (any of them) the sequencer, then Matrixxxer, Layermax, and the key map for a Sampler
 int roomOfLayer (int k) { static const int r[] = { 0, 1, 2, 3 }; return r[juce::jlimit (0, 3, nb::layerKind (k))]; }
 
-namespace
-{
 // The order layers are shown in, everywhere: the plan's (Drums, Layermax, Matrixxxer, Sampler), as on the start
 // screen, with each kind's extra layers after its first. The engine numbers them otherwise (nb::Layer), so cards,
-// the legend and the mix map through this; a layer the preset does not hold is left out (nb::layerExists).
-constexpr int kOrder[nb::kNumLayers] = { nb::kLayerDrums, nb::kLayerDrums2, nb::kLayerDrums3, nb::kLayerDrums4, nb::kLayerGrid, nb::kLayerMatrix,
-                                         nb::kLayerSampler, nb::kLayerSampler2, nb::kLayerSampler3, nb::kLayerSampler4 };
+// the legend, the mix and the Stereoroom map through this; a layer the preset does not hold is left out (nb::layerExists).
 std::vector<int> shownLayers (const nb::Project& P)
 {
+    static constexpr int kOrder[nb::kNumLayers] = { nb::kLayerDrums, nb::kLayerDrums2, nb::kLayerDrums3, nb::kLayerDrums4, nb::kLayerGrid, nb::kLayerMatrix,
+                                                    nb::kLayerSampler, nb::kLayerSampler2, nb::kLayerSampler3, nb::kLayerSampler4 };
     std::vector<int> v;
     for (int k : kOrder) if (nb::layerExists (P, k)) v.push_back (k);
     return v;
 }
+
+namespace
+{
 
 juce::String dbText (float db) { return db <= -59.5f ? juce::String ("off") : (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB"; }
 
@@ -176,8 +177,9 @@ public:
         }
         if (! roomRows.empty())
             paintLabel (g, "ROOMS | THE WHOLE PRESET", { 12, roomRows.front().getY() - 18, 190, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        static const char* roomNames[] = { "KEY MAP", "FX", "MOD", "JACK", "MIX" };
-        static const char* roomLines[] = { "which keys start what", "windows, BANDS and TONE", "LFOs, envelope, random, XY", "IDM Jack and ROLL", "every layer and lane level" };
+        static const char* roomNames[] = { "KEY MAP", "FX", "MOD", "JACK", "MIX", "STEREO" };
+        static const char* roomLines[] = { "which keys start what", "windows, BANDS and TONE", "LFOs, envelope, random, XY", "IDM Jack and ROLL", "every layer and lane level",
+                                           "where each sound stands" };
         for (int i = 0; i < (int) roomRows.size(); ++i)
         {
             const auto r = roomRows[(size_t) i];
@@ -242,7 +244,8 @@ public:
     }
 
 private:
-    static int roomIndex (int i) { static const int r[] = { 3, 5, 6, 4, 7 }; return r[i]; }
+    static constexpr int kRooms = 6;      // Key Map, FX, Mod, Jack, Mix and the Stereoroom (step 6)
+    static int roomIndex (int i) { static const int r[] = { 3, 5, 6, 4, 7, 8 }; return r[i]; }
     bool anySolo() const { for (const auto& m : ctx.P().layerMix) if (m.solo) return true; return false; }
     void open (int k)
     {
@@ -310,7 +313,7 @@ private:
         shown = shownLayers (ctx.P());
         for (auto& c : cards) c = {};
         laneRows.clear(); roomRows.clear(); addRow = {};
-        const int roomsTop = getHeight() - 5 * 23 - 8;
+        const int roomsTop = getHeight() - kRooms * 23 - 8;
         const int avail = roomsTop - 20 - 24 - 30;                    // above the rooms' heading, below LAYERS, less + LAYER
         const int lanesH = nb::kNumPads * 14 + 4;
         const bool drumsOpen = nb::drumsIndex (ctx.layer) >= 0;
@@ -334,7 +337,7 @@ private:
         add.setBounds (addRow);
         add.setEnabled ((int) ctx.P().drums.size() < nb::kMaxDrums - 1 || ctx.P().samplers < nb::kMaxSamplers);
         y = std::max (y + 46, roomsTop);
-        for (int i = 0; i < 5; ++i) roomRows.push_back ({ 8, y + i * 23, w, 22 });
+        for (int i = 0; i < kRooms; ++i) roomRows.push_back ({ 8, y + i * 23, w, 22 });
     }
 
     Ctx& ctx;

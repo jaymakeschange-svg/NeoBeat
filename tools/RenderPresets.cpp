@@ -297,6 +297,25 @@ int bench()
     std::vector<double> four;
     for (int base : { 0, 40, 80, 120 }) four.push_back (std::max (0.0, benchRun ({ fourDrums (base), {}, base }, 4.0) - idle));
     stats (four, "Four Drums layers together (four mixes):");
+    // the Stereoroom (step 6): the same four, every lane of every layer on the stage and travelling, the room on
+    auto staged = [&] (int base)
+    {
+        return [base, &fourDrums] (NeoBeatProcessor& p)
+        {
+            fourDrums (base) (p);
+            for (int k = 0; k < nb::kStageLanes; ++k)
+            {
+                auto& q = p.project.stereo.places[(size_t) k];
+                q.on = true; q.locked = false; q.x = -0.8f + 1.6f * (float) (k % 16) / 15.0f; q.y = (float) (k % 4) / 3.0f;
+                q.travel = (nsr::Travel) (1 + k % 4); q.depth = 0.5f; q.bars = 1.0f + (float) (k % 3);
+            }
+            p.project.stereo.stage.on = true;
+            p.projectChanged();
+        };
+    };
+    std::vector<double> stagedCost;
+    for (int base : { 0, 40, 80, 120 }) stagedCost.push_back (std::max (0.0, benchRun ({ staged (base), {}, base }, 4.0) - idle));
+    stats (stagedCost, "The same four, all 64 lanes on the Stereoroom's stage and travelling, the room on:");
     tmp.deleteFile();
     std::printf ("\nAt the busiest Drums layer (%.2f%%), one core holds %d of them on top of idle; half a core, %d.\n",
                  drumsMax, (int) ((100.0 - idle) / std::max (0.01, drumsMax)), (int) ((50.0 - idle) / std::max (0.01, drumsMax)));

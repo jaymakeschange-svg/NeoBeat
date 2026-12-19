@@ -900,6 +900,189 @@ int main (int argc, char** argv)
                fmt ("a lever put on Drums 2's lanes moves only them: Drums 2 %+.1f dB, the first layer unchanged", db (rmsOf (c2Down)) - db (rmsOf (cMid))));
     }
 
+    // ------------------------------------------------------------------------------------------------
+    std::printf ("9. the Stereoroom (step 6)\n");
+    {
+        auto w0 = std::make_unique<Workstation>(); w0->prepare (SR, BLOCK);
+        RenderInputs base = baseInputs (*w0, 0);
+        w0.reset();
+        base.project.chain = neutralChain();
+        // lane 1 holding one long tone, hit once; nothing else plays. Stereo: the right a quarter-cycle late,
+        // so there is side content for width to work on. 300 Hz: a 10 ms window holds whole cycles
+        auto tone = std::make_shared<SampleData>(); tone->sampleRate = (float) SR;
+        for (int i = 0; i < (int) (2.5 * SR); ++i)
+        {
+            const float fade = (float) std::min ({ 1.0, i / (0.01 * SR), ((int) (2.5 * SR) - 1 - i) / (0.01 * SR) });
+            tone->left.push_back (0.25f * fade * (float) std::sin (2.0 * kPiT * 300.0 * i / SR));
+            tone->right.push_back (0.25f * fade * (float) std::cos (2.0 * kPiT * 300.0 * i / SR));
+        }
+        RenderInputs one = base;
+        one.pads[0] = sampleLane (tone);
+        for (auto& sc : one.scenes) { sc = Pattern(); sc.length = 16; }
+        one.scenes[0].steps[0][0].vel = 100;
+        one.project.stereo.stage.on = false; one.project.stereo.stage.monoBelowHz = 0.0f;     // the room and the net off unless a check wants them
+        auto run = [&] (const RenderInputs& in, double secs = 2.0) { return playFresh (in, secs); };
+        auto bright = [] (const Out& o)
+        {
+            double hi = 0.0, all = 0.0, lp = 0.0;
+            for (float x : o.l) { lp += 0.25 * ((double) x - lp); const double h = x - lp; hi += h * h; all += (double) x * x; }
+            return 10.0 * std::log10 (std::max (1.0e-30, hi) / std::max (1.0e-30, all));
+        };
+        auto place = [] (RenderInputs& in, int node) -> StagePlace& { auto& p = in.project.stereo.places[(size_t) node]; p.on = true; p.locked = false; return p; };
+        const Out dry = run (one);
+        // windows of 10 ms over the tone's middle: power and balance
+        auto windows = [] (const Out& o, const Out& ref, double& worstPower, double& balLo, double& balHi)
+        {
+            worstPower = 0.0; balLo = 1.0e9; balHi = -1.0e9;
+            for (int a = (int) (0.1 * SR); a + 480 < (int) (1.9 * SR); a += 480)
+            {
+                double l = 0, r = 0, lr = 0, rr = 0;
+                for (int i = a; i < a + 480; ++i) { l += o.l[(size_t) i] * o.l[(size_t) i]; r += o.r[(size_t) i] * o.r[(size_t) i]; lr += ref.l[(size_t) i] * ref.l[(size_t) i]; rr += ref.r[(size_t) i] * ref.r[(size_t) i]; }
+                worstPower = std::max (worstPower, std::fabs (10.0 * std::log10 ((l + r) / (lr + rr))));
+                const double b = 10.0 * std::log10 ((l + 1e-30) / (r + 1e-30));
+                balLo = std::min (balLo, b); balHi = std::max (balHi, b);
+            }
+        };
+        // nothing placed: the stage is not there at all
+        {
+            RenderInputs in = one; in.project.stereo.stage.on = true; in.project.stereo.stage.monoBelowHz = 120.0f;
+            CHECK (residualDb (run (in), dry) < -300.0, "with nothing on the stage, the room and Mono below change nothing");
+        }
+        // put on the stage and left where it lands: untouched
+        {
+            RenderInputs in = one; place (in, stageNodeOfLane (0, 0));
+            const double r = residualDb (run (in), dry);
+            CHECK (r < -120.0, fmt ("lane 1 put on the stage and left at the front, in the middle, as wide as recorded: the same sound (%.0f dB)", r));
+        }
+        // hard left, and travelling: the power stays where it was
+        {
+            RenderInputs in = one; place (in, stageNodeOfLane (0, 0)).x = -1.0f;
+            const Out left = run (in);
+            double lp = 0, rp = 0; for (size_t i = 0; i < left.l.size(); ++i) { lp += left.l[i] * left.l[i]; rp += left.r[i] * left.r[i]; }
+            double wp, b0, b1; windows (left, dry, wp, b0, b1);
+            CHECK (10.0 * std::log10 (lp / std::max (rp, 1e-30)) > 60.0 && wp < 0.05, fmt ("hard left: the right is %.0f dB down and the power is within %.2f dB of where it was", 10.0 * std::log10 (lp / std::max (rp, 1e-30)), wp));
+            RenderInputs tv = one; auto& p = place (tv, stageNodeOfLane (0, 0));
+            p.travel = nsr::Travel::Sway; p.bars = 0.25f; p.depth = 1.0f;        // ear to ear once a beat
+            const Out sway = run (tv);
+            windows (sway, dry, wp, b0, b1);
+            CHECK (b1 - b0 > 30.0 && wp < 0.25, fmt ("swaying ear to ear once a beat: the balance moves %.0f dB and the power stays within %.2f dB", b1 - b0, wp));
+            RenderInputs dw = one; auto& q = place (dw, stageNodeOfLane (0, 0));
+            q.bars = 0.5f; q.path = { -1.0f, 0.0f, 1.0f, 0.0f };      // a drawn path: left to right and back, once in two beats
+            const Out drawn = run (dw);
+            auto bal = [&] (const Out& o, double t) { double l = 0, r = 0; const int a = (int) (t * SR); for (int i = a; i < a + 480; ++i) { l += o.l[(size_t) i] * o.l[(size_t) i]; r += o.r[(size_t) i] * o.r[(size_t) i]; } return 10.0 * std::log10 (l / r); };
+            CHECK (bal (drawn, 0.01) > 20.0 && bal (drawn, 0.49) < -20.0 && bal (drawn, 0.99) > 20.0,
+                   fmt ("a drawn path left to right and back in two beats: %.0f dB at the start, %.0f dB halfway, %.0f dB at the end", bal (drawn, 0.01), bal (drawn, 0.49), bal (drawn, 0.99)));
+        }
+        // width is mid/side: a mono listener hears the same; locked is mono
+        {
+            RenderInputs in = one; place (in, stageNodeOfLane (0, 0)).width = 1.0f;
+            const Out wide = run (in);
+            Out monoW = wide, monoD = dry;
+            for (size_t i = 0; i < wide.l.size(); ++i) { monoW.l[i] = monoW.r[i] = 0.5f * (wide.l[i] + wide.r[i]); monoD.l[i] = monoD.r[i] = 0.5f * (dry.l[i] + dry.r[i]); }
+            double sw = 0, sd = 0; for (size_t i = 0; i < wide.l.size(); ++i) { sw += std::pow (wide.l[i] - wide.r[i], 2.0); sd += std::pow (dry.l[i] - dry.r[i], 2.0); }
+            CHECK (residualDb (monoW, monoD) < -100.0 && 10.0 * std::log10 (sw / sd) > 5.0,
+                   fmt ("as wide as it goes: the side %.1f dB up, the mono sum the same (%.0f dB)", 10.0 * std::log10 (sw / sd), residualDb (monoW, monoD)));
+            RenderInputs lk = one; auto& p = place (lk, stageNodeOfLane (0, 0)); p.locked = true; p.x = -0.8f; p.travel = nsr::Travel::Circle; p.depth = 1.0f;
+            const Out locked = run (lk);
+            double diff = 0; for (size_t i = 0; i < locked.l.size(); ++i) diff = std::max (diff, (double) std::fabs (locked.l[i] - locked.r[i]));
+            CHECK (diff < 1.0e-6 && rmsOf (locked) > 0.5 * rmsOf (dry), "locked: in the middle and mono, its place and path ignored");
+        }
+        // far away: duller, quieter only a little, and the room heard around it. A 40 ms burst of noise on lane 2,
+        // hit once with the room on: its top end while it sounds, and what comes back after it has stopped
+        {
+            auto burst = std::make_shared<SampleData>(); burst->sampleRate = (float) SR;
+            uint32_t seed = 12345u;
+            for (int i = 0; i < (int) (0.04 * SR); ++i)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                const float v = 0.3f * ((float) (seed >> 8) / 8388608.0f - 1.0f) * (float) std::min (1.0, ((int) (0.04 * SR) - i) / (0.005 * SR));
+                burst->left.push_back (v); burst->right.push_back (v);
+            }
+            RenderInputs near_ = one; near_.pads[1] = sampleLane (burst); near_.scenes[0].steps[0][0].vel = 0; near_.scenes[0].steps[1][0].vel = 100;
+            near_.project.stereo.stage.on = true;
+            place (near_, stageNodeOfLane (0, 1));
+            RenderInputs far_ = near_; far_.project.stereo.places[(size_t) stageNodeOfLane (0, 1)].y = 1.0f;
+            const Out n = run (near_, 1.2), f = run (far_, 1.2);
+            auto part = [] (const Out& o, double a, double b) { Out p; p.l.assign (o.l.begin() + (long) (a * SR), o.l.begin() + (long) (b * SR)); p.r.assign (o.r.begin() + (long) (a * SR), o.r.begin() + (long) (b * SR)); return p; };
+            const Out nb0 = part (n, 0.0, 0.04), fb0 = part (f, 0.0, 0.04);
+            const double hi = bright (fb0) - bright (nb0), lv = db (rmsOf (fb0)) - db (rmsOf (nb0));
+            const double tail = db (rmsOf (part (f, 0.1, 1.0))) - db (rmsOf (part (n, 0.1, 1.0)));
+            (void) lv;
+            CHECK (hi < -1.0 && tail > 10.0, fmt ("a burst of noise at the back of the stage: high share %+.1f dB, and %+.1f dB more room after it", hi, tail));
+            // the level only a few decibels lower: the 300 Hz tone, below where the back of the stage dulls. The law
+            // gives -4.2 dB of level and narrows the side to 55% (far things arrive from one direction); this tone is
+            // half side, so -6.1 dB in all
+            RenderInputs tb = one; place (tb, stageNodeOfLane (0, 0)).y = 1.0f;
+            const double dl = db (rmsOf (run (tb))) - db (rmsOf (dry));
+            CHECK (dl < -5.5 && dl > -6.7, fmt ("a tone that is half side, at the back of the stage, the room off: %.1f dB (-4.2 dB level, the side narrowed)", dl));
+        }
+        // Mono below: the stage's low side goes to the middle; above it nothing changes
+        {
+            auto low = std::make_shared<SampleData>(); low->sampleRate = (float) SR;
+            for (int i = 0; i < (int) (2.5 * SR); ++i)
+            {
+                const float fade = (float) std::min ({ 1.0, i / (0.01 * SR), ((int) (2.5 * SR) - 1 - i) / (0.01 * SR) });
+                const float v = 0.25f * fade * (float) std::sin (2.0 * kPiT * 30.0 * i / SR);
+                low->left.push_back (v); low->right.push_back (-v);        // all side
+            }
+            RenderInputs in = one; in.pads[0] = sampleLane (low); place (in, stageNodeOfLane (0, 0));
+            const Out off = run (in);
+            in.project.stereo.stage.monoBelowHz = 120.0f;
+            const Out on = run (in);
+            const auto side = [] (const Out& o) { double e = 0; for (size_t i = (size_t) (0.2 * SR); i < (size_t) (1.8 * SR); ++i) e += std::pow (o.l[i] - o.r[i], 2.0); return e; };
+            CHECK (10.0 * std::log10 (side (on) / side (off)) < -10.0, fmt ("Mono below 120 Hz: a 30 Hz tone that is all side loses %.0f dB of it", -10.0 * std::log10 (side (on) / side (off))));
+        }
+        // the other layers: a lane of Drums 2, and a Sampler, each placed hard left
+        {
+            RenderInputs in = one; in.project.layerMix[kLayerDrums].mute = true;
+            place (in, stageNodeOfLane (1, 0)).x = -1.0f;      // (a kick lane starts locked: unlocked here)
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            w->ensureCopy (0);
+            auto d = std::make_unique<DrumsLiveState>();
+            d->copies[0].on = true; d->copies[0].pads = in.pads; d->copies[0].lanes = in.project.lanes;
+            for (int sc = 0; sc < kNumScenes; ++sc) w->setCopyScene (0, sc, in.scenes[(size_t) sc]);
+            w->publishDrums (std::move (d));
+            in.project.drums.resize (1);
+            w->publishLive (buildLiveState (in.project));
+            const Out o = play (*w, in, 1.0);
+            double l = 0, r = 0; for (size_t i = 0; i < o.l.size(); ++i) { l += o.l[i] * o.l[i]; r += o.r[i] * o.r[i]; }
+            CHECK (l > 1e-6 && 10.0 * std::log10 (l / std::max (r, 1e-30)) > 60.0, fmt ("Drums 2's lane 1 hard left: the right %.0f dB down", 10.0 * std::log10 (l / std::max (r, 1e-30))));
+            RenderInputs sp = base; sp.project.layerMix[kLayerDrums].mute = true; sp.project.stereo.stage.on = false; sp.project.stereo.stage.monoBelowHz = 0.0f;
+            sp.files["stage-test-tone.wav"] = sineSample (1000.0, 48000.0, 1.5f, 0.2f);
+            nb::Zone z; z.name = "tone"; z.src = nb::ZoneSource::Sample; z.file = "stage-test-tone.wav"; z.loKey = 90; z.hiKey = 96; z.root = 90;
+            sp.project.keymap.zones.push_back (z);
+            sp.project.stereo.places[(size_t) kStageSampler].on = true; sp.project.stereo.places[(size_t) kStageSampler].x = -1.0f;
+            auto w2 = std::make_unique<Workstation>(); w2->prepare (SR, BLOCK);
+            load (*w2, sp);
+            w2->auditionNote (90, 0.9f);
+            const Out so = play (*w2, sp, 1.0);
+            const double sl = toneDb (so.l, 4096, 40000, 1000.0, SR), sr = toneDb (so.r, 4096, 40000, 1000.0, SR);
+            CHECK (sl > -40.0 && sl - sr > 60.0, fmt ("the Sampler hard left: its tone %.0f dB on the left, %.0f dB lower on the right", sl, sl - sr));
+            // Mono below's crossover is the shared engine's single pole, so it reaches up into the mids a little:
+            // measured here so it is known
+            sp.project.stereo.stage.monoBelowHz = 120.0f;
+            auto w3 = std::make_unique<Workstation>(); w3->prepare (SR, BLOCK);
+            load (*w3, sp); w3->auditionNote (90, 0.9f);
+            const Out so2 = play (*w3, sp, 1.0);
+            const double sl2 = toneDb (so2.l, 4096, 40000, 1000.0, SR), sr2 = toneDb (so2.r, 4096, 40000, 1000.0, SR);
+            CHECK (sl2 - sr2 > 20.0, fmt ("with Mono below at 120 Hz, the same 1 kHz tone is still %.0f dB louder on the left than on the right", sl2 - sr2));
+        }
+        // everything on the stage and travelling, the room on: it plays, every sample finite
+        {
+            RenderInputs in = base; in.project.stereo.stage.on = true;
+            for (int k = 0; k < kStageNodes; ++k)
+            {
+                auto& p = in.project.stereo.places[(size_t) k];
+                p.on = true; p.x = -0.9f + 1.8f * (float) (k % 7) / 6.0f; p.y = (float) (k % 5) / 4.0f; p.width = (float) (k % 3) / 2.0f;
+                p.travel = (nsr::Travel) (k % (int) nsr::Travel::Count); p.bars = 0.25f + (float) (k % 4); p.depth = 0.8f; p.phase = (float) (k % 9) / 9.0f;
+            }
+            const Out o = run (in, 3.0);
+            bool fin = true; for (size_t i = 0; i < o.l.size(); ++i) fin = fin && std::isfinite (o.l[i]) && std::isfinite (o.r[i]);
+            CHECK (fin && peakOf (o) < 1.0 && rmsOf (o) > 1e-4, fmt ("all 70 nodes placed and travelling, the room on: it plays (peak %.2f), every sample finite", peakOf (o)));
+        }
+    }
+
     const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
     if (failures == 0) std::printf ("PASS: 0 failure(s), %.1f s\n", secs);
     else std::printf ("FAIL: %d failure(s)\n", failures);

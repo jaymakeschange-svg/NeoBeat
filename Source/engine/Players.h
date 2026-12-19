@@ -67,7 +67,7 @@ public:
     {
         if (! active) return;
         const bool scaled = layers != nullptr && ! layers->unity (layer);
-        lanes.pick (pad, outL, outR);           // the lane's own bus while its transient designer is on
+        lanes.pick (pad, layer, outL, outR);    // the lane's own bus (transient designer, Stereoroom), or its layer's
         const bool sends = band.to (pad);
         for (int i = 0; i < n; ++i)
         {

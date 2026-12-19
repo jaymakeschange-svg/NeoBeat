@@ -15,6 +15,7 @@
 #include "Rt.h"
 #include "../neobeat/engine/Sequencer.h"
 #include "../dsp/ChainSettings.h"
+#include "../neobeat/shared/StereoRoom.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -432,6 +433,76 @@ struct DrumsCopy
     int mode = 0;                                  // 0 Host (with the transport), 1 Key (held keys from C3), 2 Pads
 };
 
+// ------------------------------------------------------------------ the Stereoroom (step 6)
+// One stage for the whole preset: every lane of every Drums layer stands somewhere on it, and each other layer
+// (Matrixxxer, Layermax, each Sampler) as one. A node that is off goes out untouched, so a preset that never
+// opens the room sounds exactly as before. The law (equal power, mid/side width, distance as room and dullness,
+// the lock) is the shared engine's (Source/neobeat/shared/StereoRoom.h); NeoBeat adds a path you draw.
+constexpr int kStageLanes = kMaxDrums * kNumPads;                    // 64: the lanes of up to four Drums layers
+constexpr int kStageMatrix = kStageLanes, kStageGrid = kStageLanes + 1, kStageSampler = kStageLanes + 2;
+constexpr int kStageNodes = kStageSampler + kMaxSamplers;            // 70
+constexpr int kPathPoints = 32;                                      // a drawn path, spread evenly along its length
+inline int stageNodeOfLane (int drums, int lane) noexcept { return drums * kNumPads + lane; }
+// the node a layer is placed as; -1 for a Drums layer, whose lanes are its nodes
+inline int stageNodeOfLayer (int layer) noexcept
+{
+    if (layer == kLayerMatrix) return kStageMatrix;
+    if (layer == kLayerGrid) return kStageGrid;
+    if (const int s = samplerIndex (layer); s >= 0) return kStageSampler + s;
+    return -1;
+}
+inline int layerOfStageNode (int node) noexcept
+{
+    if (node >= 0 && node < kStageLanes) return drumsLayer (node / kNumPads);
+    if (node == kStageMatrix) return kLayerMatrix;
+    if (node == kStageGrid) return kLayerGrid;
+    if (node >= kStageSampler && node < kStageNodes) return samplerLayer (node - kStageSampler);
+    return -1;
+}
+struct StagePlace : nsr::Place
+{
+    // A path drawn on the stage, gone round once a lap (`bars`), starting `phase` of the way in: x,y pairs.
+    // Used instead of `travel` while it has points; a lock still wins.
+    std::vector<float> path;
+    // as wide as it was recorded until told otherwise, so a node put on the stage and left where it lands is untouched
+    StagePlace() noexcept { width = 0.5f; }
+    bool drawn() const noexcept { return path.size() >= 4; }
+    bool travels() const noexcept { return on && ! locked && (drawn() || moves()); }
+    bool operator== (const StagePlace& o) const noexcept { return static_cast<const nsr::Place&> (*this) == o && path == o.path; }
+};
+struct StereoSettings
+{
+    // The shared room around the placed nodes, and Mono below. Its room starts on: with nothing placed nothing
+    // reaches it, so this changes no preset, and a node moved back is then heard further away at once.
+    nsr::Stage stage = [] { nsr::Stage s; s.on = true; return s; }();
+    std::array<StagePlace, kStageNodes> places = defaultPlaces();
+    // The kick of every Drums layer starts locked (centred, mono, still) for when it is put on the stage:
+    // a wandering low end costs a mix its weight.
+    static std::array<StagePlace, kStageNodes> defaultPlaces()
+    {
+        std::array<StagePlace, kStageNodes> a {};
+        for (int d = 0; d < kMaxDrums; ++d) a[(size_t) stageNodeOfLane (d, 0)].locked = true;
+        return a;
+    }
+    bool anyOn() const noexcept { for (const auto& p : places) if (p.on) return true; return false; }
+    bool operator== (const StereoSettings& o) const noexcept { return stage == o.stage && places == o.places; }
+};
+
+// Where a node stands at `beats` (the song position): its drawn path, its travel, or where it was put.
+inline void stagePlaceAt (const StagePlace& p, double beats, float& x, float& y) noexcept
+{
+    if (p.locked || ! p.drawn()) { nsr::placeAt (p, beats, x, y); return; }
+    const double lap = std::max (0.25, (double) p.bars) * 4.0;
+    double t = beats / lap + (double) p.phase;
+    t -= std::floor (t);
+    const int n = (int) p.path.size() / 2;
+    const double f = t * n;
+    const int a = std::min (n - 1, (int) f), b = (a + 1) % n;            // a closed loop: the last point leads back to the first
+    const float w = (float) (f - a);
+    x = p.path[(size_t) (2 * a)] + w * (p.path[(size_t) (2 * b)] - p.path[(size_t) (2 * a)]);
+    y = p.path[(size_t) (2 * a + 1)] + w * (p.path[(size_t) (2 * b + 1)] - p.path[(size_t) (2 * a + 1)]);
+}
+
 struct Project
 {
     SongSettings song;        // the chain of scenes
@@ -449,6 +520,7 @@ struct Project
     std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
     std::vector<DrumsCopy> drums;                       // the Drums layers after the first: 0 to 3 (step 4)
     std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
+    StereoSettings stereo;                              // the Stereoroom (step 6)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)
 };
 // Whether a preset holds this layer: the first of each kind always; Drums 2-4 and Sampler 2-4 once added.

@@ -145,6 +145,33 @@ int main (int argc, char** argv)
         { "44_lever_drums2", [&] {
             ctx.modLever = -1; ctx.litLever = 0;
             ctx.drums = 1; ctx.layer = nb::kLayerDrums2; ctx.room = 0; ctx.select ({ ui::Sel::Pad, 0 }, 0); } },
+        // step 6: the Stereoroom. The first Drums layer's lanes spread, the snare on a drawn path, a hat swaying, the
+        // Sampler at the back left; lane 3 (the snare) chosen
+        { "45_stereoroom", [&] {
+            ctx.litLever = -1;
+            auto& pl = P.stereo.places;
+            for (int lane = 0; lane < 16; ++lane)
+            {
+                auto& q = pl[(size_t) nb::stageNodeOfLane (0, lane)];
+                q.on = true;
+                if (q.locked) continue;
+                q.x = -0.8f + 1.6f * ((lane * 7) % 16) / 15.0f; q.y = 0.1f + 0.3f * lane / 15.0f;
+            }
+            auto& snare = pl[(size_t) nb::stageNodeOfLane (0, 2)];
+            snare.bars = 2.0f; snare.path.clear();
+            for (int i = 0; i < nb::kPathPoints; ++i)
+            {
+                const float t = 6.2831853f * i / nb::kPathPoints;
+                snare.path.push_back (0.6f * std::sin (t)); snare.path.push_back (0.35f + 0.25f * std::sin (2.0f * t));
+            }
+            auto& hat = pl[(size_t) nb::stageNodeOfLane (0, 6)];
+            hat.travel = nsr::Travel::Sway; hat.depth = 0.6f; hat.bars = 1.0f;
+            auto& smp = pl[(size_t) nb::kStageSampler];
+            smp.on = true; smp.x = -0.6f; smp.y = 0.8f; smp.width = 0.9f;
+            proc->projectChanged();
+            ctx.stereoSel = nb::stageNodeOfLane (0, 2);
+            ctx.layer = -1; ctx.room = 8; ctx.select ({ ui::Sel::Pad, 2 }, 0);
+        } },
     };
     for (auto& s : shots)
     {

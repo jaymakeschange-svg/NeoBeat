@@ -83,6 +83,14 @@ public:
         bandsFx.prepare (sr, kSegment);
         for (auto* v : { &bandBusL, &bandBusR, &bandWetL, &bandWetR }) v->assign ((size_t) kSegment, 0.0f);
         bandsOn = false; bandsQuiet = 0;
+        // the Stereoroom: a stage, a send to its room, and a bus for each layer placed as one node
+        for (auto* v : { &stageL, &stageR, &stageSendL, &stageSendR }) v->assign ((size_t) kSegment, 0.0f);
+        layerBus.assign ((size_t) (2 * kNumLayers * kSegment), 0.0f);
+        layerBusL.fill (nullptr); layerBusR.fill (nullptr); layerBusUsed.fill (false);
+        for (auto& s : stageStrips) s.prepare (sr);
+        stageRoom.prepare (sr); stageRoom.set (stageSet.size, stageSeconds (stageSet), stageDampHz (stageSet));
+        stageMono.prepare (sr);
+        stageTail = 0; stageHold = 0.0;
         heldKeys = 0; internalPpq = 0.0; keyPpq = 0.0;
         haveLayerState = false;
         for (auto& o : pendingOffs) o = {};
@@ -256,6 +264,7 @@ public:
         const double ppqPerSample = bpm / 60.0 / sr;
         const double ppq1 = ppq0 + ppqPerSample * n;
         playing = seqOn; blockPpq = ppq0;
+        beginStage (tr, bp, ppqPerSample, n);
         liveMod.levers = bp.levers;                         // Ableton's Lever 1-8, this block
         computeFrame (frame, liveMod, ppq0, bpm);
         // the levers on the swing (step 5): a quarter of the swing's range at full depth
@@ -520,6 +529,7 @@ public:
     std::atomic<float> bandsAll { 0.0f };
     std::atomic<bool> bandsRunning { false };          // for the window: is the bank processing
     std::atomic<double> bandsBeat { 0.0 };             // for the window: where the bands' travel is
+    std::atomic<double> stageBeat { 0.0 };     // where the Stereoroom's travelling nodes are in the song, for the room to draw them
 
     // UI feedback
     std::atomic<int> playStep { -1 }, gridCol { -1 }, playScene { 0 }, queuedScene { -1 }, playLink { -1 };
@@ -586,6 +596,7 @@ private:
             const int m = std::min (len, kSegment);
             std::fill (scratchL.begin(), scratchL.begin() + m, 0.0f);
             std::fill (scratchR.begin(), scratchR.begin() + m, 0.0f);
+            aimStage (start, m);
             if (bandsOn)
             {
                 std::fill (bandBusL.begin(), bandBusL.begin() + m, 0.0f);
@@ -598,14 +609,19 @@ private:
             std::fill (markL.begin(), markL.begin() + m, 0.0f);
             std::fill (markR.begin(), markR.begin() + m, 0.0f);
             marks->render (markL.data(), markR.data(), m);
+            const bool matrixPlaced = stageNow && layerBusL[(size_t) kLayerMatrix] != nullptr;
+            float* mL = matrixPlaced ? layerBusL[(size_t) kLayerMatrix] : scratchL.data();
+            float* mR = matrixPlaced ? layerBusR[(size_t) kLayerMatrix] : scratchR.data();
             for (int i = 0; i < m; ++i)
             {
                 const float g = engine->layerGains.at (kLayerMatrix, i);
-                scratchL[(size_t) i] += markL[(size_t) i] * g; scratchR[(size_t) i] += markR[(size_t) i] * g;
+                mL[(size_t) i] += markL[(size_t) i] * g; mR[(size_t) i] += markR[(size_t) i] * g;
             }
+            if (matrixPlaced) layerBusUsed[(size_t) kLayerMatrix] = true;
             units->begin (*engine, m);
             engine->renderVoices (m, tapBuf.data() + start, tapPad);
             units->render (*engine, scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad);
+            if (stageNow) stageLayers (m);
             // the other Drums layers, at their layers' gains; a layer just removed lets its last hits ring out
             for (int c = 0; c < kMaxDrums - 1; ++c)
             {
@@ -615,9 +631,95 @@ private:
                     e.renderAdd (scratchL.data(), scratchR.data(), m, engine->layerGains, drumsLayer (c + 1));
             }
             if (bandsOn) renderBands (start, m);
+            if (stageNow) finishStage (m);
             engine->finishMix (L + start, R + start, m, scratchL.data(), scratchR.data());
             start += m; len -= m;
         }
+    }
+
+    // ---------------------------------------------------------------- the Stereoroom (step 6)
+    // Per block: whether anything is on the stage (or the room still rings), where the song is, and the room's
+    // settings. With nothing placed the stage is left out entirely, so a preset that never opens the room plays
+    // exactly as before.
+    void beginStage (const Transport& tr, const BlockParams& bp, double ppqPerSample, int n) noexcept
+    {
+        const StereoSettings* st = live != nullptr ? &live->stereo : nullptr;
+        stageAny = st != nullptr && live->stereoAny;
+        // a travelling node keeps time with the song: Ableton's, or NeoBeat's own while it runs; stopped, it holds still
+        stagePps = tr.hostPlaying || bp.run ? ppqPerSample : 0.0;
+        stageBeats0 = tr.hostPlaying ? tr.hostPpq : (bp.run ? runPpq : stageHold);
+        stageHold = stageBeats0 + stagePps * n;
+        stageBeat.store (stageBeats0, std::memory_order_relaxed);
+        if (st != nullptr && ! (st->stage == stageSet))
+        {
+            stageSet = st->stage;
+            stageRoom.set (stageSet.size, stageSeconds (stageSet), stageDampHz (stageSet));
+        }
+        if (stageAny) stageTail = (int) ((stageSeconds (stageSet) + 0.5f) * sr);     // after the last node leaves, until the room has died
+        stageNow = stageAny || stageTail > 0;
+        if (! stageNow) { engine->stage = {}; for (auto& c : copies) c.engine->stage = {}; }
+    }
+
+    // Per segment: where each placed node should be when the segment ends, and which buses exist.
+    void aimStage (int start, int m) noexcept
+    {
+        if (! stageNow) return;
+        for (auto* v : { &stageL, &stageR, &stageSendL, &stageSendR }) std::fill (v->begin(), v->begin() + m, 0.0f);
+        layerBusL.fill (nullptr); layerBusR.fill (nullptr);
+        for (auto& lanes : laneStrips) lanes.fill (nullptr);
+        const double beats = stageBeats0 + (start + m) * stagePps;
+        if (stageAny)
+            for (int k = 0; k < kStageNodes; ++k)
+            {
+                const auto& pl = live->stereo.places[(size_t) k];
+                auto& strip = stageStrips[(size_t) k];
+                if (! pl.on) { strip.unprime(); continue; }
+                float x = 0.0f, y = 0.0f;
+                stagePlaceAt (pl, beats, x, y);
+                strip.aim (nsr::placementFor (x, y, pl.width, pl.locked), m);
+                if (k < kStageLanes) laneStrips[(size_t) (k / kNumPads)][(size_t) (k % kNumPads)] = &strip;
+                else if (const int layer = layerOfStageNode (k); layer >= 0)
+                {
+                    layerBusL[(size_t) layer] = layerBus.data() + (size_t) (2 * layer) * kSegment;
+                    layerBusR[(size_t) layer] = layerBus.data() + (size_t) (2 * layer + 1) * kSegment;
+                }
+            }
+        engine->stage = { stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), laneStrips[0].data(),
+                          layerBusL.data(), layerBusR.data(), layerBusUsed.data() };
+        for (int c = 0; c < kMaxDrums - 1; ++c)
+            copies[(size_t) c].engine->stage = { stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), laneStrips[(size_t) (c + 1)].data(),
+                                                 nullptr, nullptr, nullptr };
+    }
+
+    // The layers placed as one node: what their players, units and voices wrote this segment, onto the stage.
+    void stageLayers (int m) noexcept
+    {
+        for (int layer = 0; layer < kNumLayers; ++layer)
+        {
+            if (layerBusL[(size_t) layer] == nullptr || ! layerBusUsed[(size_t) layer]) continue;
+            float* l = layerBusL[(size_t) layer]; float* r = layerBusR[(size_t) layer];
+            stageStrips[(size_t) stageNodeOfLayer (layer)].process (l, r, stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), m);
+            std::fill (l, l + m, 0.0f); std::fill (r, r + m, 0.0f);
+            layerBusUsed[(size_t) layer] = false;
+        }
+    }
+
+    // The first Drums layer's placed lanes (the copies placed theirs as they rendered), Matrixxxer's marks, then
+    // the room around the stage and, under the stage only, the low end in the middle: what was not placed keeps
+    // the panning presets already depend on. The stage then joins the rest ahead of the sound chain.
+    void finishStage (int m) noexcept
+    {
+        engine->mixLanes (m);
+        if (stageSet.on)
+        {
+            const float lv = std::clamp (stageSet.level, 0.0f, 1.0f);
+            for (int i = 0; i < m; ++i) { stageSendL[(size_t) i] *= lv; stageSendR[(size_t) i] *= lv; }
+            stageRoom.process (stageSendL.data(), stageSendR.data(), stageL.data(), stageR.data(), m);
+        }
+        stageMono.process (stageL.data(), stageR.data(), m, stageSet.monoBelowHz);
+        for (int i = 0; i < m; ++i) { scratchL[(size_t) i] += stageL[(size_t) i]; scratchR[(size_t) i] += stageR[(size_t) i]; }
+        if (! stageAny) stageTail = std::max (0, stageTail - m);
+        if (! stageAny && stageTail == 0) stageRoom.clear();
     }
 
     // ---------------------------------------------------------------- scheduling
@@ -1427,6 +1529,20 @@ private:
     bool bandsOn = false, bandsAny = false;      // on: processing (a send, or a tail still ringing)
     int bandsQuiet = 0;                          // samples with no send and nothing coming out
     double bandsPpq0 = 0.0, bandsPps = 0.0;      // the block's start and pace, for the bands' travel
+
+    // ---- the Stereoroom (step 6), audio thread only
+    std::array<StageStrip, kStageNodes> stageStrips;
+    std::array<std::array<StageStrip*, kNumPads>, kMaxDrums> laneStrips {};     // per Drums layer: its placed lanes' strips
+    std::vector<float> stageL, stageR, stageSendL, stageSendR;               // kSegment each
+    std::vector<float> layerBus;                                             // [2 * layer + channel][kSegment]
+    std::array<float*, kNumLayers> layerBusL {}, layerBusR {};               // null unless the layer is placed as a node
+    std::array<bool, kNumLayers> layerBusUsed {};
+    nsr::RoomVerb stageRoom;
+    nsr::BassMono stageMono;
+    nsr::Stage stageSet;                       // the room's settings last applied
+    bool stageAny = false, stageNow = false;   // any node on; the stage running (a node on, or the room's tail)
+    int stageTail = 0;                         // samples the room still rings for after the last node left
+    double stageBeats0 = 0.0, stagePps = 0.0, stageHold = 0.0;
 
     // ---- IDM Jack, audio thread only
     nsr::JackCore jack;

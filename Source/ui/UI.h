@@ -97,6 +97,7 @@ struct Ctx
     // Everything the room and the inspector do to "the lanes" and "the pattern" goes through here.
     int drums = 0;
     int litLever = -1;      // the lever being touched: its targets light up and the status line says what it moves
+    int stereoSel = 0;      // the node chosen in the Stereoroom (Project.h: kStageNodes)
     int modLever = -1;      // a lever picked in the Mod room's list: its rows show what it moves, with how far
     int sampler = 0;         // the Sampler layer last opened: a sample dropped on the keys goes to it
     bool firstDrums() const { return drums <= 0 || drums > (int) proc.project.drums.size(); }
@@ -269,7 +270,7 @@ private:
     bool keyPressed (const juce::KeyPress&) override;
     void mouseUp (const juce::MouseEvent&) override;      // (every child's: the end of a gesture is an undo step)
     std::unique_ptr<juce::Component> header, tree, inspector, strip, start, routeList, fsWindow, bdWindow, bandsWindow, toneWindow;
-    std::array<std::unique_ptr<juce::Component>, 8> rooms;
+    std::array<std::unique_ptr<juce::Component>, 9> rooms;
     Pill unfold { "<" };
     std::array<std::unique_ptr<juce::Component>, 5> overlays;   // export, MIDI, import, default prompt, notice
     std::vector<Part*> parts;
@@ -298,6 +299,8 @@ std::unique_ptr<juce::Component> makeStartScreen (Ctx&);
 std::unique_ptr<juce::Component> makeFxRoom (Ctx&);
 std::unique_ptr<juce::Component> makeModRoom (Ctx&);
 std::unique_ptr<juce::Component> makeMixRoom (Ctx&);
+std::unique_ptr<juce::Component> makeStereoRoom (Ctx&);
+std::vector<int> shownLayers (const nb::Project& P);     // the layers a preset holds, in the panel's order
 juce::Colour layerColour (int layer);
 std::unique_ptr<juce::Component> makeRouteList (Ctx&);
 std::unique_ptr<juce::Component> makeExportPanel (Ctx&);

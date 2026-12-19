@@ -70,15 +70,25 @@ struct LayerGains
 // Each lane's own bus while its transient designer is on (Engine::laneOut). A lane's voices, its prepared
 // hits and its effect units all sum there, so the designer hears the whole lane; the engine works each
 // bus once per segment, before the sound chain. A lane without one goes straight into the mix.
+// From step 6 a lane on the Stereoroom's stage has a bus too, and so does a layer placed there as one node
+// (Matrixxxer, Layermax, a Sampler): a sound of such a layer goes to its layer's bus first.
 struct LaneOut
 {
     float* const* L = nullptr;            // per lane; null for a lane that goes straight into the mix
     float* const* R = nullptr;
     bool* used = nullptr;
     int lanes = 0;
-    // points l/r at the lane's bus when it has one, and leaves them as given otherwise
-    void pick (int pad, float*& l, float*& r) const noexcept
+    float* const* layerL = nullptr;       // per layer (kNumLayers); null for a layer that is not on the stage
+    float* const* layerR = nullptr;
+    bool* layerUsed = nullptr;
+    // points l/r at the layer's bus or the lane's bus when there is one, and leaves them as given otherwise
+    void pick (int pad, int layer, float*& l, float*& r) const noexcept
     {
+        if (layerL != nullptr && layer >= 0 && layer < kNumLayers && layerL[layer] != nullptr)
+        {
+            l = layerL[layer]; r = layerR[layer]; layerUsed[layer] = true;
+            return;
+        }
         if (L == nullptr || pad < 0 || pad >= lanes || L[pad] == nullptr) return;
         l = L[pad]; r = R[pad]; used[pad] = true;
     }

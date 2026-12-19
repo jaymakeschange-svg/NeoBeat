@@ -816,6 +816,15 @@ void NeoBeatProcessor::removeDrumsLayer (int drums)
     project.layerMix[(size_t) nb::drumsLayer (n)] = nb::LayerMix();
     project.drums.erase (project.drums.begin() + (drums - 1));
     for (size_t i = 0; i < project.drums.size(); ++i) project.drums[i].name = "Drums " + std::to_string (i + 2);
+    // the later layers' lanes keep their places on the stage; the removed layer's last place is as new
+    {
+        auto& pl = project.stereo.places;
+        const auto fresh = nb::StereoSettings::defaultPlaces();
+        for (int d = drums; d < nb::kMaxDrums; ++d)
+            for (int p = 0; p < kPads; ++p)
+                pl[(size_t) nb::stageNodeOfLane (d, p)] = d + 1 < nb::kMaxDrums ? pl[(size_t) nb::stageNodeOfLane (d + 1, p)]
+                                                                               : fresh[(size_t) nb::stageNodeOfLane (d, p)];
+    }
     // a lever put on a lane of the removed layer comes off; one on a later layer follows it up
     const int removed = drums + 1;      // its number as shown: Drums 2 to 4
     for (auto& lv : project.levers)
@@ -916,6 +925,10 @@ void NeoBeatProcessor::removeSamplerLayer (int sampler)
     for (int k = sampler; k < project.samplers - 1; ++k)
         project.layerMix[(size_t) nb::samplerLayer (k)] = project.layerMix[(size_t) nb::samplerLayer (k + 1)];
     project.layerMix[(size_t) nb::samplerLayer (project.samplers - 1)] = nb::LayerMix();
+    // and their places on the stage
+    for (int k = sampler; k < project.samplers - 1; ++k)
+        project.stereo.places[(size_t) (nb::kStageSampler + k)] = project.stereo.places[(size_t) (nb::kStageSampler + k + 1)];
+    project.stereo.places[(size_t) (nb::kStageSampler + project.samplers - 1)] = nb::StagePlace();
     --project.samplers;
     projectChanged();
 }
@@ -1022,6 +1035,7 @@ juce::String sectionLabel (const juce::String& name)
     if (name == "layers") return "layers";
     if (name == "drums") return "Drums layers";
     if (name == "levers") return "levers";
+    if (name == "stereo") return "Stereoroom";
     return "Layermax";
 }
 }
@@ -1068,6 +1082,7 @@ NeoBeatProcessor::Sections NeoBeatProcessor::captureSections()
     child ("layers", [&] (juce::XmlElement& r) { io::writeLayerMix (r, project); });
     child ("drums", [&] (juce::XmlElement& r) { io::writeDrumsLayers (r, project); writeCopyScenes (r); });
     child ("levers", [&] (juce::XmlElement& r) { io::writeLevers (r, project); });
+    child ("stereo", [&] (juce::XmlElement& r) { io::writeStereo (r, project); });
     child ("song", [&] (juce::XmlElement& r) { io::writeSong (*r.createNewChildElement ("SONG"), project.song); });
     child ("layermax", [&] (juce::XmlElement& r) { io::writeGrid (*r.createNewChildElement ("GRID"), project.grid, false); });
     for (int i = 0; i < (int) project.grid.patterns.size(); ++i)
