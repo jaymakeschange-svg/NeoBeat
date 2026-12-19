@@ -157,7 +157,7 @@ inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
     }
     S.oneShotOn = P.matrix.oneShotOn;
     S.chain = P.chain; S.lanes = P.lanes; S.layerMix = P.layerMix;
-    for (int k = 0; k < kNumLayers; ++k) if (! layerExists (P, k)) S.layerMix[(size_t) k].mute = true;   // not in the preset: not heard
+    for (int k = 0; k < kNumLayers; ++k) if ((P.inUse & useBit (k)) == 0 && useBit (k) != 0) S.layerMix[(size_t) k].mute = true;   // not in the preset: not heard
     auto latent = [&] (const LiveSpec& s) { if (LiveFx::latencyOf (s) > 0) S.anyLatency = true; };
 
     // inserts
