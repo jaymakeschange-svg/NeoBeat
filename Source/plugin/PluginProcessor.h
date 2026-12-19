@@ -346,6 +346,10 @@ private:
     juce::uint32 lastSubmit = 0;
     int ticks = 0;
     std::atomic<bool> stateRestored { false };
+    bool freshDone = false;
+public:
+    void startFresh();                          // a new NeoBeat on its start screen: no layer, no sequence (editor's thread)
+private:
     bool startupDone = false;
 
     std::array<std::atomic<bool>, kPads> useSample {};

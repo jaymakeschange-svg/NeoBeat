@@ -577,6 +577,7 @@ void NeoBeatProcessor::clearScene (int s)
 void NeoBeatProcessor::loadPreset (int index, bool quiet)
 {
     if (index < 0 || index >= nb::numPatterns()) return;
+    if ((project.inUse & 1) == 0) { project.inUse |= 1; projectChanged(); }      // a pattern brings the Drums layer
     const auto p = nb::patternPreset (index);
     pattern.load (p.pattern);
     setQuietly ("swing", p.swing, quiet ? Apply::Audition : Apply::Preset);
@@ -588,6 +589,7 @@ void NeoBeatProcessor::loadPreset (int index, bool quiet)
 void NeoBeatProcessor::loadKit (int index, bool quiet)
 {
     if (index < 0 || index >= (int) nb::kits().size()) return;
+    if ((project.inUse & 1) == 0) { project.inUse |= 1; projectChanged(); }
     const auto& lib = ws->kit().lib();
     const auto how = quiet ? Apply::Audition : Apply::Preset;
     auto set = [this, how] (const juce::String& id, float v) { setQuietly (id, v, how); };
@@ -1253,6 +1255,7 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
 {
     auto kit = std::make_unique<njq::Kit>();
     if (! njq::load (file, *kit, error)) return false;
+    if ((project.inUse & 1) == 0) { project.inUse |= 1; projectChanged(); }
     const auto& lib = ws->kit().lib();
     for (int p = 0; p < kPads; ++p)
     {
@@ -1554,6 +1557,7 @@ bool NeoBeatProcessor::openPreset (const juce::File& file, Apply how, uint32_t l
 bool NeoBeatProcessor::loadKitFile (njq::Kit& kit, const juce::File& file, Apply how, uint32_t lock, juce::String& error)
 {
     juce::ignoreUnused (error);
+    if ((project.inUse & 1) == 0) { project.inUse |= 1; projectChanged(); }
     auto set = [this, how] (const juce::String& id, float v) { setQuietly (id, v, how); };
     const auto& lib = ws->kit().lib();
     if ((lock & kLockKit) == 0)
@@ -2153,8 +2157,23 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
 // how: Host - a set reopening (editor size and all); Preset - a preset loaded by hand (the host hears the new
 // values once, as one change); Audition - a preset tried from the browser (nothing reaches the host: tempo and
 // swing included, fix 8). Lock keeps parts of what is playing (the browser's Lock).
+// A new NeoBeat whose window opens on the start screen starts fresh (the user, 19 Dec): no layer until one is
+// chosen there, and no sequence. Not for a project reopened, nor when a default preset is set.
+void NeoBeatProcessor::startFresh()
+{
+    if (freshDone || stateRestored.load() || shared::Settings::load().startupNjq.isNotEmpty()) return;
+    freshDone = true;
+    project.inUse = 0;
+    nb::Pattern empty; empty.length = 32;
+    for (int s = 0; s < nb::kNumScenes; ++s) pattern.loadScene (s, empty);
+    projectChanged();
+    undoCommit (0);
+}
+
 void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t lock)
 {
+    if (how != Apply::Audition) freshDone = true;
+    project.inUse = 15;            // a state from before step 8 has all four first layers (one that says otherwise sets it below)
     // the parts the browser's Lock keeps, taken before anything changes
     std::unique_ptr<juce::XmlElement> keep;
     if (lock != 0) keep = stateXml();

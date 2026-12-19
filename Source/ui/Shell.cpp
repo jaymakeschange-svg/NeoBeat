@@ -773,6 +773,7 @@ Shell::Shell (NeoBeatProcessor& p) : ctx (p)
     addChildComponent (*start);                               // over everything but the overlays
     if (auto* part = dynamic_cast<Part*> (start.get())) parts.push_back (part);
     ctx.home = p.showStart.load();
+    if (ctx.home) p.startFresh();
     ctx.layer = 0;
     ctx.refreshAll = [this] { triggerAsyncUpdate(); };
     ctx.refreshNow = [this] { cancelPendingUpdate(); refresh(); };

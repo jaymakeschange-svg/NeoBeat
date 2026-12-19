@@ -544,6 +544,7 @@ inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
     auto* ds = root.createNewChildElement ("DRUMSLAYERS");
     ds->setAttribute ("samplers", P.samplers);
     writeSeqKeys (*ds, P.keys);                            // the first Drums layer's
+    ds->setAttribute ("inUse", P.inUse);
     for (const auto& c : P.drums)
     {
         auto* e = ds->createNewChildElement ("DRUMS");
@@ -570,6 +571,7 @@ inline void readDrumsLayers (const juce::XmlElement& ds, nb::Project& P)
 {
     P.samplers = juce::jlimit (1, nb::kMaxSamplers, ds.getIntAttribute ("samplers", 1));
     P.keys = readSeqKeys (ds);
+    P.inUse = juce::jlimit (0, 15, ds.getIntAttribute ("inUse", 15));
     P.drums.clear();
     for (auto* e : ds.getChildWithTagNameIterator ("DRUMS"))
     {

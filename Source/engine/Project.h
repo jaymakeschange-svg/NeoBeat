@@ -429,7 +429,8 @@ struct DrumsLane
 struct SeqKeys
 {
     int hold = 0;              // 0 held: it plays while a key is down; 1 latch: a key starts it, the next press stops it
-    int start = 0;             // 0 on the next bar, 1 on the next beat, 2 at once (with the host stopped: always at once)
+    int start = 2;             // 0 on the next bar, 1 on the next beat, 2 at once (the default since 19 Dec: no wait
+                               // when a key is pressed); with the host stopped: always at once
     bool transpose = true;     // the key moves every lane's pitch, C3 as written
     int group = 0;             // 1-4: a layer that starts stops the others in its group; 0 in none
     bool operator== (const SeqKeys& o) const { return hold == o.hold && start == o.start && transpose == o.transpose && group == o.group; }
@@ -535,13 +536,22 @@ struct Project
     std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
     std::vector<DrumsCopy> drums;                       // the Drums layers after the first: 0 to 3 (step 4)
     SeqKeys keys;                                       // the first Drums layer's sequence keys (step 8)
+    // Which of the four first layers the preset has (the user, 19 Dec: a new NeoBeat starts with only the one chosen
+    // on the start screen): bit 1 Drums, 2 Layermax, 4 Matrixxxer, 8 Sampler. A layer not in it is not shown and
+    // not heard. Projects from before have all four.
+    int inUse = 15;
     std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
     StereoSettings stereo;                              // the Stereoroom (step 6)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)
 };
 // Whether a preset holds this layer: the first of each kind always; Drums 2-4 and Sampler 2-4 once added.
+inline int useBit (int layer) noexcept
+{
+    return layer == kLayerDrums ? 1 : layer == kLayerGrid ? 2 : layer == kLayerMatrix ? 4 : layer == kLayerSampler ? 8 : 0;
+}
 inline bool layerExists (const Project& P, int layer) noexcept
 {
+    if (const int b = useBit (layer); b != 0 && (P.inUse & b) == 0) return false;
     if (const int d = drumsIndex (layer); d >= 0) return d <= (int) P.drums.size();
     if (const int s = samplerIndex (layer); s >= 0) return s < std::max (1, P.samplers);
     return layer >= 0 && layer < kNumLayers;

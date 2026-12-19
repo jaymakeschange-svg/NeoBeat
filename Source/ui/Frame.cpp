@@ -259,12 +259,21 @@ private:
         const auto& P = ctx.P();
         juce::PopupMenu m;
         m.addSectionHeader ("ADD A LAYER");
-        m.addItem (1, "Drums: another kit with its own 16 lanes and scenes", (int) P.drums.size() < nb::kMaxDrums - 1);
-        m.addItem (2, "Sampler: another set of samples across the keys", P.samplers < nb::kMaxSamplers);
+        const bool drums = (P.inUse & 1) != 0, sampler = (P.inUse & 8) != 0;
+        m.addItem (1, drums ? "Drums: another kit with its own 16 lanes and scenes" : "Drums: a kit with 16 lanes and four scenes", ! drums || (int) P.drums.size() < nb::kMaxDrums - 1);
+        if ((P.inUse & 2) == 0) m.addItem (4, "Layermax: a grid of up to 64 sounds");
+        if ((P.inUse & 4) == 0) m.addItem (5, "Matrixxxer: draw with sound");
+        m.addItem (2, sampler ? "Sampler: another set of samples across the keys" : "Sampler: samples across the keys", ! sampler || P.samplers < nb::kMaxSamplers);
         m.addSeparator();
         m.addItem (3, "Four of each is the most: Drums " + juce::String (1 + (int) P.drums.size()) + " of 4, Sampler " + juce::String (P.samplers) + " of 4", false);
         m.showMenuAsync (juce::PopupMenu::Options(), [this] (int r)
         {
+            auto& P2 = ctx.P();
+            auto first = [&] (int layer) { P2.inUse |= nb::useBit (layer); ctx.changed(); ctx.commit(); open (layer); };
+            if (r == 1 && (P2.inUse & 1) == 0) { first (nb::kLayerDrums); return; }
+            if (r == 2 && (P2.inUse & 8) == 0) { first (nb::kLayerSampler); return; }
+            if (r == 4) { first (nb::kLayerGrid); return; }
+            if (r == 5) { first (nb::kLayerMatrix); return; }
             if (r == 1) { const int d = ctx.proc.addDrumsLayer(); if (d > 0) { ctx.commit(); open (nb::drumsLayer (d)); } }
             if (r == 2) { const int s = ctx.proc.addSamplerLayer(); if (s > 0) { ctx.commit(); open (nb::samplerLayer (s)); } }
         });
@@ -335,7 +344,7 @@ private:
         addRow = { 8, y + 2, w, 24 };
         // + LAYER: another Drums or Sampler layer, up to four of each (the user, 18 Dec)
         add.setBounds (addRow);
-        add.setEnabled ((int) ctx.P().drums.size() < nb::kMaxDrums - 1 || ctx.P().samplers < nb::kMaxSamplers);
+        add.setEnabled ((int) ctx.P().drums.size() < nb::kMaxDrums - 1 || ctx.P().samplers < nb::kMaxSamplers || ctx.P().inUse != 15);
         y = std::max (y + 46, roomsTop);
         for (int i = 0; i < kRooms; ++i) roomRows.push_back ({ 8, y + i * 23, w, 22 });
     }
@@ -885,6 +894,10 @@ private:
     }
     void enter (int layer, int room)
     {
+        // a fresh NeoBeat has no layer yet: the one chosen is the only one; otherwise it joins those there
+        auto& P = ctx.P();
+        P.inUse = P.inUse == 0 ? nb::useBit (layer) : (P.inUse | nb::useBit (layer));
+        ctx.changed (false);
         ctx.layer = layer; ctx.room = room;
         ctx.home = false; ctx.proc.showStart.store (false);
         if (layer == 0) { ctx.drums = 0; ctx.select ({ Sel::Pad, ctx.pad }); }
@@ -892,7 +905,7 @@ private:
         else ctx.select ({ Sel::None, 0 });
         if (ctx.refreshAll) ctx.refreshAll();
     }
-    void close() { ctx.home = false; ctx.proc.showStart.store (false); if (ctx.refreshAll) ctx.refreshAll(); }
+    void close() { if (ctx.P().inUse == 0) { ctx.P().inUse = 1; ctx.changed (false); } ctx.home = false; ctx.proc.showStart.store (false); if (ctx.refreshAll) ctx.refreshAll(); }
     void openNjq (const juce::File& f)
     {
         juce::String err;

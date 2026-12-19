@@ -16,6 +16,8 @@ static int failures = 0;
 // the random edits' seed: NeoBeatHostTest [seconds] [seed]
 static juce::int64 gSeed = 1234;
 
+static bool shownLayersEmpty (const nb::Project& P) { for (int k = 0; k < nb::kNumLayers; ++k) if (nb::layerExists (P, k)) return false; return true; }
+
 struct Host
 {
     NeoBeatProcessor& p;
@@ -1077,9 +1079,10 @@ int main (int argc, char** argv)
         };
         auto runTo = [&] (double ppq) { int guard = 0; while (h.ppq + perBlock <= ppq && guard++ < 100000) step(); };
         const nb::SeqKeys def;
-        CHECK (def.hold == 0 && def.start == 0 && def.transpose && def.group == 0, "the defaults: held, on the next bar, transposed, in no group");
+        CHECK (def.hold == 0 && def.start == 2 && def.transpose && def.group == 0, "the defaults: held, at once (no wait after the key), transposed, in no group");
         p->loadPreset (0);
         p->setParam ("mode", 1.0f);
+        p->project.keys.start = 0;
         p->projectChanged();
         // held, next bar: pressed at beat 1.3, nothing until the bar line at 4, then step 1 of the sequence
         h.playing = true; h.ppq = 0.0;
@@ -1191,6 +1194,19 @@ int main (int argc, char** argv)
         }
         h.playing = true; h.run (1.0);
         CHECK (! h.bad, "every sample finite after the sequence keys");
+        // a new NeoBeat opening on its start screen starts fresh: no layer, no sequence, until one is chosen
+        {
+            auto fresh = std::make_unique<NeoBeatProcessor>();
+            fresh->prepareToPlay (48000.0, 512);
+            auto ed = std::unique_ptr<juce::AudioProcessorEditor> (fresh->createEditor());
+            nb::Pattern pat; fresh->snapshotPattern (pat);
+            int hits = 0; for (int t = 0; t < nb::kNumPads; ++t) for (int st = 0; st < pat.length; ++st) hits += pat.steps[(size_t) t][(size_t) st].vel > 0 ? 1 : 0;
+            const bool empty = fresh->project.inUse == 0 && hits == 0 && shownLayersEmpty (fresh->project);
+            fresh->loadPreset (3);
+            CHECK (empty && (fresh->project.inUse & 1) != 0 && nb::layerExists (fresh->project, nb::kLayerDrums) && ! nb::layerExists (fresh->project, nb::kLayerGrid),
+                   "a new NeoBeat on its start screen: no layer and no hits; a pattern chosen brings the Drums layer alone");
+            ed.reset();
+        }
     }
 
     tmp.deleteRecursively();
