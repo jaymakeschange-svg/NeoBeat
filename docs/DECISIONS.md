@@ -613,6 +613,59 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 19 December 2026 — NeoBeat 3.0, step 6: the Stereoroom, built
+
+The design is the user's (the plan doc, "The Stereoroom": *"One stage, with every lane of every layer standing
+somewhere on it: left to right, how wide, how far away, and how much of the shared room is heard around it. Drag a
+sound to place it; draw a path to make it travel in time with the song. Moving it does not change its loudness. Lock
+the kick, the snare or anything else: centred, mono and still, whatever its path says. Below a crossover the whole
+stage stays mono. Paths are saved with the preset."*; his answer of 18 Dec: *"Stereoroom yes"*, as a room of its
+own). The law is the shared engine's (`Source/neobeat/shared/StereoRoom.h`: `placementFor`, `placeAt`, `RoomVerb`,
+`BassMono`), unchanged. What follows is how NeoBeat runs it and the calls made on the way. Code: the nodes, places
+and drawn paths in `Source/engine/Project.h` (`StereoSettings`, `StagePlace`, `stagePlaceAt`); NeoBeat's strip and
+the stage bus in `Source/engine/Stage.h`; the stage in `Workstation.h` (`beginStage`, `aimStage`, `stageLayers`,
+`finishStage`); the lane buses in `Engine.h` (`routeLanes`, `mixLanes`) and `Rt.h` (`LaneOut`); saving in
+`ProjectIO.h` (`writeStereo`, `readStereo`); the room in `Source/ui/StereoRoom.cpp`. Tests: section 9 of
+`tools/test_chain.cpp`, section 17 of `tools/HostTest.cpp`, snapshot 45, and a benchmark case in
+`tools/RenderPresets.cpp`.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why, and what was measured |
+|---|---|
+| What stands on the stage | Every lane of every Drums layer is a node of its own (16 each, 64 at most). Matrixxxer, Layermax and each Sampler are one node each: their sounds are not lanes, and one place per layer is what MidiJaQ's instrument had. 70 nodes in all. |
+| A node off goes out untouched | Nothing on the stage, and the stage is not worked at all: all 251 factory renders are bit-identical to step 5's. |
+| A node put on the stage starts where it lands | At the front, in the middle, as wide as it was recorded: the same sound (-140 dB difference). The shared engine starts a node as a point (mono) and filters the front at 20 kHz; NeoBeat starts it as recorded and leaves the front unfiltered, so switching a node on changes nothing until it is moved. |
+| The kick of every Drums layer starts locked | So that when it is put on the stage it stays centred, mono and still (the plan: *"Lock the kick"*). Spread leaves a locked lane in the middle. Unlock it to move it. |
+| The room starts on | Nothing reaches it until something is placed, so it changes no preset; once a node is moved back, the room is what tells the ear it is further away (a burst at the back: +14 dB more room after it than at the front). Size, Decay and Damp start at half, Level at 35% (the shared defaults); Decay runs from a quarter of a second to three seconds, Damp from 24 kHz to 1.5 kHz. |
+| Mono below acts on the stage only | The placed nodes and their room, not the whole mix: what is not placed keeps the panning presets already depend on (MidiJaQ's reasoning). Default 120 Hz; off at the bottom of its knob. |
+| Mono below keeps the shared engine's one-pole crossover | It is gentle: a 30 Hz tone that is all side loses 12 dB of it, and a 1 kHz tone placed hard left still comes out 24 dB louder on the left than on the right with Mono below at 120 Hz (with it off, 185 dB). A steeper crossover was worked out and set aside: taking the low side out by subtraction, a second-order one at 120 Hz keeps the left-right separation at 1 kHz to -43 dB but clears only 9 dB at 30 Hz and lifts the side 2 dB around 120 Hz. Kept the shared one, the same in all three plugins. |
+| NeoBeat's own strip | The shared strip works out a cosine and a sine for every sample of every node. NeoBeat's works the gains out once per segment and moves to them in a straight line; a node swaying ear to ear once a beat keeps its power within 0.01 dB. A placed lane or layer gets a bus of its own only while it is placed. |
+| Paths | The five ready-made ones (Sway, Swing, Circle, Drift, Still) and PATH: drawn on the stage with the mouse, kept as 32 points spread evenly along it, gone round once a lap (a beat to 16 bars) and back to where it starts. A drawn path left to right and back in two beats measured 26 dB left at the start, 34 dB right halfway, 33 dB left at the end. |
+| In time with the song | A travelling node follows Ableton's song position, or NeoBeat's own while it runs alone; with the transport stopped it holds still. |
+| Spread this layer | Puts all 16 lanes of a Drums layer on the stage, neighbours apart (lane number × 7 round the 16 places), from 10% to 40% back, as wide as recorded. |
+| Removing a layer | A removed Drums or Sampler layer's places go; the later layers' places move up with them; Undo brings them back. |
+| The room's layout | The nodes listed on the left (double-click one on or off), the stage in the middle seen from where you sit (the back narrow, the front wide) with the room under it, the chosen node's place and path on the right. Each node shows its lane number; the chosen one its name and its path for a lap. |
+| The room's tail | When the last node is taken off the stage the room rings out, then the stage stops costing anything. |
+
+### Measured
+
+| What | Result |
+|---|---|
+| Nothing on the stage, the room and Mono below on | No change (bit-identical) |
+| A node put on the stage and left where it lands | -140 dB difference |
+| Hard left | The right 126 dB down, the power within 0.00 dB |
+| Swaying ear to ear once a beat | The balance moves 110 dB, the power within 0.01 dB |
+| As wide as it goes | The side 6.0 dB up, the mono sum the same (-136 dB) |
+| Locked | Mono and in the middle, its place and path ignored |
+| A burst at the back of the stage | High share -1.7 dB, +14.0 dB more room after it |
+| A tone that is half side, at the back, the room off | -6.1 dB (-4.2 dB of level, the side narrowed to 55%) |
+| Drums 2's lane 1, the Sampler, each hard left | The right 126 dB and 185 dB down |
+| All 251 factory presets against step 5 | Bit-identical, all 251 |
+| The listening clip (pattern 1, kit 1; level, share above 4 kHz, side share) | Nothing placed -28.8 / -11.4 / -8.4 dB; every lane spread -29.7 / -12.6 / -8.5 dB; hats swaying and snare circling -30.1 / -13.2 / -9.2 dB; everything at the back -31.2 / -17.8 / -12.0 dB. This kit is already wide above 1 kHz (left-right correlation 0.41 there), so spreading its lanes moves them more than it widens them; the movement and the distance are what is clearest |
+| CPU, `NeoBeatRender --bench` (share of one core here) | Four Drums layers 79.4% typical; the same four with all 64 lanes on the stage and travelling and the room on 77.5%: the stage costs less than this machine's spread between runs. A Drums layer 9.6% typical, the busiest 25.2%; Layermax 8.7% (9.3% at step 5, 7.9% at step 4: the spread, not a change); Matrixxxer 3.8%; the Sampler 3.7%; idle 3.7% |
+| Tests | `test_chain` 94 checks (14 new); the seven others pass; the host test 99 checks on seeds 7, 2026, 31337, 5 and 1234 (6 new); pluginval strictness 10 on seeds 1, 2 and 3; snapshot 45 |
+
 ## 19 December 2026 — NeoBeat 3.0, step 5: the Mod room and the levers, built
 
 The design is the user's (the plan doc's levers and Mod room; `PROPOSED-FEATURES.md` step 5 and the 17 December notes:

@@ -29,8 +29,9 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Steps 1 to 5 are done ("Step 1, done 18 Dec" to "Step 5, done 19 Dec" below); step 6, the
-Stereoroom, is next. The questions from steps 2 and 4 are answered (below); step 5 asked none. The user asked (18 Dec,
+**Where it stands.** Steps 1 to 6 are done ("Step 1, done 18 Dec" to "Step 6, done 19 Dec" below); step 7, presets
+(one-click Save, the browser, the .NJQ format's version), is next. The questions from steps 2 and 4 are answered
+(below); steps 5 and 6 asked none. The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -239,6 +240,26 @@ in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and 
 - *Waits for later steps:* One Shot inserts, Friction and Bounce windows, BANDS, IDM Jack, mod routes and per-lane MIDI
   out on the layers after the first (his list: later); Ableton automation of their lanes (levers, step 5); the
   keyboard strip colours the key map's keys, not the extra Drums layers' lane keys (step 8 reworks the strip).
+
+**Step 6, done 19 Dec** (08:52 to about 11:30). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
+2026 — NeoBeat 3.0, step 6: the Stereoroom, built".
+- *Its own room for the whole preset* (your choice, 18 Dec): STEREO under the rooms in the layer panel.
+- *One stage, every lane of every layer on it* (the plan): each lane of each Drums layer is a node, and Matrixxxer,
+  Layermax and each Sampler one node each. The engine is the shared one (`StereoRoom.h`), unchanged.
+- *Drag a sound to place it:* left to right, how far back (quieter by a few decibels, duller, and more of the room
+  around it), how wide (mid/side: a mono listener hears the same). Moving it does not change how loud it is.
+- *Draw a path:* DRAW A PATH, then draw on the stage; or one of the ready-made ones (Sway, Swing, Circle, Drift).
+  Either goes round once a lap, a beat to 16 bars, in time with the song.
+- *Lock:* centred, mono and still whatever its path says; the kick of every Drums layer starts locked.
+- *Below a crossover the stage stays mono:* MONO BELOW, 120 Hz to start, on the placed sounds and their room.
+- *The room:* size, decay, damp and level; on to start, and heard only once something is placed.
+- *Saved with the preset:* places, paths, locks and the room, in the project, in undo and in Ableton's state. A
+  project from before opens with nothing on the stage. A .NJQ does not hold them yet: step 7.
+- *Nothing placed, nothing changed:* all 251 factory renders are bit-identical to step 5's.
+- *Tests:* `test_chain` 94 checks (14 new) and the seven others pass; the host test passes on seeds 7, 2026, 31337, 5
+  and 1234 (99 checks each, 6 new); pluginval at strictness 10 on seeds 1, 2 and 3; snapshot 45.
+- *CPU:* all 64 lanes of four Drums layers on the stage and travelling, the room on, cost less than this machine's
+  spread between runs (77.5% against 79.4% without). Layermax read 8.7%: step 5's 9.3% was the spread.
 
 **Step 5, done 19 Dec** (02:55 to about 07:00). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 5: the Mod room and the levers, built".
@@ -1046,7 +1067,7 @@ accumulate.
 | Feature | Status | Note |
 |---|---|---|
 | IDM Jack | **built 27 Nov** (JACK room) | see above; DECISIONS.md, "27 November 2026 - the test build" |
-| Stereoroom UI | proposed | engine already in its shared tree; UI not built |
+| Stereoroom UI | **built 19 Dec** (step 6) | its own room; DECISIONS.md, "19 December 2026 — NeoBeat 3.0, step 6" |
 | Interiority (anti-externalisation) | proposed | see above |
 | Detector-driven placement | proposed | see above |
 | Drag and drop | **unaudited** | may carry the same four bugs MidiJaQ had — see HANDOFF §5 |
