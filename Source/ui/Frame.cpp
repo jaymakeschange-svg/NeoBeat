@@ -542,12 +542,13 @@ public:
             const auto& m = P.layerMix[(size_t) layer];
             for (int n = std::max ({ 0, z.loKey, m.keyLo }); n <= std::min ({ 127, z.hiKey, m.keyHi }); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
         }
-        // a Drums layer in KEY mode: its keys from C3 up start its sequence (fix N2), so they show its colour
+        // a Drums layer in KEY mode with no Sequence zone of its own: every key it hears starts its sequence, so
+        // they show its colour (a Sequence zone shows through the zones above)
         for (int d = (int) P.drums.size(); d >= 0; --d)
         {
-            if (modeOf (d) != 1) continue;
+            if (modeOf (d) != 1 || zoned (d)) continue;
             const auto& m = P.layerMix[(size_t) nb::drumsLayer (d)];
-            for (int n = std::max (kKeyRoot, m.keyLo); n <= std::min (127, m.keyHi); ++n) owner[(size_t) n] = nb::drumsLayer (d);
+            for (int n = std::max (0, m.keyLo); n <= std::min (127, m.keyHi); ++n) owner[(size_t) n] = nb::drumsLayer (d);
         }
         modesSeen = modesNow();
         levers.refresh();
@@ -636,23 +637,36 @@ private:
         if (d <= 0) return (int) ctx.proc.apvts.getRawParameterValue ("mode")->load();
         return d <= (int) ctx.P().drums.size() ? ctx.P().drums[(size_t) d - 1].mode : 0;
     }
+    bool zoned (int d) const
+    {
+        for (const auto& z : ctx.P().keymap.zones) if (z.src == nb::ZoneSource::Sequence && z.index == d) return true;
+        return false;
+    }
+    bool startsAt (int d, int note) const
+    {
+        if (! zoned (d)) return true;
+        for (const auto& z : ctx.P().keymap.zones) if (z.src == nb::ZoneSource::Sequence && z.index == d && note >= z.loKey && note <= z.hiKey) return true;
+        return false;
+    }
     int modesNow() const { int m = 0; for (int d = 0; d <= (int) ctx.P().drums.size(); ++d) m = m * 3 + modeOf (d); return m * 8 + (int) ctx.P().drums.size(); }
     // Right-click a key: how it starts the sequence of the Drums layer it belongs to (step 8)
     void keyMenu (int note)
     {
         if (note < 0) return;
+        menuNote = note;
         const auto& P = ctx.P();
         int d = -1;
         for (int k = 0; k <= (int) P.drums.size() && d < 0; ++k)
         {
             const auto& m = P.layerMix[(size_t) nb::drumsLayer (k)];
-            if (modeOf (k) == 1 && note >= kKeyRoot && note >= m.keyLo && note <= m.keyHi) d = k;
+            if (modeOf (k) == 1 && startsAt (k, note) && note >= m.keyLo && note <= m.keyHi) d = k;   // C3 plays it as written
         }
         juce::PopupMenu menu;
         if (d < 0)
         {
             menu.addSectionHeader (noteName (note));
-            menu.addItem (1, "Start the Drums sequence from C3 up (KEY mode for Drums" + juce::String (ctx.firstDrums() ? "" : " " + juce::String (ctx.drums + 1)) + ")");
+            menu.addItem (1, "Start the Drums sequence from every key (KEY mode for Drums" + juce::String (ctx.firstDrums() ? "" : " " + juce::String (ctx.drums + 1)) + ")");
+            menu.addItem (3, "Start the Drums sequence from this key only (a zone in the key map)");
         }
         else
         {
@@ -679,6 +693,14 @@ private:
             if (safe == nullptr || r <= 0) return;
             auto& ctx = safe->ctx;
             if (r == 1) { ctx.setMode (1); ctx.changed(); ctx.commit(); return; }
+            if (r == 3)
+            {   // one key, played as written on it; widen it in the key map
+                nb::Zone z; z.name = "Drums " + std::to_string (ctx.drums + 1) + " sequence"; z.src = nb::ZoneSource::Sequence;
+                z.index = ctx.firstDrums() ? 0 : ctx.drums; z.loKey = z.hiKey = z.root = safe->menuNote;
+                if (ctx.P().keymap.layers.empty()) ctx.P().keymap.layers.push_back ({ "Drums", layerColour (nb::kLayerDrums).getARGB(), true });
+                ctx.P().keymap.zones.push_back (z);
+                ctx.setMode (1); ctx.changed(); ctx.commit(); return;
+            }
             if (d < 0 || d > (int) ctx.P().drums.size()) return;
             if (r == 2)
             {
@@ -698,7 +720,7 @@ private:
     LeverBank levers;
     Pill fold { "FOLD" };
     std::array<int, 128> owner {};
-    int held = -1, modesSeen = -1;
+    int held = -1, modesSeen = -1, menuNote = 60;
 };
 
 // ================================================================== the start screen

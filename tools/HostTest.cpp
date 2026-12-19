@@ -1139,6 +1139,27 @@ int main (int argc, char** argv)
         step ({ { 64, false } }); step();
         CHECK (stoppedOn && moves && semis == 4 && flat == 0, ("Ableton stopped: E3 starts it at once and it runs on its own clock, 4 semitones up; transpose off: " + juce::String (flat) + " semitones").toRawUTF8());
         p->project.keys.transpose = true;
+        // a Sequence zone in the key map: the keys it covers start the sequence, from any key, and C3 no longer does
+        {
+            nb::Zone z; z.src = nb::ZoneSource::Sequence; z.index = 0; z.loKey = 36; z.hiKey = 38; z.root = 36;
+            p->project.keymap.zones.push_back (z);
+            p->projectChanged();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            step ({ { 37, true } });
+            const bool low = p->playStep.load() == 0 && p->workstation().keySemitones (0) == 1;
+            step ({ { 37, false } }); step();
+            step ({ { 60, true } });
+            const bool c3 = p->playStep.load() >= 0;
+            step ({ { 60, false } }); step();
+            p->project.keymap.zones.pop_back(); p->projectChanged();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            CHECK (low && ! c3, "a Drums sequence zone on C1-D1: C#1 starts it a semitone up from the zone's root, and C3 no longer does");
+            // with no zone, KEY mode is mapped across every key: C1 starts it, two octaves down
+            step ({ { 36, true } });
+            const bool any = p->playStep.load() == 0 && p->workstation().keySemitones (0) == -24;
+            step ({ { 36, false } }); step();
+            CHECK (any, "no zone: every key starts it, C1 two octaves below C3");
+        }
         // groups: Drums 1 on C3 and Drums 2 on D3, both in group 1; starting one stops the other
         const int d = p->addDrumsLayer();
         if (d > 0)

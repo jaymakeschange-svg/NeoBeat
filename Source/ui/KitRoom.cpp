@@ -485,7 +485,7 @@ public:
         addAndMakeVisible (modes);
         modes.onSelect = [this] (int i) { ctx.setMode (i); refresh(); };
         modes.setItemTooltip (0, "HOST: the sequence plays with Ableton's transport");
-        modes.setItemTooltip (1, "KEY: a key from C3 up starts the sequence - how, is set beside the pads");
+        modes.setItemTooltip (1, "KEY: any key starts the sequence, C3 as written - or only the keys of a Drums sequence zone in the KEY MAP room (right-click a key on the keyboard for one)");
         modes.setItemTooltip (2, "PADS: each key plays one lane, nothing runs by itself");
         // KEY mode's settings (step 8, fix N2), in the lane box while KEY is on
         for (auto* c2 : std::initializer_list<juce::Component*> { &keyHold, &keyStart, &keyTranspose, &keyGroup }) addChildComponent (c2);
@@ -577,7 +577,7 @@ public:
         g.setColour (C::text()); g.setFont (font (17.0f, true));
         g.drawText (ctx.laneName (p), info.reduced (12, 0).withTrimmedTop (24).withHeight (24), juce::Justification::centredLeft, true);
         if (keyHold.isVisible())
-            paintLabel (g, "KEY | A KEY FROM C3 STARTS THE SEQUENCE", { info.getX() + 12, 106, 220, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
+            paintLabel (g, "KEY | EVERY KEY, OR THE KEY MAP'S ZONES", { info.getX() + 12, 106, 220, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
         else
         {
             g.setColour (C::dim()); g.setFont (font (11.5f));

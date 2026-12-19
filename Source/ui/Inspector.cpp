@@ -870,8 +870,14 @@ private:
             fxKnobs (f, [zn] () -> nb::CellFx* { auto* x = zn(); return x ? &x->fx : nullptr; }, {}, nullptr);
             return;
         }
-        f.combo ("PLAYS", { "A lane", "A sample file", "A whole kit (across the keys)", "A node and its effect", "A Layermax pattern (while held)" }, (int) z.src,
-                 [this, zn] (int s) { if (auto* x = zn()) { x->src = (nb::ZoneSource) s; x->index = 0; ctx.changed(); } });
+        // a zone that starts a Drums sequence puts that layer in KEY mode, which is what listens for it
+        auto keyMode = [this] (int d)
+        {
+            if (d <= 0) ctx.proc.setParam ("mode", 1.0f);
+            else if (d <= (int) ctx.P().drums.size()) ctx.P().drums[(size_t) d - 1].mode = 1;
+        };
+        f.combo ("PLAYS", { "A lane", "A sample file", "A whole kit (across the keys)", "A node and its effect", "A Layermax pattern (while held)", "A Drums sequence (from these keys)" }, (int) z.src,
+                 [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->src = (nb::ZoneSource) s; x->index = 0; if (x->src == nb::ZoneSource::Sequence) keyMode (0); ctx.changed(); } });
         juce::StringArray idx;
         switch (z.src)
         {
@@ -879,9 +885,12 @@ private:
             case nb::ZoneSource::Kit: for (const auto& k : nb::kits()) idx.add (k.name); break;
             case nb::ZoneSource::OneShot: for (int c = 0; c < (int) ctx.P().matrix.oneShot.cells.size(); ++c) idx.add (sourceLabel (ctx.P(), { nb::SourceKind::Cell, c })); break;
             case nb::ZoneSource::GridPattern: for (int g = 0; g < 16; ++g) idx.add ("Layermax pattern " + juce::String (g + 1)); break;
+            case nb::ZoneSource::Sequence: for (int d = 0; d <= (int) ctx.P().drums.size(); ++d) idx.add ("Drums " + juce::String (d + 1)); break;
             default: break;
         }
-        if (! idx.isEmpty()) f.combo ("WHICH", idx, z.index, [this, zn] (int s) { if (auto* x = zn()) { x->index = s; ctx.changed(); } });
+        if (! idx.isEmpty()) f.combo ("WHICH", idx, z.index, [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->index = s; if (x->src == nb::ZoneSource::Sequence) keyMode (s); ctx.changed(); } });
+        if (z.src == nb::ZoneSource::Sequence)
+            f.text ("A key in this zone starts that Drums layer's sequence (the layer is in KEY mode). The zone's root key plays it as written; the others move its pitch, unless TRANSPOSE is off in the Drums room. Held or latch, where it starts and its group are set there too.", 66);
         if ((z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) && ctx.P().samplers > 1)
         {   // which Sampler layer it plays in: that layer's level, mute, solo and ranges are the ones it answers to
             juce::StringArray ss;

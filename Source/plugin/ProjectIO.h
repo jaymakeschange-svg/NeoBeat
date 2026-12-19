@@ -105,7 +105,7 @@ inline nb::CellFx readFx (const juce::XmlElement* e)
 template <class V> void visit (nb::Zone& z, V& v)
 {
     v ("name", z.name); v ("layer", z.layer); v ("loKey", z.loKey); v ("hiKey", z.hiKey); v ("loVel", z.loVel); v ("hiVel", z.hiVel); v ("root", z.root);
-    int src = (int) z.src; v ("src", src); z.src = (nb::ZoneSource) juce::jlimit (0, 4, src);
+    int src = (int) z.src; v ("src", src); z.src = (nb::ZoneSource) juce::jlimit (0, 5, src);
     v ("index", z.index); v ("file", z.file); v ("tune", z.tune); v ("gainDb", z.gainDb); v ("pan", z.pan); v ("keytrack", z.keytrack);
     v ("rrGroup", z.rrGroup); v ("choke", z.choke); v ("sampler", z.sampler);
     z.sampler = juce::jlimit (0, nb::kMaxSamplers - 1, z.sampler);

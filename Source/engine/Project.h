@@ -80,7 +80,9 @@ inline const char* layerName (int layer)
 }
 
 // ------------------------------------------------------------------ key map
-enum class ZoneSource : uint8_t { Pad, Sample, Kit, OneShot, GridPattern };
+// Sequence (step 8): keys in the zone start a Drums layer's sequence (index 0-3) in KEY mode, from any keys (the user,
+// 19 Dec); the zone's root plays it as written. A Drums layer with no such zone is mapped across every key, C3 as written.
+enum class ZoneSource : uint8_t { Pad, Sample, Kit, OneShot, GridPattern, Sequence };
 struct Zone
 {
     std::string name;
@@ -102,7 +104,8 @@ struct Zone
 inline int zoneLayer (const Zone& z) noexcept
 {
     return z.src == ZoneSource::Sample || z.src == ZoneSource::Kit ? samplerLayer (std::max (0, std::min (z.sampler, kMaxSamplers - 1)))
-         : z.src == ZoneSource::GridPattern ? kLayerGrid : kLayerDrums;
+         : z.src == ZoneSource::GridPattern ? kLayerGrid
+         : z.src == ZoneSource::Sequence ? drumsLayer (std::max (0, std::min (z.index, kMaxDrums - 1))) : kLayerDrums;
 }
 struct ZoneLayer { std::string name; uint32_t colour = 0xff7fe0d0; bool on = true; };
 

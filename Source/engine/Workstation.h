@@ -53,7 +53,14 @@ struct DrumsLive
     int scene = 0, mode = 0;
     SeqKeys keys;
 };
-struct DrumsLiveState { std::array<DrumsLive, kMaxDrums - 1> copies {}; SeqKeys first; uint64_t serial = 0; };
+// the key map's Drums sequence zones (step 8), published with the layers so a new zone is heard at once
+struct SeqZone { int drums = 0, lo = 0, hi = 127, root = 60; };
+struct DrumsLiveState
+{
+    std::array<DrumsLive, kMaxDrums - 1> copies {}; SeqKeys first;
+    std::array<SeqZone, 32> seqZones {}; int numSeqZones = 0;
+    uint64_t serial = 0;
+};
 
 class Workstation
 {
@@ -206,13 +213,13 @@ public:
         // A key down on a layer in KEY mode. Held: the first key arms it. Latch: a press arms it, or stops it if it
         // is playing or waiting. It starts on the host's next bar or beat, or at once; with the host stopped there
         // is no bar to wait for, so at once, from the key's own sample.
-        auto keyDown = [&] (int k, int note, int at)
+        auto keyDown = [&] (int k, int note, int at, int root)
         {
             const auto& ks = keysOf (k);
             auto& r = keyRuns[(size_t) k];
             if (ks.hold == 1 && (r.armed || r.running)) { r = KeyRun(); return; }
             ++r.held;
-            r.semis = ks.transpose ? note - kKeyRoot : 0;
+            r.semis = ks.transpose ? note - root : 0;
             if (r.armed || r.running) return;
             r.armed = true;
             const double here = tr.hostPpq + at * pps;
@@ -229,6 +236,22 @@ public:
         // Key mode: the keys from C3 up start a Drums layer's sequence, where that layer listens (its key range and
         // channel). A key taken that way plays nothing else in that layer; bit 0 of `taken` is the first Drums
         // layer, bit c+1 the copy c.
+        // The keys that start Drums layer k: its Sequence zones in the key map, each played as written on its root;
+        // a layer with no such zone is mapped across every key it hears (the user, 19 Dec), C3 as written.
+        // -1: this key does not start it.
+        auto seqRoot = [&] (int k, int note) -> int
+        {
+            bool zoned = false;
+            if (dl != nullptr)
+                for (int i = 0; i < dl->numSeqZones; ++i)
+                {
+                    const auto& z = dl->seqZones[(size_t) i];
+                    if (z.drums != k) continue;
+                    zoned = true;
+                    if (note >= z.lo && note <= z.hi) return z.root;
+                }
+            return zoned ? -1 : kKeyRoot;
+        };
         auto onMidi = [&] (const MidiIn& m)
         {
             const int at = std::max (0, std::min (n - 1, m.offset));
@@ -242,10 +265,12 @@ public:
             int taken = 0;
             for (int k = 0; k < kMaxDrums; ++k)
             {
-                if (modeOf (k) != 1 || m.note < kKeyRoot) continue;
+                if (modeOf (k) != 1) continue;
+                const int root = seqRoot (k, m.note);
+                if (root < 0) continue;
                 const LayerMix* lm = lv != nullptr ? &lv->layerMix[(size_t) drumsLayer (k)] : nullptr;
                 if (lm != nullptr && ! lm->hears (m.note, lm->velLo, m.channel)) continue;     // its keys and channel (velocity: not for holding)
-                if (m.type == 0) keyDown (k, m.note, at); else keyUp (k);
+                if (m.type == 0) keyDown (k, m.note, at, root); else keyUp (k);
                 taken |= 1 << k;
             }
             if (taken == (1 << kMaxDrums) - 1) return;
@@ -1102,6 +1127,8 @@ private:
             case ZoneSource::GridPattern:
                 if (! real) break;
                 gridKeyOn = true; gridKeyPattern = z.index; gridKeyNote = note; gridKeyPpq = ppq;
+                break;
+            case ZoneSource::Sequence:      // started before the key map is reached (the block's MIDI)
                 break;
         }
     }

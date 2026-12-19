@@ -1007,6 +1007,9 @@ void NeoBeatProcessor::publishDrums()
         }
     }
     d->first = project.keys;
+    for (const auto& z : project.keymap.zones)
+        if (z.src == nb::ZoneSource::Sequence && d->numSeqZones < (int) d->seqZones.size())
+            d->seqZones[(size_t) d->numSeqZones++] = { z.index, z.loKey, z.hiKey, z.root };
     ws->publishDrums (std::move (d));
 }
 
