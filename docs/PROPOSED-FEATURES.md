@@ -266,7 +266,8 @@ one".
   off), and in a group if set (starting one stops the others). Set in the lane box when KEY is on, or by right-clicking
   a key on the keyboard strip.
 - *Tests:* the eight test programs pass; the host test passes on seeds 7, 2026, 31337, 5 and 1234 (136 checks each,
-  37 new); pluginval at strictness 10 on seeds 1, 2 and 3; snapshots 46 to 49.
+  37 new); pluginval at strictness 10 on seeds 1, 2 and 3; snapshots 46 to 49. All 251 factory renders are
+  bit-identical to step 6's.
 
 **Step 6, done 19 Dec** (08:52 to 10:32). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 6: the Stereoroom, built".

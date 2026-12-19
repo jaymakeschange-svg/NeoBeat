@@ -691,6 +691,8 @@ window in `Source/ui/KitRoom.cpp`; the sequence keys in `Source/engine/Project.h
 | Ableton stopped | A key starts it at once, on NeoBeat's clock; E3 moves it 4 semitones, 0 with TRANSPOSE off |
 | Groups: C3 on Drums 1, D3 on Drums 2, both in group 1 | D3 starts Drums 2 and stops Drums 1 while C3 is still down |
 | Tests | The eight test programs pass (`test_chain` 114 s); the host test passes on seeds 7, 2026, 31337, 5 and 1234 with 136 checks each (37 new); pluginval strictness 10 on seeds 1, 2 and 3 (`NeoBeat 3.1.vst3`); snapshots 46 to 49 |
+| All 251 factory presets against step 6 | Bit-identical, all 251 (HOST mode plays as before) |
+| CPU, `NeoBeatRender --bench` (share of one core here) | A Drums layer 7.7% typical; four Drums layers 72.5%; Layermax 7.4%; Matrixxxer 3.8%; a Sampler 2.2%. Nothing added to playback cost: presets and keys work outside the audio path, and KEY mode's start is a few comparisons a block |
 
 ## 19 December 2026 — NeoBeat 3.0, step 6: the Stereoroom, built
 
