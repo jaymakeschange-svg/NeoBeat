@@ -29,8 +29,8 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Steps 1 to 3 are done ("Step 1, done 18 Dec" to "Step 3, done 18 Dec" below); step 4, more
-layers of a kind, is next. Both questions from step 2 are answered (below). The user asked (18 Dec,
+**Where it stands.** Steps 1 to 4 are done ("Step 1, done 18 Dec" to "Step 4, done 19 Dec" below); step 5, the
+levers, is next. The questions from steps 2 and 4 are answered (below). The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -56,7 +56,7 @@ user's listening between steps and about 20 minutes per Windows build):
    on the left; inspector on the right with a Layer tab; keyboard strip at the bottom in place of the modulation dock.
    The window starts at 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, 16:10). Proposed: a project reopens at
    its last size (today the editor always opens at 1440 x 900).
-4. *More layers of a kind, 2-4.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
+4. **Done 19 Dec.** *More layers of a kind, 2-4.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
    layer limit set from a CPU benchmark (eight proposed).
 5. *Mod room and levers, 1.5-3.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
    voice applies modulation every 32 samples and `applyMod()` (`Source/engine/Engine.h`) jumps to each new value with
@@ -205,12 +205,62 @@ December 2026 — NeoBeat 3.0, step 3: the frame, built".
   into Drums (its sound is already Drums); levers (step 5); the Stereoroom (step 6); the browser and one-click Save
   (step 7); dropping a scene or layer on the keyboard strip (step 8); Preset Design (step 9).
 
+**Step 4, done 19 Dec** (18 Dec 23:20 to 19 Dec 04:15, with a pause in the night). Claude's calls and the measurements are
+in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and Sampler layers, built".
+- *Up to four Drums layers and four Sampler layers* (his answer, below); one Matrixxxer, one Layermax. + LAYER under
+  the cards adds one; right-click a card to remove it (Undo brings it back). With many layers the cards get shorter.
+- *A Drums layer after the first is the same code run as a copy* (his question, below): its own engine (sharing the
+  built sounds), its own sequencer and scenes A-D, its own 16 lanes with their knobs, mute and lane effects, its own
+  play mode (Host, Key, Pads), chain, level, mute, solo and ranges. Its sound is added to the first layer's ahead of
+  the tone chain. It starts blank: the stock kit and four empty two-bar scenes. Adding one takes about 200 ms (its
+  engine copy is prepared then; presets with one Drums layer prepare none).
+- *The Drums room and the inspector show whichever Drums layer was opened:* kit menu, pattern presets (yours too),
+  scenes, the step grid, HOST / KEY / PADS, the lane knobs. On the layers after the first, the FX and MOD tabs and the
+  node menu say those stay with the first layer.
+- *A Sampler layer* is a set of key-map zones: a zone's LAYER menu in the inspector picks which Sampler it plays in,
+  and a zone made in the key map goes to the Sampler opened last.
+- *The Layer tab's key range, velocity range and MIDI channel can be set* and decide what each layer hears from MIDI
+  and from NeoBeat's own keys (never the sequencer's own hits). A Drums layer after the first puts its 16 lanes on the
+  16 keys from its lowest key (from C1 while it hears every key); in Key mode it holds its sequence from C3 up.
+- *MIX room:* a fader for every layer the preset holds; the lanes of the Drums layer opened last.
+- *Saved:* in the Ableton project and in undo, every layer. A .NJQ still holds the first Drums layer only: the .NJQ
+  format changes once, in step 7, after steps 4 to 6.
+- *Found and fixed:* a project that loads with a layer muted no longer plays a short fade of it at the start (each
+  layer now starts at its level). A step-3 host-test line had been commented out by a misplaced comment; it checks
+  the disperser and stone again.
+- *Tests:* `test_chain` 68 checks (14 new) and the seven others pass; the host test passes on seeds 7, 2026, 31337, 5
+  and 1234 (86 checks each, 9 new); pluginval at strictness 10 on seeds 1, 2 and 3; all 251 factory renders bit-identical
+  to step 3's; snapshots 36-39.
+- *CPU* (`NeoBeatRender --bench`, this machine, share of one core; idle NeoBeat 3.4%): a Drums layer 8.6% typical,
+  25% on the busiest pattern, about twice as much on the MaterialLab kit; each extra Drums layer costs what the first
+  does (four on the stock kit and first pattern: 46%; four different kits and patterns, MaterialLab among them:
+  73%). Layermax with half its cells lit 7.9%, a Matrixxxer Draw preset 3.8% typical (17% the busiest), a Sampler
+  playing four-note chords 2.9%. Four layers of each kind fit in one core here; a desktop core is usually faster.
+- *Waits for later steps:* One Shot inserts, Friction and Bounce windows, BANDS, IDM Jack, mod routes and per-lane MIDI
+  out on the layers after the first (his list: later); Ableton automation of their lanes (levers, step 5); the
+  keyboard strip colours the key map's keys, not the extra Drums layers' lane keys (step 8 reworks the strip).
+
 **Asked 18 Dec, after step 2 - answered 18 Dec, 22:14.**
 1. Which colour should a new project start with? (Dark was first in Airwindows' list, so it was the default.)
    *"color should start with steel"* - Steel is the default from step 3 (`ChainSettings::colourMode` 6). Every
    project and preset that has not saved a colour of its own starts on Steel.
 2. NeoBeat plays 3.5 dB quieter by default, because the character stage is off: keep it, or raise Master's default by
    3 dB? *"keep it"* - Master's default stays at 0 dB.
+
+**Asked 18 Dec, step 4 - answered 18 Dec, 23:11 to 23:15.**
+1. Several Drums layers cost more than the plan's 2-4 hours (about 6), because the code assumes one kit in
+   several places. The user: *"Why do you need to rebuild existing code just to layer drum sequences. Shouldn't it
+   just be the same code, but with an allowance of multiple instances?"* - yes: the Drums code runs as several
+   copies, unchanged; the hours are the wiring that assumes one copy (Ableton's lane parameters, saving and undo,
+   the Drums room, a render worker per copy).
+2. The layer limit: *"I think in reality, being able to layer 4 of every kind is good enough"*, then *"There only
+   needs to be multiple layering for drums. I dont see myself using also multilayer martixxer and layermax. I
+   barely use them as is."*, then (23:16) *"Sampler can stay at 4"* - up to **4 Drums layers and 4 Sampler
+   layers**; one Matrixxxer, one Layermax.
+3. What an extra Drums layer gets (proposed 18 Dec, not objected to): its own kit, scenes A-D with lengths and
+   chain, 16 lanes with their knobs, mute and lane effects, play mode, key, velocity and channel ranges, level, mute
+   and solo. Stays on the first Drums layer for now: One Shot inserts, Friction and Bounce windows on lanes, BANDS
+   sends, IDM Jack, mod routes to lanes, MIDI out per lane, Ableton automation of lanes (the levers, step 5).
 
 **Setting up the fresh chat.** Checked here 18 Dec: cmake 3.28, g++ 13, clang, Xvfb and ffmpeg are present; GitHub and
 the Ubuntu archive are reachable; the ALSA headers are missing until installed.

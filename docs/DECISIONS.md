@@ -613,6 +613,72 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 19 December 2026 — NeoBeat 3.0, step 4: several Drums and Sampler layers, built
+
+The design is the user's (the plan doc's layers; `PROPOSED-FEATURES.md` step 4 and "Asked 18 Dec, step 4"). What
+follows is how it was made and the calls made on the way. Code: the layer slots in `Source/engine/Rt.h`
+(`drumsLayer`, `samplerLayer`, `layerKind`), `DrumsLane`, `DrumsCopy`, `Project::drums` and `samplers`,
+`layerExists`, `zoneLayer` in `Project.h`; the copies in `Workstation.h` (`DrumsLive`, `DrumsCopyRt`, `copiesNoteOn`,
+the copies' sequencers in `process`, `Engine::renderAdd`); the processor's API (`addDrumsLayer`, `laneValue`,
+`setLaneValue`, `loadKitInto`, `loadPresetInto`, `publishDrums`, `writeCopyScenes`); the editor's single door to "the
+Drums layer shown" (`Ctx::drums` and its helpers in `Source/ui/UI.h`); the layer panel in `Source/ui/Frame.cpp`.
+Tests: sections 6 and 7 of `tools/test_chain.cpp`, section 15 of `tools/HostTest.cpp`, snapshots 36-39,
+`NeoBeatRender --bench`.
+
+### His answers (18 Dec, 23:11 to 23:16)
+
+- *"Shouldn't it just be the same code, but with an allowance of multiple instances?"* - yes, and that is how it is
+  built: a Drums layer after the first is a second `Engine` and `Sequencer`, unchanged, fed its own lanes and scenes.
+  The work was the places that assumed one copy.
+- *"being able to layer 4 of every kind is good enough"*, then *"There only needs to be multiple layering for drums"*
+  and *"Sampler can stay at 4 layers"*: four Drums, four Samplers, one Matrixxxer, one Layermax.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why, and what was measured |
+|---|---|
+| Ten fixed layer slots | Drums 2-4 and Sampler 2-4 are slots 4-9; the first four keep their numbers, so step-3 projects load unchanged. Fixed slots keep the audio thread free of lists that grow. |
+| The copies share the first engine's built sounds | A copy builds nothing and holds no second set of synthesized sounds; all copies play on the same thread, so sharing is safe. |
+| A copy's lanes are kept in the project, not as Ableton parameters | Ableton sees only what exists when NeoBeat loads (risk 2 in the plan doc); the levers (step 5) are the answer for automating them. |
+| A copy's samples come from the files the project already holds | So a sample is never freed on the audio thread; a sample's loudness is measured once per file. |
+| A new Drums layer starts blank | The stock kit and four empty two-bar scenes, so adding one never doubles the beat by surprise (the plan's "a blank start"). |
+| Keys play a copy's lanes from C1 by default | Like the first layer's drum map, so two kits on the same keys layer at once; a lowest key in its Layer tab moves its 16 lanes there, to split the keyboard. |
+| Key mode per layer | Each Drums layer holds its sequence on its own keys from C3 up (its key range and channel); a key one layer takes still reaches the others. |
+| Removing a layer moves the later ones up | With their level, ranges and scenes; Undo restores it. |
+| Copies' patterns use their own pattern store | The same lock-free hand-over to the audio thread as the first layer's scenes. |
+| A copy is prepared only when a preset holds it | Preparing an engine builds its rooms (about 0.2 s here); preparing all three up front made every NeoBeat take about 0.9 s to start and the host test four times slower. Adding a Drums layer now takes about 200 ms on the editor's thread; the audio thread leaves a copy alone until it is ready, and a copy never touches the shared sounds' tables. |
+| The first Drums layer keeps the tempo and swing | A copy's pattern preset loads its steps only. |
+
+### Found and fixed on the way
+
+- **A project that loads with a layer muted played a short fade of it** at the start, because every layer began at
+  full level and glided to its setting. Each layer now starts at its level; a change while playing still glides.
+- **A host-test line from step 3 was commented out** by a comment placed in the middle of it (the disperser and stone
+  round trip). It runs again and passes.
+- **Preparing all three copies at every start** cost about 0.9 s per NeoBeat (seen as a host-test seed taking 11
+  minutes instead of under 3). A copy is now prepared when a preset first holds it (about 200 ms).
+- **The host test's monkey ended the test on two seeds** by clicking + LAYER: its menu opens as a desktop window,
+  which the test's display cannot take (the same reason it leaves FILE and the preset list alone). + LAYER is now a
+  real button, which the monkey skips; it can also be reached from the keyboard.
+- **The copies' scenes were written twice into a saved state** (once inside Ableton's parameter tree); caught by the
+  host test's state round trip and fixed.
+
+### Measured
+
+| What | Result |
+|---|---|
+| A second Drums layer holding the first one's kit and pattern, the first muted | The same level as the first alone (-29.14 dB both) |
+| Both together | 5.9 dB louder than one (they line up) |
+| Its mute; its solo; its level at -6 dB | Silence; only it plays (-400 dB from it alone); exactly half |
+| Pads mode | Its sequencer stays still; C1 from MIDI plays its lane 1; with its lowest key at C3, C1 passes it by and C3 plays lane 1 |
+| Key mode | Waits for a key; holding C3 runs its sequence (the same level as Host mode) |
+| The Layer tab's ranges on the Sampler (note 92) | Heard; silent with its keys ending at G5; velocity 100 silent and 110 heard with softest 101; channel 1 silent, channel 2 and NeoBeat's own keys heard on channel 2 |
+| Drums' key range narrowed to one key | The sequencer's own hits are unchanged |
+| State round trip with four Drums and four Samplers | Kits, lanes, lane effects, modes, scenes, patterns, levels, ranges and a zone's Sampler come back |
+| All 251 factory presets against step 3 (no extra layers) | Bit-identical, all 251 |
+| CPU, `NeoBeatRender --bench` (share of one core here; idle 3.4%) | A Drums layer: 8.6% typical, 16.5% for 9 patterns in 10, 25% the busiest (Belleville Steel); by kit on the first pattern: Rubber City 10.5%, Clank Yard 8.2%, Latex Float 9.1%, MaterialLab 21.9%. Four Drums layers: 45.7% on one kit and pattern (each copy costs what the first does), 72.7% with four kits and patterns, MaterialLab among them. Layermax, half its cells lit: 7.9%. Matrixxxer: 3.8% typical, 16.9% the busiest Draw preset. Sampler, four-note chords on 8ths: 2.9%. Adding a Drums layer: about 200 ms on the editor's thread. |
+| Tests | `test_chain` 68 checks; the seven others pass; the host test 86 checks on seeds 7, 2026, 31337, 5 and 1234; pluginval strictness 10 on seeds 1, 2 and 3 |
+
 ## 18 December 2026 — NeoBeat 3.0, step 3: the frame, built
 
 The design is the user's (the plan doc's "The main window" and "Start screen", `PROPOSED-FEATURES.md` step 3). What
