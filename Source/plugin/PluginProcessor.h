@@ -102,8 +102,8 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     // ---- the editor (message thread)
-    void loadPreset (int index);          // one of the 128 patterns, into the scene being edited
-    void loadKit (int index);
+    void loadPreset (int index, bool quiet = false);          // one of the 128 patterns, into the scene being edited
+    void loadKit (int index, bool quiet = false);
     void audition (int pad, float velocity) noexcept { ws->audition (pad, velocity); }
     void auditionNote (int note, float velocity) noexcept { ws->auditionNote (note, velocity); }
     void auditionNoteOff (int note) noexcept { ws->auditionNoteOff (note); }
@@ -143,6 +143,7 @@ public:
     // ---- undo: one history per room. Call undoCommit after every gesture; what changed since the last
     // call becomes one step in that room's history.
     void undoCommit (int room);
+    bool browsing = false;          // the browser is trying presets (message thread): no undo steps meanwhile
     bool canUndo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].undo.empty(); }
     bool canRedo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].redo.empty(); }
     juce::String undoLabel (int room) const { return canUndo (room) ? history[(size_t) room].undo.back().label : juce::String(); }
@@ -199,6 +200,35 @@ public:
     std::atomic<double> suggestedBpm { 0.0 };          // a loaded kit's tempo, when the host keeps its own
     // "make this a default sequence": into the preset folder (so it is listed), and optionally what a new NeoBeat opens with
     bool makeDefault (const juce::File& njq, bool startWithIt, juce::String& error);
+
+    // ---- whole presets (step 7): every layer, the levers, the Stereoroom and their sounds, in one .NJQ
+    enum class Apply { Host, Preset, Audition };
+    static constexpr uint32_t kLockKit = 1, kLockPattern = 2;      // the browser's Lock
+    struct PresetInfo
+    {
+        juce::String name, type = "preset", genre, notes;          // type: preset, layer or kit
+        juce::StringArray tags, layers;
+        double tempo = 120.0; float swing = 0.62f;
+        int format = 0;
+    };
+    bool savePreset (const juce::File& file, const PresetInfo& info, juce::String& error);
+    bool openPreset (const juce::File& file, Apply how, uint32_t lock, juce::String& error);
+    static bool readPresetInfo (const juce::File& file, PresetInfo& info);
+    juce::File freePresetFile (const juce::String& name) const;    // the name, or the next free number after it
+    juce::StringArray autoTags() const;
+    juce::String presetName;                                       // the whole preset loaded or saved last (empty: a stock pattern)
+    std::unique_ptr<juce::XmlElement> stateXml();
+    void applyState (juce::XmlElement& xml, Apply how, uint32_t lock = 0);
+    void setQuietly (const juce::String& id, float plain, Apply how);
+    void endAudition();       // the browser closed without loading: back to what the parameters hold
+    struct Rating { int stars = 0; bool favourite = false; };
+    using Ratings = std::map<juce::String, Rating>;
+    static juce::File ratingsFile();
+    static Ratings loadRatings();
+    static void saveRatings (const Ratings&);
+    bool kitIntoLayer (const juce::File& file, int drums, juce::String& error);   // drums -1: a new Drums layer
+    bool saveLayer (const juce::File& file, int drums, const PresetInfo& info, juce::String& error);
+    bool editPresetInfo (juce::File& file, const PresetInfo& info, juce::String& error);
 
     // ---- a folder of samples into the lanes
     struct ImportReport { int found = 0, lanes = 0, rows = 0; juce::StringArray lines; };
@@ -263,6 +293,9 @@ public:
     juce::AbstractFifo tapFifo { 16384 };
     std::vector<float> tapBuffer = std::vector<float> (16384, 0.0f);
 
+    void fillKit (njq::Kit& kit, const juce::String& name);
+    bool loadKitFile (njq::Kit& kit, const juce::File& file, Apply how, uint32_t lock, juce::String& error);
+    void mergeLocked (juce::XmlElement& incoming, const juce::XmlElement& now, uint32_t lock);
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout (const nb::Library& lib);
     void readParameters() noexcept;

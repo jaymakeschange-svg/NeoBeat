@@ -525,15 +525,31 @@ inline void readStereo (const juce::XmlElement& st, nb::Project& P)
 
 // The Drums layers after the first and how many Sampler layers there are (step 4). Their scenes are written by
 // the processor beside this (they live in its pattern stores), under each DRUMS element as SCENE children.
+inline void writeSeqKeys (juce::XmlElement& e, const nb::SeqKeys& k)
+{
+    e.setAttribute ("keysHold", k.hold); e.setAttribute ("keysStart", k.start);
+    e.setAttribute ("keysTranspose", k.transpose ? 1 : 0); e.setAttribute ("keysGroup", k.group);
+}
+inline nb::SeqKeys readSeqKeys (const juce::XmlElement& e)
+{
+    nb::SeqKeys k;      // a project from before step 8 has none: the defaults, which play as KEY mode always did
+    k.hold = juce::jlimit (0, 1, e.getIntAttribute ("keysHold", k.hold));
+    k.start = juce::jlimit (0, 2, e.getIntAttribute ("keysStart", k.start));
+    k.transpose = e.getIntAttribute ("keysTranspose", k.transpose ? 1 : 0) != 0;
+    k.group = juce::jlimit (0, 4, e.getIntAttribute ("keysGroup", k.group));
+    return k;
+}
 inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
 {
     auto* ds = root.createNewChildElement ("DRUMSLAYERS");
     ds->setAttribute ("samplers", P.samplers);
+    writeSeqKeys (*ds, P.keys);                            // the first Drums layer's
     for (const auto& c : P.drums)
     {
         auto* e = ds->createNewChildElement ("DRUMS");
         e->setAttribute ("name", juce::String (c.name)); e->setAttribute ("kit", c.kit);
         e->setAttribute ("scene", c.scene); e->setAttribute ("mode", c.mode); e->setAttribute ("preset", c.preset);
+        writeSeqKeys (*e, c.keys);
         auto* pads = e->createNewChildElement ("PADS");
         for (int p = 0; p < nb::kNumPads; ++p)
         {
@@ -553,6 +569,7 @@ inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
 inline void readDrumsLayers (const juce::XmlElement& ds, nb::Project& P)
 {
     P.samplers = juce::jlimit (1, nb::kMaxSamplers, ds.getIntAttribute ("samplers", 1));
+    P.keys = readSeqKeys (ds);
     P.drums.clear();
     for (auto* e : ds.getChildWithTagNameIterator ("DRUMS"))
     {
@@ -563,6 +580,7 @@ inline void readDrumsLayers (const juce::XmlElement& ds, nb::Project& P)
         c.scene = juce::jlimit (0, nb::kNumScenes - 1, e->getIntAttribute ("scene", 0));
         c.mode = juce::jlimit (0, 2, e->getIntAttribute ("mode", 0));
         c.preset = e->getIntAttribute ("preset", -1);
+        c.keys = readSeqKeys (*e);
         if (auto* pads = e->getChildByName ("PADS"))
             for (auto* le : pads->getChildWithTagNameIterator ("PAD"))
             {

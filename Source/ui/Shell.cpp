@@ -1,10 +1,24 @@
-// NeoBeat 3.0 — the shell: the five regions of the frame (top bar, layer panel, room, inspector, keyboard strip),
+// NeoBeat 3.1 — the shell: the five regions of the frame (top bar, layer panel, room, inspector, keyboard strip),
 // the start screen over them, the windows and the overlays. The frame's own parts are in Frame.cpp.
 #include "UI.h"
 
 namespace ui
 {
 // ================================================================== header
+// SAVE: a click saves at once; a right-click opens the other ways to save, and what the old FILE menu held.
+// (A TextButton of its own, because a Pill cannot tell a right-click from a click.)
+class SaveButton final : public juce::TextButton
+{
+public:
+    SaveButton() : juce::TextButton ("SAVE") {}
+    std::function<void()> onRightClick;
+    void clicked (const juce::ModifierKeys& m) override
+    {
+        if (m.isPopupMenu()) { if (onRightClick) onRightClick(); }
+        else juce::TextButton::clicked (m);
+    }
+};
+
 class Header final : public juce::Component, public Part
 {
 public:
@@ -12,15 +26,15 @@ public:
     {
         addAndMakeVisible (lcd);
         lcd.setInterceptsMouseClicks (false, false);      // the console is clicked through the header (mouseDown)
-        for (auto* b : { &home, &save, &undo, &redo, &kit, &toneButton }) addAndMakeVisible (b);
+        for (auto* b : std::initializer_list<juce::Button*> { &home, &save, &undo, &redo, &toneButton }) addAndMakeVisible (b);
         home.onClick = [this] { ctx.home = true; if (ctx.refreshAll) ctx.refreshAll(); };
         home.setTooltip ("Back to the start screen: pick a function, or a preset");
-        save.onClick = [this] { saveAs(); };
-        save.setTooltip ("Save the preset: the kit, its sequence and every layer, as an .NJQ file");
+        save.onClick = [this] { saveNow(); };
+        save.onRightClick = [this] { saveMenu(); };
+        save.setTooltip ("Save the preset as it is, every layer and its sounds, under the next free name. Then type a name and #tags beside it if you like. "
+                         "Right-click: save a layer alone, the kit for Batchcut, open a file, import, export, MIDI out");
         undo.onClick = [this] { ctx.proc.undo (ctx.room); if (ctx.refreshAll) ctx.refreshAll(); };
         redo.onClick = [this] { ctx.proc.redo (ctx.room); if (ctx.refreshAll) ctx.refreshAll(); };
-        kit.onClick = [this] { kitMenu(); };
-        kit.setTooltip ("Presets on disk, a folder of samples, export, MIDI out");
         toneButton.onClick = [this] { ctx.toneOpen = ! ctx.toneOpen; if (ctx.toneOpen) ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
         toneButton.setTooltip ("TONE: the sound chain every sound passes through - Colour, the bus compressor, the transient designer, "
                                "the disperser and the mastering EQ");
@@ -33,6 +47,18 @@ public:
         play.setClickingTogglesState (true);
         play.onClick = [this] { ctx.proc.setParam ("run", play.getToggleState() ? 1.0f : 0.0f); };
         play.setTooltip ("Standalone: run the sequencer without a host transport");
+        // the name and tags of what was just saved, in place of the status line for a few seconds
+        for (auto* e : { &nameEd, &tagsEd })
+        {
+            addChildComponent (e);
+            e->setFont (font (12.5f));
+            e->onReturnKey = [this] { renameSaved(); };
+            e->onEscapeKey = [this] { savedUntil = 0; };
+            e->onTextChange = [this] { savedUntil = juce::Time::getMillisecondCounter() + 8000; };
+        }
+        nameEd.setTooltip ("The name it was saved under. Type another and press Return to rename the file");
+        tagsEd.setTextToShowWhenEmpty ("#tags", C::lcdDim());
+        tagsEd.setTooltip ("Words to find it by in the browser, each with # or a space between. Return keeps them");
         refresh();
     }
 
@@ -45,9 +71,11 @@ public:
         paintGem (g, { brand.getX() + 12, brand.getCentreY() - 5, 10, 10 });
         g.setFont (caps (16.0f)); g.setColour (C::text());
         g.drawText ("NEOBEAT", brand.toNearestInt().withTrimmedLeft (28).withTrimmedBottom (14), juce::Justification::centredLeft);
-        paintLabel (g, "3.0 | NJS WORKSTATION", brand.toNearestInt().withTrimmedLeft (28).withTrimmedTop (30), juce::Justification::centredLeft, 6.0f);
+        paintLabel (g, "3.1 | NJS WORKSTATION", brand.toNearestInt().withTrimmedLeft (28).withTrimmedTop (30), juce::Justification::centredLeft, 6.0f);
         paintLabel (g, "THE PRESET | CLICK TO BROWSE", { 234, 0, 300, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
         paintLabel (g, "THIS ROOM", { 612, 4, 104, 12 }, juce::Justification::centred, 6.5f, C::dim());
+        if (nameEd.isVisible())
+            paintLabel (g, "SAVED AS | RETURN RENAMES                    #TAGS | RETURN KEEPS THEM", { nameEd.getX(), 4, 440, 12 }, juce::Justification::centredLeft, 6.5f, C::amber().darker (0.35f));
     }
 
     void resized() override
@@ -56,8 +84,9 @@ public:
         lcd.setBounds (234, 12, 300, 48);
         save.setBounds (542, 18, 62, 36);
         undo.setBounds (612, 18, 50, 36); redo.setBounds (666, 18, 50, 36);
-        kit.setBounds (724, 18, 62, 36);
-        status.setBounds (798, 18, 300, 36);
+        status.setBounds (728, 18, 360, 36);
+        nameEd.setBounds (728, 22, 220, 30);
+        tagsEd.setBounds (954, 22, 270, 30);
         toneButton.setBounds (1236, 18, 72, 36);
         master.setBounds (1316, 4, 64, 66);
         play.setBounds (1390, 16, 40, 40);
@@ -70,7 +99,8 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (lcd.getBounds().contains (e.getPosition())) { ctx.home = true; if (ctx.refreshAll) ctx.refreshAll(); }   // the console opens the presets
+        // the console opens the preset browser (fix 7: a window, not a dropdown)
+        if (e.eventComponent == this && lcd.getBounds().contains (e.getPosition())) { ctx.browsing = true; if (ctx.refreshAll) ctx.refreshAll(); }
     }
 
     void tick() override
@@ -78,9 +108,13 @@ public:
         const int idx = ctx.proc.currentPreset.load();
         const auto mode = (int) ctx.proc.apvts.getRawParameterValue ("mode")->load();
         const juce::String m = mode == 0 ? (ctx.proc.hostSynced.load() ? "HOST PLAYING" : "HOST") : mode == 1 ? "KEY" : "PADS";
-        const juce::String name = ctx.proc.currentNjq.isNotEmpty() ? juce::File (ctx.proc.currentNjq).getFileNameWithoutExtension() : juce::String (nb::patternPreset (idx).name);
-        lcd.set ((ctx.proc.currentNjq.isNotEmpty() ? juce::String ("NJQ") : juce::String (idx + 1).paddedLeft ('0', 3)) + "  " + name.toUpperCase(),
+        const bool file = ctx.proc.currentNjq.isNotEmpty() || ctx.proc.presetName.isNotEmpty();
+        lcd.set ((file ? juce::String ("NJQ") : juce::String (idx + 1).paddedLeft ('0', 3)) + "  " + shownName().toUpperCase(),
                  juce::String (ctx.proc.displayBpm.load(), 1) + " BPM | SWING " + juce::String (juce::roundToInt (ctx.proc.apvts.getRawParameterValue ("swing")->load() * 100)) + "% | " + m);
+        // the name and tags strip stays while it is being typed in
+        const bool editing = nameEd.hasKeyboardFocus (false) || tagsEd.hasKeyboardFocus (false);
+        const bool strip = savedFile != juce::File() && (editing || juce::Time::getMillisecondCounter() < savedUntil);
+        if (strip != nameEd.isVisible()) { nameEd.setVisible (strip); tagsEd.setVisible (strip); status.setVisible (! strip); repaint(); }
         auto& r = ctx.proc.renderer();
         const int fx = ctx.proc.workstation().activeUnits();
         if (ctx.litLever >= 0)      // a lever being touched: what it moves (step 5)
@@ -100,11 +134,94 @@ public:
     }
 
 private:
+    // what the console calls the preset: the name it was saved or opened under, else the stock pattern's
+    juce::String shownName() const
+    {
+        if (ctx.proc.presetName.isNotEmpty()) return ctx.proc.presetName;
+        if (ctx.proc.currentNjq.isNotEmpty()) return juce::File (ctx.proc.currentNjq).getFileNameWithoutExtension();
+        return juce::String (nb::patternPreset (juce::jlimit (0, nb::numPatterns() - 1, ctx.proc.currentPreset.load())).name);
+    }
+    static juce::String layerWord (int l)
+    {
+        if (const int d = nb::drumsIndex (l); d >= 0) return d == 0 ? juce::String ("drums") : "drums" + juce::String (d + 1);
+        if (l == nb::kLayerMatrix) return "matrixxxer";
+        if (l == nb::kLayerGrid) return "layermax";
+        if (const int s = nb::samplerIndex (l); s >= 0) return "sampler" + juce::String (s + 1);
+        return {};
+    }
+    // the details a save starts with: the genre of the stock pattern under it, the tags NeoBeat can tell, and
+    // the tags the loaded preset already had
+    NeoBeatProcessor::PresetInfo startingInfo (const juce::String& name)
+    {
+        NeoBeatProcessor::PresetInfo info;
+        info.name = name;
+        const int idx = juce::jlimit (0, nb::numPatterns() - 1, ctx.proc.currentPreset.load());
+        info.genre = juce::String (nb::patternPreset (idx).family);
+        info.tags = ctx.proc.autoTags();
+        if (ctx.proc.currentNjq.isNotEmpty())
+        {
+            NeoBeatProcessor::PresetInfo was;
+            if (NeoBeatProcessor::readPresetInfo (juce::File (ctx.proc.currentNjq), was))
+            {
+                info.tags.addArray (was.tags); info.notes = was.notes;
+                if (was.genre.isNotEmpty()) info.genre = was.genre;
+            }
+        }
+        info.tags.removeDuplicates (true); info.tags.removeEmptyStrings();
+        for (int l : shownLayers (ctx.P())) if (auto w = layerWord (l); w.isNotEmpty()) info.layers.add (w);
+        return info;
+    }
+
+    // One click: saved at once under the next free name (nothing is overwritten), then the strip to rename and tag.
+    void saveNow()
+    {
+        auto info = startingInfo (shownName());
+        const auto f = ctx.proc.freePresetFile (info.name);
+        info.name = f.getFileNameWithoutExtension();
+        juce::String err;
+        if (! ctx.proc.savePreset (f, info, err)) { ctx.noticesShown.removeString ("save"); ctx.notify ("save", "COULD NOT SAVE", err); return; }
+        showSaved (f, info);
+        ctx.commit();
+    }
+    void saveLayerNow (int drums)
+    {
+        auto info = startingInfo (shownName() + " Drums " + juce::String (drums + 1));
+        info.type = "layer";
+        const auto f = ctx.proc.freePresetFile (info.name);
+        info.name = f.getFileNameWithoutExtension();
+        juce::String err;
+        if (! ctx.proc.saveLayer (f, drums, info, err)) { ctx.noticesShown.removeString ("save"); ctx.notify ("save", "COULD NOT SAVE", err); return; }
+        showSaved (f, info);
+    }
+    void showSaved (const juce::File& f, const NeoBeatProcessor::PresetInfo& info)
+    {
+        savedFile = f; savedInfo = info;
+        nameEd.setText (info.name, false);
+        tagsEd.setText (info.tags.isEmpty() ? juce::String() : "#" + info.tags.joinIntoString (" #"), false);
+        savedUntil = juce::Time::getMillisecondCounter() + 8000;
+        tick();
+        nameEd.grabKeyboardFocus(); nameEd.selectAll();
+    }
+    void renameSaved()
+    {
+        if (! savedFile.existsAsFile()) return;
+        auto info = savedInfo;
+        info.name = nameEd.getText().trim();
+        info.tags = juce::StringArray::fromTokens (tagsEd.getText().replace ("#", " "), " ,", "");
+        info.tags.removeEmptyStrings(); info.tags.removeDuplicates (true);
+        juce::String err;
+        if (! ctx.proc.editPresetInfo (savedFile, info, err)) { ctx.noticesShown.removeString ("save"); ctx.notify ("save", "COULD NOT RENAME", err); return; }
+        savedInfo = info; savedInfo.name = savedFile.getFileNameWithoutExtension();
+        nameEd.setText (savedInfo.name, false);
+        savedUntil = juce::Time::getMillisecondCounter() + 1500;     // done: the status line comes back shortly
+        unfocusAllComponents();
+    }
+
     void saveAs()
     {
         const auto st2 = shared::Settings::load();
-        const juce::String suggested = ctx.proc.currentNjq.isNotEmpty() ? juce::File (ctx.proc.currentNjq).getFileName() : juce::String ("My sequence.NJQ");
-        chooser = std::make_unique<juce::FileChooser> ("Save the preset", st2.presets().getChildFile (suggested), "*.NJQ");
+        const juce::String suggested = ctx.proc.freePresetFile (shownName() + " kit").getFileName();
+        chooser = std::make_unique<juce::FileChooser> ("Save the kit for Batchcut and MidiJaQ (the first Drums layer, its kit and its four scenes)", st2.presets().getChildFile (suggested), "*.NJQ");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
         {
             auto f = fc.getResult();
@@ -114,70 +231,69 @@ private:
             if (ctx.proc.saveNjq (f, f.getFileNameWithoutExtension(), err)) afterNjq (f); else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT SAVE", err); }
         });
     }
-
     void afterNjq (const juce::File& f)
     {
         if (shared::Settings::load().askDefault) { ctx.overlay = 4; ctx.overlayFile = f.getFullPathName(); }
         ctx.commit();
         if (ctx.refreshAll) ctx.refreshAll();
     }
-    void kitMenu()
+
+    // Right-click SAVE: the other saves, then what the FILE button held (it went with fix 7).
+    void saveMenu()
     {
         const auto st = shared::Settings::load();
-        njqList = ctx.proc.njqFiles();
-        juce::PopupMenu m, mine;
-        for (int i = 0; i < njqList.size() && i < 400; ++i)
-            mine.addItem (2000 + i, njqList[i].getFileNameWithoutExtension(), true, njqList[i].getFullPathName() == ctx.proc.currentNjq);
-        if (njqList.isEmpty()) mine.addItem (1999, "(none yet: save one, or make one in Batchcut's Kit room)", false);
-        m.addSectionHeader ("KITS AND SEQUENCES (.NJQ)");
-        m.addSubMenu ("My sequences", mine);
-        m.addItem (1, "Load a .NJQ file...");
-        m.addItem (2, "Save as .NJQ...");
+        const int drums = nb::drumsIndex (ctx.layer);
+        juce::PopupMenu m;
+        m.addSectionHeader ("SAVE");
+        m.addItem (1, "Save the preset (as a click does)");
+        m.addItem (2, drums >= 0 ? "Save Drums " + juce::String (drums + 1) + " on its own, as a layer" : juce::String ("Save a Drums layer on its own (open one first)"), drums >= 0);
+        m.addItem (3, "Save the kit for Batchcut and MidiJaQ, as .NJQ...");
         m.addItem (7, "Make this a default sequence...", ctx.proc.currentNjq.isNotEmpty());
         m.addItem (8, "Start with the stock pattern again", st.startupNjq.isNotEmpty());
+        m.addSectionHeader ("FILES");
+        m.addItem (9, "Open a .NJQ file...");
         m.addItem (6, "Preset folder: " + st.presets().getFullPathName() + " ...");
-        m.addSectionHeader ("SAMPLES");
-        m.addItem (3, "Import a folder of samples into the lanes...");
+        m.addItem (10, "Import a folder of samples into the lanes...");
         m.addSectionHeader ("OUT");
         m.addItem (4, "Export the pattern as WAV and MIDI...");
         m.addItem (5, "MIDI out: NeoBeat as a sequencer...");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&kit), [this] (int r)
+        juce::Component::SafePointer<Header> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&save), [safe, drums] (int r)
         {
-            if (r <= 0) return;
+            if (safe == nullptr || r <= 0) return;
+            auto& h = *safe;
+            auto& ctx = h.ctx;
             const auto st2 = shared::Settings::load();
-            if (r >= 2000 && r - 2000 < njqList.size())
+            if (r == 1) h.saveNow();
+            if (r == 2) h.saveLayerNow (drums);
+            if (r == 3) h.saveAs();
+            if (r == 9)
             {
-                juce::String err; const auto f = njqList[r - 2000];
-                if (ctx.proc.loadNjq (f, err)) { ctx.commit(); if (ctx.refreshAll) ctx.refreshAll(); }
-                else ctx.notify ("njq:" + err, "COULD NOT LOAD", err);
-            }
-            if (r == 1)
-            {
-                chooser = std::make_unique<juce::FileChooser> ("Load a kit and its sequence", st2.presets(), "*.njq;*.NJQ");
-                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+                h.chooser = std::make_unique<juce::FileChooser> ("Open a preset or a kit", st2.presets(), "*.njq;*.NJQ");
+                h.chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
                 {
                     const auto f = fc.getResult();
-                    if (! f.existsAsFile()) return;
+                    if (safe == nullptr || ! f.existsAsFile()) return;
                     juce::String err;
-                    if (ctx.proc.loadNjq (f, err)) afterNjq (f); else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT LOAD", err); }
+                    if (safe->ctx.proc.openPreset (f, NeoBeatProcessor::Apply::Preset, 0, err)) safe->afterNjq (f);
+                    else { safe->ctx.noticesShown.removeString ("njq"); safe->ctx.notify ("njq", "COULD NOT LOAD", err); }
                 });
             }
-            if (r == 2) saveAs();
-            if (r == 3)
+            if (r == 10)
             {
-                chooser = std::make_unique<juce::FileChooser> ("A folder of samples", st2.importFolder.isNotEmpty() ? juce::File (st2.importFolder) : juce::File());
-                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+                h.chooser = std::make_unique<juce::FileChooser> ("A folder of samples", st2.importFolder.isNotEmpty() ? juce::File (st2.importFolder) : juce::File());
+                h.chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
                 {
-                    if (! fc.getResult().isDirectory()) return;
-                    ctx.overlay = 3; ctx.overlayFile = fc.getResult().getFullPathName();
-                    if (ctx.refreshAll) ctx.refreshAll();
+                    if (safe == nullptr || ! fc.getResult().isDirectory()) return;
+                    safe->ctx.overlay = 3; safe->ctx.overlayFile = fc.getResult().getFullPathName();
+                    if (safe->ctx.refreshAll) safe->ctx.refreshAll();
                 });
             }
             if (r == 4 || r == 5) { ctx.overlay = r == 4 ? 1 : 2; if (ctx.refreshAll) ctx.refreshAll(); }
             if (r == 6)
             {
-                chooser = std::make_unique<juce::FileChooser> ("The folder your .NJQ kits live in (Batchcut saves there too)", st2.presets());
-                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [] (const juce::FileChooser& fc)
+                h.chooser = std::make_unique<juce::FileChooser> ("The folder your presets and .NJQ kits live in (Batchcut saves there too)", st2.presets());
+                h.chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [] (const juce::FileChooser& fc)
                 {
                     if (! fc.getResult().isDirectory()) return;
                     auto st3 = shared::Settings::load(); st3.presetFolder = fc.getResult().getFullPathName(); st3.save();
@@ -190,9 +306,13 @@ private:
 
     Ctx& ctx;
     LcdBox lcd, status;
-    Pill home { "HOME" }, save { "SAVE" }, undo { "UNDO" }, redo { "REDO" }, kit { "FILE" }, toneButton { "TONE" }, play;
+    Pill home { "HOME" }, undo { "UNDO" }, redo { "REDO" }, toneButton { "TONE" }, play;
+    SaveButton save;
     Knob master;
-    juce::Array<juce::File> njqList;
+    juce::TextEditor nameEd, tagsEd;
+    juce::File savedFile;
+    NeoBeatProcessor::PresetInfo savedInfo;
+    juce::uint32 savedUntil = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -645,6 +765,11 @@ Shell::Shell (NeoBeatProcessor& p) : ctx (p)
     for (auto* c : { header.get(), tree.get(), inspector.get(), strip.get(), fsWindow.get(), bdWindow.get(), bandsWindow.get(), toneWindow.get(), routeList.get() })
         if (auto* part = dynamic_cast<Part*> (c)) parts.push_back (part);
     for (auto& r : rooms) if (auto* part = dynamic_cast<Part*> (r.get())) parts.push_back (part);
+    // the console's preset window (fix 7), over the rooms and their windows
+    browser = makeBrowser (ctx, false, true);
+    addChildComponent (*browser);
+    if (auto* part = dynamic_cast<Part*> (browser.get())) parts.push_back (part);
+    browserOnClose (browser.get(), [this] { ctx.browsing = false; browser->setVisible (false); shownBrowser = false; if (ctx.refreshAll) ctx.refreshAll(); });
     addChildComponent (*start);                               // over everything but the overlays
     if (auto* part = dynamic_cast<Part*> (start.get())) parts.push_back (part);
     ctx.home = p.showStart.load();
@@ -687,6 +812,7 @@ void Shell::resized()
     bandsWindow->setBounds (70, 52, 1300, 836);      // the shared BANDS panel is laid out at 1280 x 736
     toneWindow->setBounds (16, 76, 1408, 330);
     routeList->setBounds (250, 120, 880, 560);
+    browser->setBounds (150, 78, 1140, 756);
     overlays[0]->setBounds (390, 150, 660, 520);
     overlays[1]->setBounds (300, 96, 840, 700);
     overlays[2]->setBounds (390, 150, 660, 560);
@@ -731,6 +857,10 @@ void Shell::refresh()
     if (ctx.bandsOpen) bandsWindow->toFront (false);
     if (ctx.toneOpen) toneWindow->toFront (false);
     if (ctx.listOpen) routeList->toFront (false);
+    if (ctx.home) ctx.browsing = false;                  // the start screen has the browser in it already
+    browser->setVisible (ctx.browsing);
+    if (ctx.browsing) { browser->toFront (false); if (! shownBrowser) browserOpen (browser.get()); }
+    shownBrowser = ctx.browsing;
     for (int i = 0; i < 4; ++i) { overlays[(size_t) i]->setVisible (ctx.overlay == i + 1); if (ctx.overlay == i + 1) overlays[(size_t) i]->toFront (false); }
     overlays[4]->setVisible (ctx.noticeText.isNotEmpty());
     if (ctx.noticeText.isNotEmpty()) overlays[4]->toFront (false);

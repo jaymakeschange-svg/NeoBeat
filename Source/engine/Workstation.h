@@ -51,8 +51,9 @@ struct DrumsLive
     std::array<bool, kNumPads> mute {};
     SongSettings song;
     int scene = 0, mode = 0;
+    SeqKeys keys;
 };
-struct DrumsLiveState { std::array<DrumsLive, kMaxDrums - 1> copies {}; uint64_t serial = 0; };
+struct DrumsLiveState { std::array<DrumsLive, kMaxDrums - 1> copies {}; SeqKeys first; uint64_t serial = 0; };
 
 class Workstation
 {
@@ -91,7 +92,7 @@ public:
         stageRoom.prepare (sr); stageRoom.set (stageSet.size, stageSeconds (stageSet), stageDampHz (stageSet));
         stageMono.prepare (sr);
         stageTail = 0; stageHold = 0.0;
-        heldKeys = 0; internalPpq = 0.0; keyPpq = 0.0;
+        internalPpq = 0.0; keyRuns.fill (KeyRun()); keyHostWas = false;
         haveLayerState = false;
         for (auto& o : pendingOffs) o = {};
         // the other Drums layers: a copy of the engine each, sharing its built sounds, and a sequencer each.
@@ -127,6 +128,7 @@ public:
     Engine* copyKit (int copy) noexcept { return copy >= 0 && copy < kMaxDrums - 1 ? copies[(size_t) copy].engine.get() : nullptr; }
     // for the editor: where each copy's sequencer is
     std::array<std::atomic<int>, kMaxDrums - 1> copyStep {}, copyScene {};
+    int keySemitones (int layer) const noexcept { return layer >= 0 && layer < kMaxDrums ? keyRuns[(size_t) layer].semis : 0; }   // the tests: what a key moved
 
     void startRenderer() { renderer->start (sr); }
 
@@ -196,44 +198,110 @@ public:
         }
 
         // ---- transport
-        const bool keysWereHeld = heldKeys > 0;
         events.clear();
-        for (int i = 0; i < numMidi; ++i)
+        const double pps = bpm / 60.0 / sr;          // quarter notes per sample
+        const SeqKeys firstKeys = dl != nullptr ? dl->first : SeqKeys();
+        auto keysOf = [&] (int k) -> const SeqKeys& { return k == 0 ? firstKeys : dl->copies[(size_t) k - 1].keys; };
+        auto modeOf = [&] (int k) { return k == 0 ? bp.mode : (copyOn[(size_t) k - 1] ? dl->copies[(size_t) k - 1].mode : 0); };
+        // A key down on a layer in KEY mode. Held: the first key arms it. Latch: a press arms it, or stops it if it
+        // is playing or waiting. It starts on the host's next bar or beat, or at once; with the host stopped there
+        // is no bar to wait for, so at once, from the key's own sample.
+        auto keyDown = [&] (int k, int note, int at)
         {
-            const auto& m = midi[i];
+            const auto& ks = keysOf (k);
+            auto& r = keyRuns[(size_t) k];
+            if (ks.hold == 1 && (r.armed || r.running)) { r = KeyRun(); return; }
+            ++r.held;
+            r.semis = ks.transpose ? note - kKeyRoot : 0;
+            if (r.armed || r.running) return;
+            r.armed = true;
+            const double here = tr.hostPpq + at * pps;
+            if (! tr.hostPlaying) r.ppq = -at * pps;
+            else r.startPpq = ks.start == 0 ? std::ceil (here / 4.0 - 1.0e-9) * 4.0 : ks.start == 1 ? std::ceil (here - 1.0e-9) : here;
+        };
+        auto keyUp = [&] (int k)
+        {
+            if (keysOf (k).hold == 1) return;           // latch: lifting the key changes nothing
+            auto& r = keyRuns[(size_t) k];
+            r.held = std::max (0, r.held - 1);
+            if (r.held == 0) r = KeyRun();
+        };
+        // Key mode: the keys from C3 up start a Drums layer's sequence, where that layer listens (its key range and
+        // channel). A key taken that way plays nothing else in that layer; bit 0 of `taken` is the first Drums
+        // layer, bit c+1 the copy c.
+        auto onMidi = [&] (const MidiIn& m)
+        {
             const int at = std::max (0, std::min (n - 1, m.offset));
             if (m.type == 2)
             {
-                heldKeys = 0; engine->allNotesOff(); players->allOff(); marks->allOff(); units->allOff(); gridKeyOn = false;
-                for (auto& c : copies) if (c.ready.load (std::memory_order_acquire)) { c.heldKeys = 0; c.engine->allNotesOff(); }
-                continue;
+                engine->allNotesOff(); players->allOff(); marks->allOff(); units->allOff(); gridKeyOn = false;
+                keyRuns.fill (KeyRun());
+                for (auto& c : copies) if (c.ready.load (std::memory_order_acquire)) c.engine->allNotesOff();
+                return;
             }
-            // Key mode: the keys from C3 up hold a Drums layer's sequence, if that layer listens on this channel
-            // (and, for the layers after the first, on this key). A key taken that way plays nothing else in
-            // that layer; bit 0 of `taken` is the first Drums layer, bit c+1 the copy c.
             int taken = 0;
-            const bool drumsChannel = lv == nullptr || lv->layerMix[(size_t) kLayerDrums].channel == 0 || m.channel == 0
-                                   || lv->layerMix[(size_t) kLayerDrums].channel == m.channel;
-            if (bp.mode == 1 && m.note >= kKeyRoot && drumsChannel)
+            for (int k = 0; k < kMaxDrums; ++k)
             {
-                if (m.type == 0) { ++heldKeys; keySemis = m.note - kKeyRoot; }
-                else heldKeys = std::max (0, heldKeys - 1);
-                taken |= 1;
-            }
-            for (int c = 0; c < kMaxDrums - 1; ++c)
-            {
-                if (! copyOn[(size_t) c] || dl->copies[(size_t) c].mode != 1 || m.note < kKeyRoot) continue;
-                const LayerMix* lm = lv != nullptr ? &lv->layerMix[(size_t) drumsLayer (c + 1)] : nullptr;
+                if (modeOf (k) != 1 || m.note < kKeyRoot) continue;
+                const LayerMix* lm = lv != nullptr ? &lv->layerMix[(size_t) drumsLayer (k)] : nullptr;
                 if (lm != nullptr && ! lm->hears (m.note, lm->velLo, m.channel)) continue;     // its keys and channel (velocity: not for holding)
-                auto& cp = copies[(size_t) c];
-                if (m.type == 0) { if (cp.heldKeys == 0) cp.keyPpq = 0.0; ++cp.heldKeys; cp.keySemis = m.note - kKeyRoot; }
-                else cp.heldKeys = std::max (0, cp.heldKeys - 1);
-                taken |= 1 << (c + 1);
+                if (m.type == 0) keyDown (k, m.note, at); else keyUp (k);
+                taken |= 1 << k;
             }
-            if (taken == (1 | (((1 << (kMaxDrums - 1)) - 1) << 1))) continue;
+            if (taken == (1 << kMaxDrums) - 1) return;
             addEvent ({ at, m.type == 0 ? Ev::NoteOn : Ev::NoteOff, m.note, m.channel, m.velocity, 0.0f, 0, taken, 0.0, 0 });
+        };
+        for (int i = 0; i < numMidi; ++i) onMidi (midi[i]);
+        // a key the editor's keyboard plays counts as a key from Ableton
+        {
+            const int off = pendingNoteOff.exchange (-1);
+            if (off >= 0) onMidi ({ 0, 1, off, 0.0f, 0 });
+            const int note = pendingNote.exchange (-1);
+            if (note >= 0) onMidi ({ 0, 0, note, pendingNoteVel.load(), 0 });
         }
-        if (bp.mode == 1 && heldKeys > 0 && ! keysWereHeld) keyPpq = 0.0;
+        // The host started or stopped under a layer that keys run. Stopped: a latched layer stops with it (fix N2),
+        // a held one plays on from where it was, on its own clock. Started: it carries on from where it is.
+        if (tr.hostPlaying != keyHostWas)
+        {
+            for (int k = 0; k < kMaxDrums; ++k)
+            {
+                auto& r = keyRuns[(size_t) k];
+                if (! r.armed && ! r.running) continue;
+                if (! tr.hostPlaying)
+                {
+                    if (keysOf (k).hold == 1 || modeOf (k) != 1) { r = KeyRun(); continue; }
+                    r.ppq = r.running ? r.lastPos : 0.0;
+                }
+                else r.startPpq = r.running ? tr.hostPpq - r.ppq : tr.hostPpq;
+            }
+            keyHostWas = tr.hostPlaying;
+        }
+        // where a KEY-mode layer is this block. Its first block can begin a little before its start (the bar line
+        // falls inside the block): q0 is then just below 0, and the hits before 0 are left out where it is used.
+        auto keyBlock = [&] (int k, double& q0) -> bool
+        {
+            auto& r = keyRuns[(size_t) k];
+            if (modeOf (k) != 1) { r = KeyRun(); return false; }
+            if (! r.armed && ! r.running) return false;
+            if (tr.hostPlaying)
+            {
+                if (! r.running && tr.hostPpq + pps * n <= r.startPpq) return false;
+                q0 = tr.hostPpq - r.startPpq;
+                // the host jumped back past where it started (a loop, a locate): it carries on from that bar
+                if (r.running && q0 < 0.0) { r.startPpq = std::floor (tr.hostPpq / 4.0) * 4.0; q0 = tr.hostPpq - r.startPpq; }
+            }
+            else q0 = r.ppq;
+            if (! r.running)
+            {
+                r.running = true; r.armed = false;
+                // a layer that starts stops the others in its group
+                if (const int g = keysOf (k).group; g > 0)
+                    for (int o = 0; o < kMaxDrums; ++o)
+                        if (o != k && modeOf (o) == 1 && keysOf (o).group == g) keyRuns[(size_t) o] = KeyRun();
+            }
+            r.lastPos = q0;
+            return true;
+        };
         for (int p = 0; p < kNumPads; ++p)
         {
             const float a = pendingAudition[(size_t) p].exchange (0.0f);
@@ -246,21 +314,20 @@ public:
                 if (a > 0.0f) addEvent ({ 0, Ev::CopyHit, p, 0, a, 0.0f, 0, c, 0.0, 0 });
             }
         {
-            const int off = pendingNoteOff.exchange (-1);
-            if (off >= 0) addEvent ({ 0, Ev::NoteOff, off, 0, 0.0f, 0.0f, 0, 0, 0.0, 0 });
-            const int note = pendingNote.exchange (-1);
-            if (note >= 0) addEvent ({ 0, Ev::NoteOn, note, 0, pendingNoteVel.load(), 0.0f, 0, 0, 0.0, 0 });
             const int lane = pendingMidiTest.exchange (-1);
             if (lane >= 0 && lane < kNumPads) sendNote (lane, 0.8f, 0, 0.0f, midiOut);
         }
 
         bool seqOn = false; double ppq0 = 0.0; float semis = 0.0f;
+        if (bp.mode != 1) keyRuns[0] = KeyRun();
+        for (int c = 0; c < kMaxDrums - 1; ++c) if (modeOf (c + 1) != 1) keyRuns[(size_t) c + 1] = KeyRun();
         if (bp.mode == 0)
         {
             if (tr.hostPlaying) { seqOn = true; ppq0 = tr.hostPpq; }
             else if (bp.run) { seqOn = true; ppq0 = internalPpq; }
         }
-        else if (bp.mode == 1 && heldKeys > 0) { seqOn = true; ppq0 = tr.hostPlaying ? tr.hostPpq : keyPpq; semis = (float) keySemis; }
+        else if (bp.mode == 1) { double q = 0.0; if (keyBlock (0, q)) { seqOn = true; ppq0 = q; semis = (float) keyRuns[0].semis; } }
+        const bool keyLead = bp.mode == 1 && seqOn && ppq0 < 0.0;     // a key's first block: nothing before its start
         const double ppqPerSample = bpm / 60.0 / sr;
         const double ppq1 = ppq0 + ppqPerSample * n;
         playing = seqOn; blockPpq = ppq0;
@@ -361,7 +428,8 @@ public:
             seqEvents.clear();
             sequencer.collect (ppq0, bpm, n, true, swing, semis, seqEvents);
             for (const auto& e : seqEvents)
-                addEvent ({ e.offset, Ev::SeqNote, e.pad, e.step, e.velocity, semis, e.sub, 0, e.ppq, e.scene });
+                if (! keyLead || e.ppq >= -1.0e-9)
+                    addEvent ({ e.offset, Ev::SeqNote, e.pad, e.step, e.velocity, semis, e.sub, 0, e.ppq, e.scene });
             // the hits a frame (or several) from now: their spectral effects start early, so they land on the step
             if (lv != nullptr && lv->anyLatency)
                 for (int k = 1; k < kMaxChain; ++k)
@@ -369,11 +437,11 @@ public:
                     seqEvents.clear();
                     sequencer.collect (ppq0 + k * kFrame * ppqPerSample, bpm, n, true, swing, semis, seqEvents);
                     for (const auto& e : seqEvents)
-                        if (e.sub == 0) addEvent ({ e.offset, Ev::PreHit, e.pad, e.step, e.velocity, semis, e.sub, k * kFrame, e.ppq, e.scene });
+                        if (e.sub == 0 && (! keyLead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::PreHit, e.pad, e.step, e.velocity, semis, e.sub, k * kFrame, e.ppq, e.scene });
                 }
             if (lv != nullptr) scheduleFollows (*lv, ppq0, ppq1, ppqPerSample, n);
             if (rt != nullptr) { scheduleGrid (*rt, ppq0, ppq1, ppqPerSample, n); scheduleMarks (*rt, ppq0, ppq1, ppqPerSample, n, semis); }
-            const auto w = sequencer.whereAt (ppq0);
+            const auto w = sequencer.whereAt (std::max (keyLead ? 0.0 : ppq0, ppq0));
             playStep.store (w.step); playScene.store (w.scene); playLink.store (w.link);
         }
         else
@@ -396,7 +464,8 @@ public:
                 if (tr.hostPlaying) { on = true; q0 = tr.hostPpq; }
                 else if (bp.run) { on = true; q0 = runPpq; }
             }
-            else if (d.mode == 1 && cp.heldKeys > 0) { on = true; q0 = tr.hostPlaying ? tr.hostPpq : cp.keyPpq; sm = (float) cp.keySemis; }
+            else if (d.mode == 1) { if (keyBlock (c + 1, q0)) { on = true; sm = (float) keyRuns[(size_t) c + 1].semis; } }
+            const bool lead = d.mode == 1 && on && q0 < 0.0;
             const int want = std::max (0, std::min (d.scene, kNumScenes - 1));
             if (! on) cp.sequencer.setLiveSceneNow (want);
             else
@@ -410,19 +479,19 @@ public:
                 cp.events.clear();
                 cp.sequencer.collect (q0, bpm, n, true, swing, sm, cp.events);
                 for (const auto& e : cp.events)
-                    if (! d.mute[(size_t) e.pad]) addEvent ({ e.offset, Ev::CopyHit, e.pad, e.step, e.velocity, sm, e.sub, c, e.ppq, e.scene });
-                const auto w = cp.sequencer.whereAt (q0);
+                    if (! d.mute[(size_t) e.pad] && (! lead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::CopyHit, e.pad, e.step, e.velocity, sm, e.sub, c, e.ppq, e.scene });
+                const auto w = cp.sequencer.whereAt (std::max (lead ? 0.0 : q0, q0));
                 copyStep[(size_t) c].store (w.step); copyScene[(size_t) c].store (w.scene);
             }
             else { copyStep[(size_t) c].store (-1); copyScene[(size_t) c].store (cp.sequencer.currentLiveScene()); }
-            if (d.mode == 1 && cp.heldKeys > 0 && ! tr.hostPlaying) cp.keyPpq += ppqPerSample * n;
             cp.wasOn = on;
         }
         if (! tr.hostPlaying && bp.run) runPpq += ppqPerSample * n;
         else if (! bp.run) runPpq = 0.0;
         if (bp.mode == 0 && ! tr.hostPlaying && bp.run) internalPpq += ppqPerSample * n;
         else if (! bp.run) internalPpq = 0.0;
-        if (bp.mode == 1 && heldKeys > 0 && ! tr.hostPlaying) keyPpq += ppqPerSample * n;
+        // the layers keys run move on their own clock while the host is stopped
+        if (! tr.hostPlaying) for (auto& r : keyRuns) if (r.running) r.ppq += ppqPerSample * n;
         transposeSemis = semis;
 
         // ---- IDM Jack's bursts. Only with a transport: the lattice is musical time.
@@ -1467,8 +1536,6 @@ private:
         std::unique_ptr<Engine> engine;
         Sequencer sequencer;
         std::vector<SeqEvent> events;
-        int heldKeys = 0, keySemis = 0;
-        double keyPpq = 0.0;
         bool wasOn = false;
         bool wanted = false;                       // a preset has held it: prepared, and prepared again on a new rate
         std::atomic<bool> ready { false };         // prepared: the audio thread may play it
@@ -1482,7 +1549,7 @@ private:
         cp.engine->useLanes = true;
         cp.sequencer.prepare (prepared);
         cp.events.reserve (4096);
-        cp.heldKeys = 0; cp.keySemis = 0; cp.keyPpq = 0.0; cp.wasOn = false;
+        keyRuns[(size_t) c + 1] = KeyRun(); cp.wasOn = false;
         cp.ready.store (true, std::memory_order_release);
     }
     std::array<DrumsCopyRt, kMaxDrums - 1> copies;
@@ -1508,8 +1575,20 @@ private:
     float jackOffset = 1.0e9f;       // the levers' push last applied (a value no lever gives: apply at the start)
     ModFrame frame;
     float sr = 48000.0f, swing = 0.62f, transposeSemis = 0.0f;
-    double bpm = 120.0, internalPpq = 0.0, keyPpq = 0.0, blockPpq = 0.0, gridKeyPpq = 0.0;
-    int maxN = 512, heldKeys = 0, keySemis = 0, gridKeyPattern = 0, gridKeyNote = -1;
+    double bpm = 120.0, internalPpq = 0.0, blockPpq = 0.0, gridKeyPpq = 0.0;
+    int maxN = 512, gridKeyPattern = 0, gridKeyNote = -1;
+    // Sequence keys (step 8): each Drums layer in KEY mode, run from its keys. Index 0 the first, c + 1 the copy c.
+    struct KeyRun
+    {
+        int held = 0, semis = 0;
+        bool armed = false;         // a key asked for it; it waits for its bar or beat
+        bool running = false;
+        double startPpq = 0.0;      // the host's beat it starts on, while the host plays
+        double ppq = 0.0;           // where it is on its own clock, while the host is stopped
+        double lastPos = 0.0;       // where it was at the last block's start (the host stopping mid-way)
+    };
+    std::array<KeyRun, kMaxDrums> keyRuns {};
+    bool keyHostWas = false;
     bool playing = false, wasSeqOn = false, gridKeyOn = false;
     uint32_t hitSeed = 1;
     std::array<uint32_t, 16> rrCounter {};

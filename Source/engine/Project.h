@@ -421,6 +421,17 @@ struct DrumsLane
 // A second, third or fourth Drums layer: the same 16 lanes and sequencer as the first, run as a copy of their
 // own. Its four scenes live beside the project in the processor, as the first layer's do, because the grid
 // changes them on every click.
+// Sequence keys (step 8, fix N2): how a key starts a Drums layer's sequence when the layer is in KEY mode.
+// The defaults are the user's answers of 18 December: held, on Ableton's next bar, transposed by the key.
+struct SeqKeys
+{
+    int hold = 0;              // 0 held: it plays while a key is down; 1 latch: a key starts it, the next press stops it
+    int start = 0;             // 0 on the next bar, 1 on the next beat, 2 at once (with the host stopped: always at once)
+    bool transpose = true;     // the key moves every lane's pitch, C3 as written
+    int group = 0;             // 1-4: a layer that starts stops the others in its group; 0 in none
+    bool operator== (const SeqKeys& o) const { return hold == o.hold && start == o.start && transpose == o.transpose && group == o.group; }
+};
+
 struct DrumsCopy
 {
     std::string name;
@@ -431,6 +442,7 @@ struct DrumsCopy
     SongSettings song;
     int scene = 0;                                 // the scene it plays (A..D)
     int mode = 0;                                  // 0 Host (with the transport), 1 Key (held keys from C3), 2 Pads
+    SeqKeys keys;                                  // how its keys start it in Key mode (step 8)
 };
 
 // ------------------------------------------------------------------ the Stereoroom (step 6)
@@ -519,6 +531,7 @@ struct Project
     std::array<LaneTone, kNumPads> lanes {};
     std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
     std::vector<DrumsCopy> drums;                       // the Drums layers after the first: 0 to 3 (step 4)
+    SeqKeys keys;                                       // the first Drums layer's sequence keys (step 8)
     std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
     StereoSettings stereo;                              // the Stereoroom (step 6)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)

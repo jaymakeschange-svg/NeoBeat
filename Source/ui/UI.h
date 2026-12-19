@@ -1,4 +1,4 @@
-// NeoBeat 3.0 — the interface. One shell in every room:
+// NeoBeat 3.1 — the interface. One shell in every room:
 //   left       the tree: where you are
 //   middle     the room (SEQUENCER, MATRIXXXER, LAYERMAX, KEY MAP, JACK): drawing and playing only
 //
@@ -91,6 +91,7 @@ struct Ctx
     int room = 0;            // 0 SEQUENCER (Drums), 1 MATRIXXXER, 2 LAYERMAX, 3 KEY MAP (Sampler), 4 JACK, 5 FX, 6 MOD, 7 MIX
     int layer = 0;           // the layer card open in the layer panel (Rt.h, Layer); -1: a whole-preset room
     bool home = false;       // the start screen is up
+    bool browsing = false;   // the console's preset window is up (step 7)
     bool inspectorFolded = false, stripFolded = false;
     int gridRow = 0;         // the Layermax row last touched (the inspector shows what it follows)
     // ---- the Drums layer the Drums room shows (step 4): 0 the first (Ableton's lanes), 1..3 the ones after it.
@@ -123,6 +124,8 @@ struct Ctx
         pat().edit.store (juce::jlimit (0, nb::kNumScenes - 1, s)); copy()->scene = pat().scene(); proc.projectChanged();
     }
     void loadKit (int k) { proc.loadKitInto (firstDrums() ? 0 : drums, k); }
+    // the sequence keys of the Drums layer shown (step 8)
+    nb::SeqKeys& keys() { return firstDrums() ? proc.project.keys : copy()->keys; }
     int kitShown() const { return firstDrums() ? proc.currentKit.load() : proc.project.drums[(size_t) drums - 1].kit; }
     int presetShown() const { return firstDrums() ? proc.currentPreset.load() : proc.project.drums[(size_t) drums - 1].preset; }
     int playLink() const { return firstDrums() ? proc.playLink.load() : -1; }
@@ -269,14 +272,14 @@ private:
     Look look;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseUp (const juce::MouseEvent&) override;      // (every child's: the end of a gesture is an undo step)
-    std::unique_ptr<juce::Component> header, tree, inspector, strip, start, routeList, fsWindow, bdWindow, bandsWindow, toneWindow;
+    std::unique_ptr<juce::Component> header, tree, inspector, strip, start, routeList, fsWindow, bdWindow, bandsWindow, toneWindow, browser;
     std::array<std::unique_ptr<juce::Component>, 9> rooms;
     Pill unfold { "<" };
     std::array<std::unique_ptr<juce::Component>, 5> overlays;   // export, MIDI, import, default prompt, notice
     std::vector<Part*> parts;
     int shownRoom = -1, sinceCommit = 0;
     uint32_t lateSeen = 0;
-    bool shownFs = false, shownBd = false, shownList = false;
+    bool shownFs = false, shownBd = false, shownList = false, shownBrowser = false;
 };
 
 std::unique_ptr<juce::Component> makeHeader (Ctx&);
@@ -300,6 +303,26 @@ std::unique_ptr<juce::Component> makeFxRoom (Ctx&);
 std::unique_ptr<juce::Component> makeModRoom (Ctx&);
 std::unique_ptr<juce::Component> makeMixRoom (Ctx&);
 std::unique_ptr<juce::Component> makeStereoRoom (Ctx&);
+// the preset browser (Browser.cpp): the whole one the console opens, or a Drums layer's pattern window
+std::unique_ptr<juce::Component> makeBrowser (Ctx&, bool patternsOnly, bool closable = false);
+void browserRestore (juce::Component*);                                // put back what was there, and stay open
+void browserOpen (juce::Component*);                                   // fill it and put the cursor in its search
+void browserClose (juce::Component*);                                  // put back what was there before browsing
+void browserOnClose (juce::Component*, std::function<void()>);
+void browserSetOpener (juce::Component*, juce::Component* opener);
+namespace test   // the host test and the snapshots drive the browser through these (Browser.cpp)
+{
+int rows (juce::Component*);                                  // -1: not a browser
+void find (juce::Component*, const juce::String&);
+void select (juce::Component*, int row);
+void tryRow (juce::Component*, int row);
+void pick (juce::Component*, int row, int target);            // 0 load, 1 as a new layer, 2 in place
+int auditioned (juce::Component*);
+juce::Component* list (juce::Component*);
+juce::String rowName (juce::Component*, int row);
+void lock (juce::Component*, bool kit, bool pattern);
+}
+void browserOnLoaded (juce::Component*, std::function<void()>);
 std::vector<int> shownLayers (const nb::Project& P);     // the layers a preset holds, in the panel's order
 juce::Colour layerColour (int layer);
 std::unique_ptr<juce::Component> makeRouteList (Ctx&);

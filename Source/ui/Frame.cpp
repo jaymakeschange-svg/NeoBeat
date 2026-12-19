@@ -542,13 +542,22 @@ public:
             const auto& m = P.layerMix[(size_t) layer];
             for (int n = std::max ({ 0, z.loKey, m.keyLo }); n <= std::min ({ 127, z.hiKey, m.keyHi }); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
         }
+        // a Drums layer in KEY mode: its keys from C3 up start its sequence (fix N2), so they show its colour
+        for (int d = (int) P.drums.size(); d >= 0; --d)
+        {
+            if (modeOf (d) != 1) continue;
+            const auto& m = P.layerMix[(size_t) nb::drumsLayer (d)];
+            for (int n = std::max (kKeyRoot, m.keyLo); n <= std::min (127, m.keyHi); ++n) owner[(size_t) n] = nb::drumsLayer (d);
+        }
+        modesSeen = modesNow();
         levers.refresh();
         levers.setVisible (! ctx.stripFolded);
         repaint();
     }
     void tick() override
     {
-        // a key the strip holds shows as pressed; nothing else to animate
+        // a key the strip holds shows as pressed; a layer switched to or from KEY mode changes the colours
+        if (modesNow() != modesSeen) refresh();
     }
     void resized() override
     {
@@ -580,8 +589,12 @@ public:
         }
     }
 
-    void mouseDown (const juce::MouseEvent& e) override { press (noteAt (e.getPosition()), e); }
-    void mouseDrag (const juce::MouseEvent& e) override { const int n = noteAt (e.getPosition()); if (n != held) { release(); press (n, e); } }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { keyMenu (noteAt (e.getPosition())); return; }
+        press (noteAt (e.getPosition()), e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) return; const int n = noteAt (e.getPosition()); if (n != held) { release(); press (n, e); } }
     void mouseUp (const juce::MouseEvent&) override { release(); }
 
 private:
@@ -617,11 +630,75 @@ private:
     }
     void release() { if (held >= 0) ctx.proc.auditionNoteOff (held); held = -1; repaint(); }
 
+    static constexpr int kKeyRoot = 60;
+    int modeOf (int d) const
+    {
+        if (d <= 0) return (int) ctx.proc.apvts.getRawParameterValue ("mode")->load();
+        return d <= (int) ctx.P().drums.size() ? ctx.P().drums[(size_t) d - 1].mode : 0;
+    }
+    int modesNow() const { int m = 0; for (int d = 0; d <= (int) ctx.P().drums.size(); ++d) m = m * 3 + modeOf (d); return m * 8 + (int) ctx.P().drums.size(); }
+    // Right-click a key: how it starts the sequence of the Drums layer it belongs to (step 8)
+    void keyMenu (int note)
+    {
+        if (note < 0) return;
+        const auto& P = ctx.P();
+        int d = -1;
+        for (int k = 0; k <= (int) P.drums.size() && d < 0; ++k)
+        {
+            const auto& m = P.layerMix[(size_t) nb::drumsLayer (k)];
+            if (modeOf (k) == 1 && note >= kKeyRoot && note >= m.keyLo && note <= m.keyHi) d = k;
+        }
+        juce::PopupMenu menu;
+        if (d < 0)
+        {
+            menu.addSectionHeader (noteName (note));
+            menu.addItem (1, "Start the Drums sequence from C3 up (KEY mode for Drums" + juce::String (ctx.firstDrums() ? "" : " " + juce::String (ctx.drums + 1)) + ")");
+        }
+        else
+        {
+            const auto& k = d == 0 ? P.keys : P.drums[(size_t) d - 1].keys;
+            menu.addSectionHeader (noteName (note) + " STARTS DRUMS" + (d > 0 ? " " + juce::String (d + 1) : juce::String()));
+            menu.addItem (10, "Held: plays while the key is down", true, k.hold == 0);
+            menu.addItem (11, "Latch: plays until a key is pressed again", true, k.hold == 1);
+            menu.addSeparator();
+            menu.addItem (20, "Starts on the next bar", true, k.start == 0);
+            menu.addItem (21, "Starts on the next beat", true, k.start == 1);
+            menu.addItem (22, "Starts at once", true, k.start == 2);
+            menu.addSeparator();
+            menu.addItem (30, "Transposed by the key", true, k.transpose);
+            juce::PopupMenu groups;
+            groups.addItem (40, "In no group", true, k.group == 0);
+            for (int g = 1; g <= 4; ++g) groups.addItem (40 + g, "Group " + juce::String (g), true, k.group == g);
+            menu.addSubMenu ("Group: starting one stops the others", groups);
+            menu.addSeparator();
+            menu.addItem (2, "Back to HOST mode");
+        }
+        juce::Component::SafePointer<KeyStrip> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options(), [safe, d] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            auto& ctx = safe->ctx;
+            if (r == 1) { ctx.setMode (1); ctx.changed(); ctx.commit(); return; }
+            if (d < 0 || d > (int) ctx.P().drums.size()) return;
+            if (r == 2)
+            {
+                if (d == 0) ctx.proc.setParam ("mode", 0.0f); else ctx.P().drums[(size_t) d - 1].mode = 0;
+                ctx.changed(); ctx.commit(); return;
+            }
+            auto& k = d == 0 ? ctx.P().keys : ctx.P().drums[(size_t) d - 1].keys;
+            if (r == 10 || r == 11) k.hold = r - 10;
+            if (r >= 20 && r <= 22) k.start = r - 20;
+            if (r == 30) k.transpose = ! k.transpose;
+            if (r >= 40 && r <= 44) k.group = r - 40;
+            ctx.changed(); ctx.commit();
+        });
+    }
+
     Ctx& ctx;
     LeverBank levers;
     Pill fold { "FOLD" };
     std::array<int, 128> owner {};
-    int held = -1;
+    int held = -1, modesSeen = -1;
 };
 
 // ================================================================== the start screen
@@ -632,16 +709,11 @@ class StartScreen final : public juce::Component, public Part, public juce::File
 public:
     explicit StartScreen (Ctx& c) : ctx (c)
     {
-        addAndMakeVisible (search);
-        search.setTextToShowWhenEmpty ("Search presets: a name, a family, a tempo", C::lcdDim());
-        search.setFont (font (15.0f));
-        search.onTextChange = [this] { filter(); };
-        search.onReturnKey = [this] { if (! shown.empty()) choose (shown.front()); };
-        search.onEscapeKey = [this] { close(); };
-        addAndMakeVisible (view);
-        view.setViewedComponent (&list, false);
-        view.setScrollBarsShown (true, false);
-        list.owner = this;
+        // the presets: the same browser the console opens (fix 7), here on the right
+        browser = makeBrowser (ctx, false);
+        addAndMakeVisible (*browser);
+        browserOnLoaded (browser.get(), [this] { enter (0, 0); });
+        browserOnClose (browser.get(), [this] { close(); });
         addAndMakeVisible (back);
         back.onClick = [this] { close(); };
         back.setTooltip ("Back to the preset as it is");
@@ -652,25 +724,17 @@ public:
 
     void refresh() override
     {
-        items.clear();
-        for (const auto& f : ctx.proc.njqFiles()) items.push_back ({ 0, 0, f, f.getFileNameWithoutExtension(), "my preset" });
-        for (int k = 0; k < (int) nb::kits().size(); ++k) items.push_back ({ 1, k, {}, juce::String (nb::kits()[(size_t) k].name), "factory kit" });
-        for (int i = 0; i < nb::numPatterns(); ++i)
-        {
-            const auto p = nb::patternPreset (i);
-            items.push_back ({ 2, i, {}, juce::String (p.name), juce::String (p.family) + " | " + juce::String (juce::roundToInt (p.tempo)) + " BPM" });
-        }
         recentFiles = ctx.proc.recent();
         const auto st = shared::Settings::load();
         startsOn = st.startupNjq.isNotEmpty() ? juce::File (st.startupNjq).getFileNameWithoutExtension() : juce::String();
         opensHere.setVisible (startsOn.isNotEmpty());
-        filter();
         resized();
         repaint();
     }
     void visibilityChanged() override
     {
-        if (isVisible()) { refresh(); juce::Component::SafePointer<StartScreen> safe (this); juce::MessageManager::callAsync ([safe] { if (safe != nullptr && safe->isShowing()) safe->search.grabKeyboardFocus(); }); }
+        if (isVisible()) { refresh(); browserOpen (browser.get()); }
+        else browserRestore (browser.get());          // what was being tried goes back when the screen closes
     }
 
     void paint (juce::Graphics& g) override
@@ -681,7 +745,7 @@ public:
         paintGem (g, { brand.getX() + 16, brand.getCentreY() - 6, 12, 12 });
         g.setFont (caps (22.0f)); g.setColour (C::text());
         g.drawText ("NEOBEAT", brand.toNearestInt().withTrimmedLeft (38).withTrimmedBottom (18), juce::Justification::centredLeft);
-        paintLabel (g, "3.0 | START", brand.toNearestInt().withTrimmedLeft (38).withTrimmedTop (38), juce::Justification::centredLeft, 7.0f);
+        paintLabel (g, "3.1 | START", brand.toNearestInt().withTrimmedLeft (38).withTrimmedTop (38), juce::Justification::centredLeft, 7.0f);
         paintLabel (g, "START WITH | CLICK A TILE, OR DROP A FILE ON ONE", { 44, 112, 600, 14 }, juce::Justification::centredLeft, 8.0f, C::dim());
         for (int i = 0; i < kTiles; ++i)
         {
@@ -710,24 +774,21 @@ public:
             g.setColour (C::text()); g.setFont (font (12.0f));
             g.drawText (recentFiles[i].getFileNameWithoutExtension(), r.withTrimmedLeft (8), juce::Justification::centredLeft, true);
         }
-        // the presets
+        // under the presets: what a new NeoBeat opens on
         const auto br = browserRect();
-        paintPlate (g, br.toFloat(), 16.0f);
-        paintLabel (g, "PRESETS | TYPE TO SEARCH, RETURN OPENS THE FIRST", br.withHeight (22).translated (18, 10), juce::Justification::centredLeft, 8.0f);
+        paintLabel (g, "PRESETS | TYPE TO SEARCH", { br.getX() + 4, br.getY() - 18, 400, 14 }, juce::Justification::centredLeft, 8.0f, C::dim());
         g.setColour (C::dim()); g.setFont (font (11.5f));
         const juce::String opens = startsOn.isNotEmpty() ? "A new NeoBeat opens on your default preset, " + startsOn + "."
-                                                         : juce::String ("A new NeoBeat opens on this screen. To open on a preset of your own, choose FILE > Make this a default sequence.");
-        g.drawFittedText (opens, juce::Rectangle<int> (br.getX() + 18, br.getBottom() - 46, br.getWidth() - (startsOn.isNotEmpty() ? 200 : 36), 36), juce::Justification::centredLeft, 2);
+                                                         : juce::String ("A new NeoBeat opens on this screen. To open on a preset of your own, right-click SAVE > Make this a default sequence.");
+        g.drawFittedText (opens, juce::Rectangle<int> (br.getX() + 4, br.getBottom() + 4, br.getWidth() - (startsOn.isNotEmpty() ? 190 : 8), 32), juce::Justification::centredLeft, 2);
     }
 
     void resized() override
     {
         const auto br = browserRect();
-        search.setBounds (br.getX() + 18, br.getY() + 40, br.getWidth() - 36, 34);
-        view.setBounds (br.getX() + 12, br.getY() + 84, br.getWidth() - 20, br.getHeight() - 140);
-        list.setSize (view.getWidth() - 10, std::max (view.getHeight(), (int) shown.size() * kRow));
+        browser->setBounds (br);
         back.setBounds (getWidth() - 150, 40, 110, 36);
-        opensHere.setBounds (br.getRight() - 176, br.getBottom() - 44, 160, 30);
+        opensHere.setBounds (br.getRight() - 176, br.getBottom() + 6, 160, 28);
     }
 
     void mouseMove (const juce::MouseEvent& e) override { hover = e.getPosition(); repaint(); }
@@ -766,20 +827,8 @@ public:
         if (ctx.refreshAll) ctx.refreshAll();
     }
 
-    // the list of presets, one row each
-    struct Item { int kind, index; juce::File file; juce::String name, detail; };
-    void choose (const Item& it)
-    {
-        if (it.kind == 0) { openNjq (it.file); return; }
-        if (it.kind == 1) ctx.proc.loadKit (it.index);
-        else ctx.proc.loadPreset (it.index);
-        ctx.commit();
-        enter (0, 0);
-    }
-
 private:
     enum { kDrums, kLayermax, kMatrix, kSampler, kDesign, kBrowse, kRecent, kTiles };
-    static constexpr int kRow = 30;
     const char* tileNames[kTiles] = { "DRUMS", "LAYERMAX", "MATRIXXXER", "SAMPLER", "PRESET DESIGN", "BROWSE PRESETS", "RECENT" };
     const char* tileLines[kTiles] = {
         "16 lanes and the sequencer, on the stock kit. Drop a sample for lane 1, or a folder to make a kit of it.",
@@ -797,7 +846,7 @@ private:
         return { x0 + (i % 2) * (w + 14), y0 + (i / 2) * (h + 14), w, h };
     }
     juce::Rectangle<int> recentRow (int i) const { const auto r = tileRect (kRecent); return { r.getX() + 24 + (i % 2) * (r.getWidth() / 2 - 12), r.getY() + 84 + (i / 2) * 24, r.getWidth() / 2 - 36, 22 }; }
-    juce::Rectangle<int> browserRect() const { return { 700, 112, getWidth() - 740, getHeight() - 152 }; }
+    juce::Rectangle<int> browserRect() const { return { 684, 112, getWidth() - 712, getHeight() - 160 }; }
     int tileAt (juce::Point<int> p) const { for (int i = 0; i < kTiles; ++i) if (tileRect (i).contains (p)) return i; return -1; }
 
     void tile (int i)
@@ -808,7 +857,7 @@ private:
             case kLayermax: enter (2, 2); break;
             case kMatrix: enter (1, 1); break;
             case kSampler: enter (3, 3); break;
-            case kBrowse: search.grabKeyboardFocus(); break;
+            case kBrowse: browserOpen (browser.get()); break;
             default: break;
         }
     }
@@ -825,7 +874,7 @@ private:
     void openNjq (const juce::File& f)
     {
         juce::String err;
-        if (ctx.proc.loadNjq (f, err)) { ctx.commit(); enter (0, 0); }
+        if (ctx.proc.openPreset (f, NeoBeatProcessor::Apply::Preset, 0, err)) { ctx.commit(); enter (0, 0); }      // a whole preset, or a kit as before
         else { ctx.noticesShown.removeString ("njq"); ctx.notify ("njq", "COULD NOT LOAD", err); }
     }
     // a sample spread across the keys from C1 to C6, its own pitch on C3
@@ -841,56 +890,9 @@ private:
         km.zones.push_back (z);
         ctx.changed (false);
     }
-    void filter()
-    {
-        shown.clear();
-        const auto words = juce::StringArray::fromTokens (search.getText().toLowerCase(), " ", "");
-        for (const auto& it : items)
-        {
-            const auto hay = (it.name + " " + it.detail).toLowerCase();
-            bool all = true;
-            for (const auto& w : words) if (w.isNotEmpty() && ! hay.contains (w)) { all = false; break; }
-            if (all) shown.push_back (it);
-        }
-        list.setSize (std::max (10, view.getWidth() - 10), std::max (view.getHeight(), (int) shown.size() * kRow));
-        list.repaint();
-    }
-
-    struct List final : public juce::Component
-    {
-        StartScreen* owner = nullptr;
-        int hover = -1;
-        void paint (juce::Graphics& g) override
-        {
-            const auto& s = owner->shown;
-            const auto clip = g.getClipBounds();
-            for (int i = std::max (0, clip.getY() / kRow); i < (int) s.size() && i * kRow < clip.getBottom(); ++i)
-            {
-                auto r = juce::Rectangle<int> (4, i * kRow, getWidth() - 8, kRow - 2);
-                if (i == hover) { g.setColour (juce::Colours::white.withAlpha (0.4f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
-                g.setColour (s[(size_t) i].kind == 0 ? C::teal() : s[(size_t) i].kind == 1 ? C::amber() : C::dim());
-                g.fillEllipse ((float) r.getX() + 8.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f);
-                g.setColour (C::text()); g.setFont (font (13.0f));
-                g.drawText (s[(size_t) i].name, r.withTrimmedLeft (22).withWidth (r.getWidth() / 2), juce::Justification::centredLeft, true);
-                g.setColour (C::dim()); g.setFont (font (11.5f));
-                g.drawText (s[(size_t) i].detail, r.withTrimmedLeft (r.getWidth() / 2 + 20).withTrimmedRight (10), juce::Justification::centredRight, true);
-            }
-        }
-        void mouseMove (const juce::MouseEvent& e) override { const int h = e.y / kRow; if (h != hover) { hover = h; repaint(); } }
-        void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
-        void mouseUp (const juce::MouseEvent& e) override
-        {
-            const int i = e.y / kRow;
-            if (i >= 0 && i < (int) owner->shown.size() && e.mouseWasClicked()) { const auto it = owner->shown[(size_t) i]; owner->choose (it); }
-        }
-    };
-
     Ctx& ctx;
-    juce::TextEditor search;
-    juce::Viewport view;
-    List list;
+    std::unique_ptr<juce::Component> browser;
     Pill back { "CONTINUE" }, opensHere { "OPEN HERE INSTEAD" };
-    std::vector<Item> items, shown;
     juce::Array<juce::File> recentFiles;
     juce::String startsOn;
     juce::Point<int> hover { -1, -1 };

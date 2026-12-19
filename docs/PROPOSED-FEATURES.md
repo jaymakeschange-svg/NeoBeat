@@ -6,7 +6,7 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 18 December 2026 (the NeoBeat build: step 2, the sound engine, done; the handoff at the top says where it stands). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+Last updated 19 December 2026 (the NeoBeat build: steps 7 and 8 done together as NeoBeat 3.1, a plugin beside the installed NeoBeat; the handoff at the top says where it stands). Earlier on 18 December: (the NeoBeat build: step 2, the sound engine, done). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
 decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
 browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
 dense-noise layer, the house and techno presets).
@@ -29,9 +29,11 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Steps 1 to 6 are done ("Step 1, done 18 Dec" to "Step 6, done 19 Dec" below); step 7, presets
-(one-click Save, the browser, the .NJQ format's version), is next. The questions from steps 2 and 4 are answered
-(below); steps 5 and 6 asked none. The user asked (18 Dec,
+**Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
+asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that
+build to be **NeoBeat 3.1**, installed beside his working NeoBeat; the build branch now makes NeoBeat 3.1. Step 9,
+Preset Design, is next, after he has tried 3.1 (ask before using `D:\01TxtSamplerSounds\Learner`). The questions
+from steps 2 and 4 are answered (below); steps 5 and 6 asked none; steps 7 and 8 asked three (below, and in the chat). The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -64,10 +66,10 @@ user's listening between steps and about 20 minutes per Windows build):
    no smoothing. Eight levers at the keyboard strip's left end, each named for what it moves; Ableton sees Lever 1-8;
    today's host parameters (8 global + 13 per lane x 16 = 216) stay, for the first Drums layer.
 6. **Done 19 Dec.** *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/neobeat/shared/StereoRoom.h`.
-7. *Presets, 2-3.5.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
+7. **Done 19 Dec.** *Presets, 2-3.5.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
    hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
-8. *Sequences on keys, 1-1.5.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
+8. **Done 19 Dec.** *Sequences on keys, 1-1.5.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
    off), and keys can be grouped; held by default: lifting the key stops the sequence (latch stays an option).
 9. *Preset Design, 3-5.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
    Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, never saved by themselves; 14 vibes,
@@ -240,6 +242,31 @@ in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and 
 - *Waits for later steps:* One Shot inserts, Friction and Bounce windows, BANDS, IDM Jack, mod routes and per-lane MIDI
   out on the layers after the first (his list: later); Ableton automation of their lanes (levers, step 5); the
   keyboard strip colours the key map's keys, not the extra Drums layers' lane keys (step 8 reworks the strip).
+
+**Steps 7 and 8, done 19 Dec** (11:06 to 15:40), built together as NeoBeat 3.1. Claude's calls and the
+measurements are in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.1, steps 7 and 8: presets and sequence keys, built as
+one".
+- *NeoBeat 3.1* (your request, 11:09): a plugin of its own, its own plugin code and file names, so Ableton lists it
+  beside NeoBeat and nothing is replaced. Sets saved with 3.1 open in 3.1; the presets folder is shared. The Windows
+  download holds NeoBeat 3.1 and an install note; Friction Stretch and Bounce Delay are left out.
+- *One-click SAVE* (fix 7, fix 1): saves every layer and its sounds in one .NJQ at once, under the next free name
+  (`Name 01`, `Name 02`, nothing overwritten); then a name box and a #tags box in place of the status line. Right-click
+  SAVE: save one Drums layer on its own, save the kit for Batchcut, and everything FILE held (FILE is gone).
+- *The console opens the preset window* (fix 7, *"NOT A DROPDOWN"*): search by words and #tags; filters for type,
+  stock or yours, favourites, genre and tempo; sort by name, genre, tempo, newest or rating; ratings 1-5 and a
+  favourite star on each row; SIMILAR; load whole, as a new Drums layer, or in place of the open one; LOCK KIT and
+  LOCK PATTERN; tags and notes for your own. The start screen has the same browser.
+- *Hover audition* (fix 8): a row plays only after the pointer rests on it for a quarter of a second; only the last one
+  rested on; Ableton is told nothing until a click loads it; Escape puts back what was there. A sweep across 60 rows
+  at 4 ms a row plays none of them; 40 rows tried in a row tell Ableton nothing and leave no undo steps.
+- *The pattern window* in the Drums room's top left, with the same rules; the kit menu is gone (the stock kits are in
+  the preset window).
+- *Sequence keys* (fix N2): in KEY mode a key from C3 starts the Drums layer's sequence, held by default (latch an
+  option), on Ableton's next bar by default (next beat or at once as options), transposed by the key (can be turned
+  off), and in a group if set (starting one stops the others). Set in the lane box when KEY is on, or by right-clicking
+  a key on the keyboard strip.
+- *Tests:* the eight test programs pass; the host test passes on seeds 7, 2026, 31337, 5 and 1234 (136 checks each,
+  37 new); pluginval at strictness 10 on seeds 1, 2 and 3; snapshots 46 to 49.
 
 **Step 6, done 19 Dec** (08:52 to 10:32). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 6: the Stereoroom, built".

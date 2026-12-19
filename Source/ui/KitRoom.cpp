@@ -1,6 +1,5 @@
 // NeoBeat 3.0 — the SEQUENCER room: the 16 lanes' pads, the four scenes and their nodes.
 #include "UI.h"
-#include "../neobeat/shared/rooms/PresetBar.h"
 #include "../neobeat/shared/PatternXml.h"
 
 namespace ui
@@ -460,69 +459,44 @@ public:
     explicit KitRoom (Ctx& c) : ctx (c), pads (c), steps (c), strip (c), chainStrip (c), scenes ({ "A", "B", "C", "D" }), zoom ({ "1", "2", "4" }), modes ({ "HOST", "KEY", "PADS" }),
                                 swing (c, "SWING", 0.5f, 0.75f, 0.64f), tempo (c, "TEMPO", 60.0f, 200.0f, 120.0f)
     {
-        // The preset bar, Batchcut's (the user's choice, 27 Nov - docs/DECISIONS.md, "Next in the
-        // same build"): the arrows load as you step, and the list plays each pattern as the mouse
-        // passes over it and puts back what was there unless one is clicked. The 128 factory
-        // patterns, then the ones saved here (MINE).
-        addAndMakeVisible (presets);
-        presets.onLoadItem = [this] (int i)
+        // The pattern menu (fix 7): the stock patterns and yours in a small window that opens under the name, with
+        // the browser's rules (fix 8) - a row plays once the pointer rests on it, nothing reaches Ableton until a
+        // click loads it, and Escape or a click elsewhere puts back what was there. The arrows step and load at once.
+        for (auto* b : { &prevPat, &patName, &nextPat }) addAndMakeVisible (b);
+        prevPat.onClick = [this] { stepPattern (-1); };
+        nextPat.onClick = [this] { stepPattern (1); };
+        prevPat.setTooltip ("The pattern before this one");
+        nextPat.setTooltip ("The pattern after this one");
+        patName.setTooltip ("The patterns: the 128 stock ones and the scenes you saved. Rest on one to hear it, click to load it.");
+        patName.onClick = [this]
         {
-            const int n = nb::numPatterns();
-            if (i < n) { ctx.loadPreset (i); userLoaded = -1; }
-            else
-            {
-                const auto user = ctx.proc.userPresets ("Pattern");
-                if (i - n >= user.size()) return false;
-                if (ctx.firstDrums()) { if (! ctx.proc.loadUserPreset ("Pattern", user[i - n])) return false; }
-                else
-                {   // another Drums layer takes only the pattern: tempo and swing are the first layer's
-                    auto xml = juce::XmlDocument::parse (NeoBeatProcessor::userRoot().getChildFile ("Pattern").getChildFile (user[i - n] + ".nbp"));
-                    auto* pe = xml != nullptr ? xml->getChildByName ("PATTERN") : nullptr;
-                    if (pe == nullptr) return false;
-                    nb::Pattern pat; io::readPattern (*pe, pat); ctx.pat().load (pat);
-                }
-                userLoaded = i - n;
-            }
-            seenPreset = ctx.presetShown();
-            ctx.changed (false);
-            return true;
+            if (patternWin->isVisible()) { browserClose (patternWin.get()); return; }
+            patternWin->setVisible (true); patternWin->toFront (false); browserOpen (patternWin.get());
         };
-        // what the scene holds before browsing, so hovering costs nothing
-        presets.onSnapshot = [this]
-        {
-            auto x = std::make_unique<juce::XmlElement> ("BROWSE");
-            nb::Pattern pat; ctx.pat().snapshot (pat);
-            io::writePattern (*x->createNewChildElement ("PATTERN"), pat);
-            x->setAttribute ("swing", ctx.proc.getParam ("swing")); x->setAttribute ("tempo", ctx.proc.getParam ("tempo"));
-            x->setAttribute ("preset", ctx.presetShown()); x->setAttribute ("user", userLoaded);
-            return x;
-        };
-        presets.onRestore = [this] (const juce::XmlElement& x)
-        {
-            if (auto* pe = x.getChildByName ("PATTERN")) { nb::Pattern pat; io::readPattern (*pe, pat); ctx.pat().load (pat); }
-            ctx.proc.setParam ("swing", (float) x.getDoubleAttribute ("swing", 0.64));
-            ctx.proc.setParam ("tempo", (float) x.getDoubleAttribute ("tempo", 120.0));
-            if (auto* c = ctx.copy()) c->preset = x.getIntAttribute ("preset", -1);
-            else ctx.proc.currentPreset.store (x.getIntAttribute ("preset", 0));
-            seenPreset = ctx.presetShown(); userLoaded = x.getIntAttribute ("user", -1);
-            ctx.changed (false);
-        };
-        // With the host stopped, an audition runs NeoBeat's own transport for about a bar
-        presets.onAudition = [this]
-        {
-            presets.auditionMs = juce::jlimit (800, 6000, (int) (4.0 * 60000.0 / std::max (40.0, ctx.proc.displayBpm.load())));
-            ctx.proc.auditionRun.store (true);
-        };
-        presets.onAuditionStop = [this] { ctx.proc.auditionRun.store (false); };
+        patternWin = makeBrowser (ctx, true);
+        addChildComponent (*patternWin);
+        browserSetOpener (patternWin.get(), &patName);
+        browserOnClose (patternWin.get(), [this] { patternWin->setVisible (false); });
+        browserOnLoaded (patternWin.get(), [this] { refresh(); });
         for (auto* b : { &save, &clear, &chain, &followBtn }) addAndMakeVisible (b);
         save.onClick = [this] { saveUser(); };
         clear.onClick = [this] { ctx.clearScene (ctx.scene()); ctx.changed(); };
         clear.setTooltip ("Empty this scene (its nodes and where they are sent)");
-        addAndMakeVisible (kitBox);
-        for (int k = 0; k < (int) nb::kits().size(); ++k) kitBox.addItem ("KIT | " + juce::String (nb::kits()[(size_t) k].name).toUpperCase(), k + 1);
-        kitBox.onChange = [this] { ctx.loadKit (kitBox.getSelectedId() - 1); ctx.changed(); };
         addAndMakeVisible (modes);
-        modes.onSelect = [this] (int i) { ctx.setMode (i); };
+        modes.onSelect = [this] (int i) { ctx.setMode (i); refresh(); };
+        modes.setItemTooltip (0, "HOST: the sequence plays with Ableton's transport");
+        modes.setItemTooltip (1, "KEY: a key from C3 up starts the sequence - how, is set beside the pads");
+        modes.setItemTooltip (2, "PADS: each key plays one lane, nothing runs by itself");
+        // KEY mode's settings (step 8, fix N2), in the lane box while KEY is on
+        for (auto* c2 : std::initializer_list<juce::Component*> { &keyHold, &keyStart, &keyTranspose, &keyGroup }) addChildComponent (c2);
+        keyHold.setTooltip ("HELD: it plays while a key is down. LATCH: a key starts it and it keeps playing until a key is pressed again, or Ableton stops");
+        keyHold.onSelect = [this] (int i) { ctx.keys().hold = i; ctx.changed (false); };
+        keyStart.setTooltip ("Where it starts: on Ableton's next bar, on the next beat, or at once. With Ableton stopped it starts at once");
+        keyStart.onSelect = [this] (int i) { ctx.keys().start = i; ctx.changed (false); };
+        keyTranspose.setTooltip ("The key moves the pitch of every lane, C3 as written. Off: every key plays it as written");
+        keyTranspose.onClick = [this] { ctx.keys().transpose = keyTranspose.getToggleState(); ctx.changed (false); };
+        keyGroup.setTooltip ("Drums layers in the same group stop each other: starting one stops the rest");
+        keyGroup.onClick = [this] { groupMenu(); };
         addAndMakeVisible (scenes);
         scenes.onSelect = [this] (int i) { ctx.setScene (i); ctx.viewBar = 0; if (ctx.sel.kind == Sel::Node || ctx.sel.kind == Sel::Cell) ctx.sel = { Sel::Pad, ctx.pad }; if (ctx.refreshAll) ctx.refreshAll(); };
         scenes.setTooltip ("Four scenes, each up to 32 bars. While it plays, a new scene starts on the next bar. Right-click: copy or clear.");
@@ -570,7 +544,7 @@ public:
 
     void saveUser()
     {
-        auto* w = new juce::AlertWindow ("Save the scene", "A name for this scene's pattern (kept in your NeoBeat presets).\nTo keep the kit and all four scenes in one file, use KIT / FILE > Save as .NJQ.", juce::MessageBoxIconType::NoIcon);
+        auto* w = new juce::AlertWindow ("Save the scene", "A name for this scene's pattern (kept in your NeoBeat presets).\nTo keep the whole preset, every layer and its sounds, click SAVE at the top.", juce::MessageBoxIconType::NoIcon);
         w->addTextEditor ("name", nb::patternPreset (juce::jmax (0, ctx.presetShown())).name + " (mine)");
         w->addButton ("SAVE", 1); w->addButton ("CANCEL", 0);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r)
@@ -602,9 +576,14 @@ public:
         paintLabel (g, "LANE " + juce::String (p + 1) + " | " + ctx.laneGroup (p), info.reduced (12, 8).removeFromTop (12), juce::Justification::centredLeft, 8.0f);
         g.setColour (C::text()); g.setFont (font (17.0f, true));
         g.drawText (ctx.laneName (p), info.reduced (12, 0).withTrimmedTop (24).withHeight (24), juce::Justification::centredLeft, true);
-        g.setColour (C::dim()); g.setFont (font (11.5f));
-        g.drawFittedText ("Click a lane's pad to hear it. Its sound, effects and modulation are on the right. Right-click a pad to load a sample; drop audio files onto pads.",
-                          info.reduced (12, 0).withTrimmedTop (50).withWidth (212).withHeight (120), juce::Justification::topLeft, 7);
+        if (keyHold.isVisible())
+            paintLabel (g, "KEY | A KEY FROM C3 STARTS THE SEQUENCE", { info.getX() + 12, 106, 220, 12 }, juce::Justification::centredLeft, 6.5f, C::dim());
+        else
+        {
+            g.setColour (C::dim()); g.setFont (font (11.5f));
+            g.drawFittedText ("Click a lane's pad to hear it. Its sound, effects and modulation are on the right. Right-click a pad to load a sample; drop audio files onto pads.",
+                              info.reduced (12, 0).withTrimmedTop (50).withWidth (212).withHeight (120), juce::Justification::topLeft, 7);
+        }
         paintLabel (g, "SCENE", { 14, 240, 60, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
         paintLabel (g, "LENGTH", { 196, 240, 60, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
         paintLabel (g, "SHOW BARS", { 300, 240, 70, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
@@ -616,13 +595,19 @@ public:
     void resized() override
     {
         auto top = juce::Rectangle<int> (12, 10, getWidth() - 24, 36);
-        presets.setBounds (top.removeFromLeft (300).reduced (0, 3));
+        prevPat.setBounds (top.removeFromLeft (30).reduced (0, 3));
+        patName.setBounds (top.removeFromLeft (240).reduced (2, 3));
+        nextPat.setBounds (top.removeFromLeft (30).reduced (0, 3));
         save.setBounds (top.removeFromLeft (58).reduced (2, 3));
         clear.setBounds (top.removeFromLeft (62).reduced (2, 3));
-        kitBox.setBounds (top.removeFromLeft (150).reduced (4, 3));
+        top.removeFromLeft (150);
         // fixed width, so the three buttons keep their size when the inspector folds and the room widens
         modes.setBounds (top.removeFromLeft (std::min (top.getWidth(), 224)).reduced (2, 0));
         pads.setBounds (14, 54, 400, 180);
+        keyHold.setBounds (438, 122, 212, 24);
+        keyStart.setBounds (438, 152, 212, 24);
+        keyTranspose.setBounds (438, 182, 120, 24);
+        keyGroup.setBounds (562, 182, 88, 24);
         swing.setBounds (656, 124, 70, 96);
         tempo.setBounds (730, 124, 70, 96);
         scenes.setBounds (14, 254, 172, 30);
@@ -633,20 +618,12 @@ public:
         chainStrip.setBounds (552, 254, getWidth() - 566, 30);
         strip.setBounds (8 + StepGrid::kLabel, 288, getWidth() - 20 - StepGrid::kLabel, 18);
         steps.setBounds (8, 322, getWidth() - 16, getHeight() - 330);
+        patternWin->setBounds (12, 44, std::min (520, getWidth() - 24), std::min (560, getHeight() - 52));
     }
 
     void refresh() override
     {
-        {
-            juce::StringArray names;
-            for (int i = 0; i < nb::numPatterns(); ++i) names.add (juce::String (i + 1).paddedLeft ('0', 3) + "  " + nb::patternPreset (i).name);
-            const auto user = ctx.proc.userPresets ("Pattern");
-            for (int i = 0; i < user.size(); ++i) names.add ("MINE | " + user[i]);
-            if (userLoaded >= user.size()) userLoaded = -1;
-            if (names != presetNames) { presetNames = names; presets.setItems (names, presetIndex()); }
-            else presets.setCurrent (presetIndex());
-        }
-        kitBox.setSelectedId (ctx.kitShown() + 1, juce::dontSendNotification);
+        showPatternName();
         const int bars = std::max (1, (ctx.pat().length() + 15) / 16);
         barsBox.setSelectedId (bars, juce::dontSendNotification);
         if (barsBox.getSelectedId() != bars) barsBox.setText (juce::String (ctx.pat().length()) + " STEPS", juce::dontSendNotification);
@@ -656,6 +633,14 @@ public:
         chain.setToggleState (ctx.song().chainOn, juce::dontSendNotification);
         followBtn.setToggleState (ctx.follow, juce::dontSendNotification);
         modes.setSelected (ctx.mode());
+        {
+            const bool key = ctx.mode() == 1;
+            for (auto* c2 : std::initializer_list<juce::Component*> { &keyHold, &keyStart, &keyTranspose, &keyGroup }) c2->setVisible (key);
+            const auto& k = ctx.keys();
+            keyHold.setSelected (k.hold); keyStart.setSelected (k.start);
+            keyTranspose.setToggleState (k.transpose, juce::dontSendNotification);
+            keyGroup.setButtonText (k.group > 0 ? "GROUP " + juce::String (k.group) : juce::String ("NO GROUP"));
+        }
         repaint(); pads.repaint(); steps.repaint(); strip.repaint(); chainStrip.repaint();
     }
 
@@ -680,7 +665,7 @@ public:
         if (s != lastStep || v != lastVersion) { if (s / 16 != lastStep / 16 || v != lastVersion) strip.repaint(); lastStep = s; lastVersion = v; steps.repaint(); }
         if (q != lastQueued || link != lastLink) { lastQueued = q; lastLink = link; repaint(); chainStrip.repaint(); }
         // a pattern loaded from elsewhere (the host's program list) shows here
-        if (ctx.presetShown() != seenPreset) { seenPreset = ctx.presetShown(); userLoaded = -1; presets.setCurrent (presetIndex()); }
+        if (ctx.presetShown() != seenPreset) { seenPreset = ctx.presetShown(); showPatternName(); }
     }
 
 private:
@@ -689,11 +674,36 @@ private:
     StepGrid steps;
     BarStrip strip;
     ChainStrip chainStrip;
-    juce::ComboBox kitBox, barsBox;
-    bc::PresetBar presets;
-    juce::StringArray presetNames;
-    int userLoaded = -1, seenPreset = -1;      // a MINE pattern loaded through the bar, and the factory one last seen
-    int presetIndex() const { return userLoaded >= 0 ? nb::numPatterns() + userLoaded : juce::jmax (0, ctx.presetShown()); }
+    juce::ComboBox barsBox;
+    std::unique_ptr<juce::Component> patternWin;
+    int seenPreset = -1;                       // the stock pattern last shown on the name
+    void showPatternName()
+    {
+        const int i = ctx.presetShown();
+        patName.setButtonText (i >= 0 && i < nb::numPatterns() ? juce::String (i + 1).paddedLeft ('0', 3) + "  " + juce::String (nb::patternPreset (i).name).toUpperCase()
+                                                               : juce::String ("YOUR PATTERN"));
+    }
+    void stepPattern (int by)
+    {
+        const int n = nb::numPatterns();
+        ctx.loadPreset ((juce::jmax (0, ctx.presetShown()) + by + n) % n);
+        ctx.changed(); ctx.commit();
+    }
+    Pill prevPat { "<" }, patName { "PATTERN" }, nextPat { ">" };
+    Segmented keyHold { { "HELD", "LATCH" } }, keyStart { { "NEXT BAR", "NEXT BEAT", "AT ONCE" } };
+    Pill keyTranspose { "TRANSPOSE", true }, keyGroup { "NO GROUP" };
+    void groupMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "In no group", true, ctx.keys().group == 0);
+        for (int g = 1; g <= 4; ++g) m.addItem (g + 1, "Group " + juce::String (g) + ": starting one stops the others", true, ctx.keys().group == g);
+        juce::Component::SafePointer<KitRoom> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&keyGroup), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            safe->ctx.keys().group = r - 1; safe->ctx.changed(); safe->ctx.commit();
+        });
+    }
     Pill save { "SAVE" }, clear { "CLEAR" }, chain { "CHAIN" }, followBtn { "FOLLOW" };
     Segmented scenes, zoom, modes;
     Knob swing, tempo;

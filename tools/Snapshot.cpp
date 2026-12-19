@@ -66,6 +66,25 @@ int main (int argc, char** argv)
     auto& ctx = shell->ctx;
     pump (*proc, 6000);   // let the renders land
 
+    // the browsers in the editor: the shown one, or the small pattern window (hidden until opened)
+    std::function<juce::Component* (juce::Component*, bool, bool)> walkB = [&] (juce::Component* c, bool showing, bool small) -> juce::Component*
+    {
+        for (auto* ch : c->getChildren())
+        {
+            if (ui::test::rows (ch) >= 0)
+            {
+                const bool isSmall = ch->getWidth() <= 520;
+                bool shown = true;        // isShowing() needs a window on the desktop, which the snapshots never open
+                for (auto* q = ch; q != nullptr && q != ed.get(); q = q->getParentComponent()) shown = shown && q->isVisible();
+                if ((! showing || shown) && (! small || isSmall) && (small || ! isSmall || showing)) return ch;
+            }
+            if (auto* f = walkB (ch, showing, small)) return f;
+        }
+        return nullptr;
+    };
+    auto findBrowser = [&] (bool showing, bool small) { return walkB (ed.get(), showing, small); };
+    const auto presetDir = outDir.getChildFile ("presets");
+    juce::String oldPresetFolder;
     struct Shot { const char* name; std::function<void()> set; };
     std::vector<Shot> shots {
         { "00_start_screen", [&] { ctx.home = true; ctx.refreshNow(); } },
@@ -172,6 +191,52 @@ int main (int argc, char** argv)
             ctx.stereoSel = nb::stageNodeOfLane (0, 2);
             ctx.layer = -1; ctx.room = 8; ctx.select ({ ui::Sel::Pad, 2 }, 0);
         } },
+        // step 7: presets. Three of yours saved with tags, one rated and starred, a stock pattern rated; the
+        // console's window with the first chosen and its details on the right
+        { "46_browser", [&] {
+            { auto st = shared::Settings::load(); oldPresetFolder = st.presetFolder; st.presetFolder = presetDir.getFullPathName(); st.save(); }
+            presetDir.deleteRecursively(); presetDir.createDirectory();
+            const char* names[] = { "Night Bus", "Rubber Stairs", "Steel Rain" };
+            const juce::StringArray tags[] = { { "dark", "swing", "broken" }, { "rubber", "bounce", "warm" }, { "metal", "fast", "dark" } };
+            for (int i = 0; i < 3; ++i)
+            {
+                NeoBeatProcessor::PresetInfo info; info.name = names[i]; info.tags = tags[i]; info.genre = i == 1 ? "Go-Go Bounce" : "Swingbeat";
+                info.notes = i == 0 ? "Late at night, the kick pushed back." : "";
+                info.layers = { "drums", "drums2", "sampler1" };
+                juce::String err; proc->savePreset (proc->freePresetFile (names[i]), info, err);
+            }
+            NeoBeatProcessor::Ratings r; r["Night Bus.NJQ"] = { 4, true }; r["stock:7"] = { 5, false }; NeoBeatProcessor::saveRatings (r);
+            ctx.stereoSel = 0; ctx.layer = 0; ctx.drums = 0; ctx.room = 0; ctx.home = false; ctx.browsing = true;
+            ctx.refreshNow();
+            if (auto* b = findBrowser (true, false)) ui::test::select (b, 0);
+        } },
+        // the start screen: the same browser on the right, searching by a tag
+        { "47_start_browser", [&] {
+            ctx.browsing = false; ctx.home = true;
+            ctx.refreshNow();
+            if (auto* b = findBrowser (true, false)) ui::test::find (b, "#dark");
+        } },
+        // the Drums room's pattern window, a row being heard (the dot)
+        { "48_pattern_window", [&] {
+            ctx.home = false; ctx.room = 0; ctx.layer = 0;
+            ctx.refreshNow();
+            if (auto* b = findBrowser (false, true)) { b->setVisible (true); b->toFront (false); ui::browserOpen (b); ui::test::select (b, 7); ui::test::tryRow (b, 7); }
+        } },
+        // one click on SAVE: saved at once, the name and tags in place of the status line
+        { "49_saved", [&] {
+            if (auto* b = findBrowser (true, true)) ui::browserClose (b);
+            std::function<juce::Button* (juce::Component*)> findSave = [&] (juce::Component* c) -> juce::Button*
+            {
+                for (auto* ch : c->getChildren())
+                {
+                    if (auto* bt = dynamic_cast<juce::Button*> (ch); bt != nullptr && bt->getButtonText() == "SAVE" && ed->getLocalPoint (bt, juce::Point<int>()).y < 40) return bt;
+                    if (auto* f = findSave (ch)) return f;
+                }
+                return nullptr;
+            };
+            ctx.refreshNow();
+            if (auto* bt = findSave (ed.get())) bt->triggerClick();
+        } },
     };
     for (auto& s : shots)
     {
@@ -186,5 +251,6 @@ int main (int argc, char** argv)
         std::printf ("wrote %s\n", f.getFullPathName().toRawUTF8());
     }
     ed.reset();
+    { auto st = shared::Settings::load(); st.presetFolder = oldPresetFolder; st.save(); }
     return 0;
 }

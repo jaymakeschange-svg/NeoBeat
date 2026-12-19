@@ -1,5 +1,5 @@
 cmake_minimum_required (VERSION 3.22)
-project (NeoBeat VERSION 3.0.0 LANGUAGES C CXX)
+project (NeoBeat VERSION 3.1.0 LANGUAGES C CXX)
 
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,13 +40,16 @@ else()
     FetchContent_MakeAvailable (JUCE)
 endif()
 
+# NeoBeat 3.1 is a plugin of its own beside the installed NeoBeat (the user, 19 Dec): its own plugin code,
+# bundle id and file names, so Ableton lists both and nothing is replaced. Sets saved with 3.1 open in 3.1; the
+# presets folder is shared.
 juce_add_plugin (NeoBeat
     COMPANY_NAME "Marbelite"
-    BUNDLE_ID "com.marbelite.neobeat"
+    BUNDLE_ID "com.marbelite.neobeat31"
     PLUGIN_MANUFACTURER_CODE Mrbl
-    PLUGIN_CODE NeoB
+    PLUGIN_CODE Nb31
     FORMATS VST3 Standalone
-    PRODUCT_NAME "NeoBeat"
+    PRODUCT_NAME "NeoBeat 3.1"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
@@ -66,6 +69,7 @@ set (NEOBEAT_UI_SOURCES
     Source/ui/Panels.cpp
     Source/ui/JackRoom.cpp
     Source/ui/StereoRoom.cpp
+    Source/ui/Browser.cpp
     Source/ui/BandsWindow.cpp
     Source/ui/ToneWindow.cpp
     Source/ui/Frame.cpp

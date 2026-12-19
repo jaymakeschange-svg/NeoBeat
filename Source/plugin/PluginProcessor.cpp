@@ -574,28 +574,31 @@ void NeoBeatProcessor::clearScene (int s)
     projectChanged();
 }
 
-void NeoBeatProcessor::loadPreset (int index)
+void NeoBeatProcessor::loadPreset (int index, bool quiet)
 {
     if (index < 0 || index >= nb::numPatterns()) return;
     const auto p = nb::patternPreset (index);
     pattern.load (p.pattern);
-    setParam ("swing", p.swing);
-    setParam ("tempo", p.tempo);
+    setQuietly ("swing", p.swing, quiet ? Apply::Audition : Apply::Preset);
+    setQuietly ("tempo", p.tempo, quiet ? Apply::Audition : Apply::Preset);
     currentPreset.store (index);
+    presetName.clear();          // the console shows the stock pattern
 }
 
-void NeoBeatProcessor::loadKit (int index)
+void NeoBeatProcessor::loadKit (int index, bool quiet)
 {
     if (index < 0 || index >= (int) nb::kits().size()) return;
     const auto& lib = ws->kit().lib();
+    const auto how = quiet ? Apply::Audition : Apply::Preset;
+    auto set = [this, how] (const juce::String& id, float v) { setQuietly (id, v, how); };
     for (int p = 0; p < kPads; ++p)
     {
         const auto ps = nb::kitPadSettings (lib, index, p);
-        setParam (paramId (p, "sound"), (float) ps.sound);
-        setParam (paramId (p, "tune"), ps.tune); setParam (paramId (p, "decay"), ps.decay); setParam (paramId (p, "tone"), ps.tone);
-        setParam (paramId (p, "drive"), ps.drive); setParam (paramId (p, "hollow"), ps.hollow); setParam (paramId (p, "evolve"), ps.evolve);
-        setParam (paramId (p, "pan"), ps.pan); setParam (paramId (p, "level"), ps.levelDb); setParam (paramId (p, "choke"), (float) ps.choke);
-        setParam (paramId (p, "width"), 1.0f);
+        set (paramId (p, "sound"), (float) ps.sound);
+        set (paramId (p, "tune"), ps.tune); set (paramId (p, "decay"), ps.decay); set (paramId (p, "tone"), ps.tone);
+        set (paramId (p, "drive"), ps.drive); set (paramId (p, "hollow"), ps.hollow); set (paramId (p, "evolve"), ps.evolve);
+        set (paramId (p, "pan"), ps.pan); set (paramId (p, "level"), ps.levelDb); set (paramId (p, "choke"), (float) ps.choke);
+        set (paramId (p, "width"), 1.0f);
         clearSample (p);
         laneEffectsOff (p);
         project.lanes[(size_t) p].hollowOn = ps.hollow > 0.0f;     // the kit keeps the Hollow it was saved with
@@ -981,7 +984,7 @@ void NeoBeatProcessor::publishDrums()
         ws->ensureCopy ((int) i);                  // ready before it is published as on
         const auto& c = project.drums[i];
         auto& o = d->copies[i];
-        o.on = true; o.lanes = c.lanes; o.song = c.song; o.scene = c.scene; o.mode = c.mode;
+        o.on = true; o.lanes = c.lanes; o.song = c.song; o.scene = c.scene; o.mode = c.mode; o.keys = c.keys;
         for (int p = 0; p < kPads; ++p)
         {
             const auto& l = c.pads[(size_t) p];
@@ -1003,6 +1006,7 @@ void NeoBeatProcessor::publishDrums()
             o.mute[(size_t) p] = l.mute;
         }
     }
+    d->first = project.keys;
     ws->publishDrums (std::move (d));
 }
 
@@ -1177,6 +1181,7 @@ void NeoBeatProcessor::applySections (const Sections& secs)
 
 void NeoBeatProcessor::undoCommit (int room)
 {
+    if (browsing) return;          // what is being tried in the browser is not an edit; the load that ends it is
     Sections cur = captureSections();
     if (! baselineValid) { baseline = std::move (cur); baselineValid = true; return; }
     Entry e; juce::StringArray what;
@@ -1232,29 +1237,9 @@ juce::Array<juce::File> NeoBeatProcessor::njqFiles() const
 
 bool NeoBeatProcessor::saveNjq (const juce::File& file, const juce::String& name, juce::String& error)
 {
+    // the kit alone, in the shared format: for Batchcut, MidiJaQ and an older NeoBeat (Save's menu)
     auto kit = std::make_unique<njq::Kit>();
-    kit->name = name.isNotEmpty() ? name : file.getFileNameWithoutExtension();
-    kit->madeWith = "NeoBeat 3.0";
-    kit->bpm = hostSynced.load() ? displayBpm.load() : (double) tempoParam->load();
-    kit->swing = swingParam->load();
-    kit->patternIndex = currentPreset.load();
-    kit->song = project.song;
-    for (int s = 0; s < nb::kNumScenes; ++s) pattern.snapshotScene (s, kit->scenes[(size_t) s]);
-    const auto& lib = ws->kit().lib();
-    for (int p = 0; p < kPads; ++p)
-    {
-        auto& ln = kit->lanes[(size_t) p];
-        ln.set = true; ln.role = p; ln.name = padName (p);
-        ln.levelDb = getParam (paramId (p, "level")); ln.tune = getParam (paramId (p, "tune")); ln.decay = getParam (paramId (p, "decay"));
-        ln.pan = getParam (paramId (p, "pan")); ln.width = getParam (paramId (p, "width")); ln.tone = getParam (paramId (p, "tone"));
-        ln.drive = getParam (paramId (p, "drive")); ln.hollow = getParam (paramId (p, "hollow")); ln.evolve = getParam (paramId (p, "evolve"));
-        ln.choke = (int) getParam (paramId (p, "choke"));
-        if (useSample[(size_t) p].load() && samples[(size_t) p])
-        {
-            ln.hasSample = true; ln.l = samples[(size_t) p]->left; ln.r = samples[(size_t) p]->right; ln.sampleRate = samples[(size_t) p]->sampleRate;
-        }
-        else ln.stock = lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, (int) getParam (paramId (p, "sound")))].id;
-    }
+    fillKit (*kit, name.isNotEmpty() ? name : file.getFileNameWithoutExtension());
     if (! njq::save (file, *kit, error)) return false;
     currentNjq = file.getFullPathName();
     addRecent (file);
@@ -1302,6 +1287,434 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
     addRecent (file);
     showStart.store (false);
     return true;
+}
+
+// ------------------------------------------------------------------ whole presets (step 7)
+// A preset is an .NJQ (the shared format, version 2) whose manifest carries one part more: NEOBEAT, format 3, with
+// NeoBeat's whole state (every layer, the levers, the Stereoroom, the mix) and the sounds it plays, so the file
+// is complete on its own. Batchcut and MidiJaQ read the first Drums layer's kit and sequence as before and keep
+// the part as it is. An .NJQ without the part (an older NeoBeat preset, a Batchcut kit) loads as it always did.
+namespace
+{
+constexpr int kPresetFormat = 3;
+
+juce::String familyOf (int pattern)
+{
+    if (pattern < 0 || pattern >= nb::numPatterns()) return {};
+    return juce::String (nb::patternPreset (pattern).family);
+}
+} // namespace
+
+// The tags a preset gets from itself: its layer kinds, and what else it uses that is worth finding it by.
+juce::StringArray NeoBeatProcessor::autoTags() const
+{
+    juce::StringArray t;
+    t.add ("drums");
+    if (! project.drums.empty()) t.add ("layers");
+    bool grid = false; for (const auto& g : project.grid.patterns) for (auto c : g.cells) if (c != 0) { grid = true; break; }
+    if (grid) t.add ("layermax");
+    if (! project.matrix.oneShot.cells.empty()) t.add ("matrixxxer");
+    for (const auto& z : project.keymap.zones) if (z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) { t.add ("sampler"); break; }
+    if (project.stereo.anyOn()) t.add ("stereoroom");
+    for (int p = 0; p < kPads; ++p) if (useSample[(size_t) p].load()) { t.add ("samples"); break; }
+    return t;
+}
+
+// what a name already taken becomes: the next free number, so nothing is overwritten (standard 1)
+juce::File NeoBeatProcessor::freePresetFile (const juce::String& name) const
+{
+    const auto folder = shared::Settings::load().presets();
+    folder.createDirectory();
+    juce::String base = juce::File::createLegalFileName (name.trim().isEmpty() ? juce::String ("Untitled") : name.trim());
+    if (! folder.getChildFile (base + ".NJQ").exists()) return folder.getChildFile (base + ".NJQ");
+    // a name that already ends in a number counts on from it
+    juce::String stem = base; int n = 0;
+    const auto last = base.fromLastOccurrenceOf (" ", false, false);
+    if (last.length() == 2 && last.containsOnly ("0123456789")) { stem = base.upToLastOccurrenceOf (" ", false, false); n = last.getIntValue(); }
+    for (int k = n + 1; k < 1000; ++k)
+    {
+        const auto f = folder.getChildFile (stem + " " + juce::String (k).paddedLeft ('0', 2) + ".NJQ");
+        if (! f.exists()) return f;
+    }
+    return folder.getNonexistentChildFile (stem, ".NJQ", false);
+}
+
+bool NeoBeatProcessor::savePreset (const juce::File& file, const PresetInfo& info, juce::String& error)
+{
+    auto kit = std::make_unique<njq::Kit>();
+    fillKit (*kit, info.name.isNotEmpty() ? info.name : file.getFileNameWithoutExtension());
+    kit->category = info.genre;
+    auto state = stateXml();
+    if (auto* meta = state->getChildByName ("META")) { meta->removeAttribute ("editorScale"); meta->removeAttribute ("njq"); }
+    // the sounds it plays, inside the file: every sound NeoBeat holds that the state names
+    const auto text = state->toString();
+    auto part = std::make_shared<juce::XmlElement> ("NEOBEAT");
+    part->setAttribute ("format", kPresetFormat);
+    part->setAttribute ("type", info.type.isNotEmpty() ? info.type : juce::String ("preset"));
+    part->setAttribute ("tags", info.tags.joinIntoString (" "));
+    part->setAttribute ("notes", info.notes);
+    part->setAttribute ("genre", info.genre);
+    part->setAttribute ("tempo", kit->bpm);
+    part->setAttribute ("swing", (double) kit->swing);
+    part->setAttribute ("layers", info.layers.joinIntoString (" "));
+    auto* fe = part->createNewChildElement ("FILES");
+    juce::FlacAudioFormat flac;
+    int n = 0;
+    for (const auto& [key, data] : files)
+    {
+        if (data == nullptr || data->left.empty() || ! text.contains (juce::String (key))) continue;
+        auto mb = std::make_shared<juce::MemoryBlock>();
+        {
+            auto* os = new juce::MemoryOutputStream (*mb, false);
+            std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (os, data->sampleRate, 2, 24, {}, 5));
+            if (w == nullptr) { delete os; error = "Could not write a sound into the preset"; return false; }
+            const int len = (int) data->left.size();
+            juce::AudioBuffer<float> buf (2, len);
+            buf.copyFrom (0, 0, data->left.data(), len);
+            buf.copyFrom (1, 0, data->right.size() == data->left.size() ? data->right.data() : data->left.data(), len);
+            const float pk = buf.getMagnitude (0, len);
+            float gain = 1.0f;
+            if (pk > 0.999f) { gain = pk / 0.999f; buf.applyGain (1.0f / gain); }       // FLAC holds -1..1: turned down, and back up on loading
+            w->writeFromAudioSampleBuffer (buf, 0, len);
+            auto* f = fe->createNewChildElement ("FILE");
+            f->setAttribute ("path", juce::String (key));
+            f->setAttribute ("entry", "neobeat/sound" + juce::String (++n).paddedLeft ('0', 3) + ".flac");
+            if (gain != 1.0f) f->setAttribute ("gain", (double) gain);
+        }
+        kit->files.push_back ({ fe->getChildElement (fe->getNumChildElements() - 1)->getStringAttribute ("entry"), mb });
+    }
+    part->addChildElement (state.release());
+    kit->extras.push_back (part);
+    if (! njq::save (file, *kit, error)) return false;
+    currentNjq = file.getFullPathName();
+    presetName = kit->name;
+    addRecent (file);
+    return true;
+}
+
+// The first Drums layer as the shared format's kit: what Batchcut, MidiJaQ and an older NeoBeat read.
+void NeoBeatProcessor::fillKit (njq::Kit& kit, const juce::String& name)
+{
+    kit.name = name;
+    kit.madeWith = "NeoBeat 3.1";
+    kit.bpm = hostSynced.load() ? displayBpm.load() : (double) tempoParam->load();
+    kit.swing = swingParam->load();
+    kit.patternIndex = currentPreset.load();
+    kit.song = project.song;
+    for (int s = 0; s < nb::kNumScenes; ++s) pattern.snapshotScene (s, kit.scenes[(size_t) s]);
+    const auto& lib = ws->kit().lib();
+    for (int p = 0; p < kPads; ++p)
+    {
+        auto& ln = kit.lanes[(size_t) p];
+        ln.set = true; ln.role = p; ln.name = padName (p);
+        ln.levelDb = getParam (paramId (p, "level")); ln.tune = getParam (paramId (p, "tune")); ln.decay = getParam (paramId (p, "decay"));
+        ln.pan = getParam (paramId (p, "pan")); ln.width = getParam (paramId (p, "width")); ln.tone = getParam (paramId (p, "tone"));
+        ln.drive = getParam (paramId (p, "drive")); ln.hollow = getParam (paramId (p, "hollow")); ln.evolve = getParam (paramId (p, "evolve"));
+        ln.choke = (int) getParam (paramId (p, "choke"));
+        if (useSample[(size_t) p].load() && samples[(size_t) p])
+        {
+            ln.hasSample = true; ln.l = samples[(size_t) p]->left; ln.r = samples[(size_t) p]->right; ln.sampleRate = samples[(size_t) p]->sampleRate;
+        }
+        else ln.stock = lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, (int) getParam (paramId (p, "sound")))].id;
+    }
+}
+
+// One Drums layer saved on its own (the Save menu's "Save this layer"): its kit and its four scenes, the shared
+// format's kit with a NEOBEAT part that says "layer" and carries the tags. It holds no plugin state, so Batchcut and
+// MidiJaQ read it as any kit, and NeoBeat loads it into a Drums layer (the browser: as a new layer, or in place).
+bool NeoBeatProcessor::saveLayer (const juce::File& file, int drums, const PresetInfo& info, juce::String& error)
+{
+    auto kit = std::make_unique<njq::Kit>();
+    const auto name = info.name.isNotEmpty() ? info.name : file.getFileNameWithoutExtension();
+    fillKit (*kit, name);
+    if (drums > 0 && drums <= (int) project.drums.size())
+    {
+        const auto& c = project.drums[(size_t) drums - 1];
+        const auto& lib = ws->kit().lib();
+        kit->patternIndex = c.preset;
+        kit->song = c.song;
+        for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) drums - 1].snapshotScene (s, kit->scenes[(size_t) s]);
+        for (int p = 0; p < kPads; ++p)
+        {
+            const auto& l = c.pads[(size_t) p];
+            auto& ln = kit->lanes[(size_t) p];
+            ln = njq::Lane();
+            ln.set = true; ln.role = p; ln.name = laneName (drums, p);
+            ln.levelDb = l.levelDb; ln.tune = l.tune; ln.decay = l.decay; ln.pan = l.pan; ln.width = l.width; ln.tone = l.tone;
+            ln.drive = l.drive; ln.hollow = l.hollow; ln.evolve = l.evolve; ln.choke = l.choke;
+            const auto f = l.file.empty() ? files.end() : files.find (l.file);
+            if (f != files.end() && f->second != nullptr && ! f->second->left.empty())
+            {
+                ln.hasSample = true; ln.l = f->second->left; ln.r = f->second->right.empty() ? f->second->left : f->second->right; ln.sampleRate = f->second->sampleRate;
+            }
+            else ln.stock = lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, l.sound)].id;
+        }
+    }
+    kit->category = info.genre;
+    auto part = std::make_shared<juce::XmlElement> ("NEOBEAT");
+    part->setAttribute ("format", kPresetFormat);
+    part->setAttribute ("type", "layer");
+    part->setAttribute ("tags", info.tags.joinIntoString (" "));
+    part->setAttribute ("notes", info.notes);
+    part->setAttribute ("genre", info.genre);
+    part->setAttribute ("tempo", kit->bpm);
+    part->setAttribute ("swing", (double) kit->swing);
+    part->setAttribute ("layers", "drums");
+    kit->extras.push_back (part);
+    if (! njq::save (file, *kit, error)) return false;
+    addRecent (file);
+    return true;
+}
+
+// What the browser shows of a file, from its manifest alone (no sounds decoded).
+bool NeoBeatProcessor::readPresetInfo (const juce::File& file, PresetInfo& info)
+{
+    njq::Kit kit; juce::String err;
+    if (! njq::load (file, kit, err, false)) return false;
+    info = PresetInfo();
+    info.name = kit.name.isNotEmpty() ? kit.name : file.getFileNameWithoutExtension();
+    info.tempo = kit.bpm; info.swing = kit.swing;
+    info.genre = kit.category.isNotEmpty() ? kit.category : familyOf (kit.patternIndex);
+    info.type = kit.kind == "kit" ? "kit" : kit.kind;
+    if (const auto* part = kit.extra ("NEOBEAT"))
+    {
+        info.type = part->getStringAttribute ("type", "preset");
+        info.tags = juce::StringArray::fromTokens (part->getStringAttribute ("tags"), " ", "");
+        info.notes = part->getStringAttribute ("notes");
+        if (part->getStringAttribute ("genre").isNotEmpty()) info.genre = part->getStringAttribute ("genre");
+        info.layers = juce::StringArray::fromTokens (part->getStringAttribute ("layers"), " ", "");
+        info.format = part->getIntAttribute ("format", kPresetFormat);
+    }
+    info.tags.removeEmptyStrings();
+    return true;
+}
+
+// Opens a preset or a kit. how: Preset (a load by hand) or Audition (the browser trying it; nothing reaches the
+// host). lock: the browser's Lock, parts of what plays now that stay as they are.
+bool NeoBeatProcessor::openPreset (const juce::File& file, Apply how, uint32_t lock, juce::String& error)
+{
+    auto kit = std::make_unique<njq::Kit>();
+    if (! njq::load (file, *kit, error)) return false;
+    const auto* part = kit->extra ("NEOBEAT");
+    const auto* state = part != nullptr ? part->getChildByName (apvts.state.getType().toString()) : nullptr;
+    if (part == nullptr || state == nullptr)
+    {   // a kit (Batchcut's, or a NeoBeat preset from before format 3): the first Drums layer's kit and sequence
+        if (lock == 0 && how == Apply::Preset) return loadNjq (file, error);
+        return loadKitFile (*kit, file, how, lock, error);
+    }
+    if (part->getIntAttribute ("format", kPresetFormat) > kPresetFormat)
+    {
+        error = "This preset was saved by a newer NeoBeat than this one.";
+        return false;
+    }
+    // its sounds first, under the names its state knows them by
+    if (const auto* fe = part->getChildByName ("FILES"))
+        for (auto* f : fe->getChildWithTagNameIterator ("FILE"))
+        {
+            const auto entry = f->getStringAttribute ("entry");
+            for (const auto& [name, mb] : kit->files)
+            {
+                if (name != entry || mb == nullptr) continue;
+                juce::FlacAudioFormat flac;
+                std::unique_ptr<juce::AudioFormatReader> r (flac.createReaderFor (new juce::MemoryInputStream (*mb, false), true));
+                if (r == nullptr || r->lengthInSamples <= 0) break;
+                const int len = (int) r->lengthInSamples;
+                juce::AudioBuffer<float> buf ((int) std::max (1u, r->numChannels), len);
+                r->read (&buf, 0, len, 0, true, true);
+                const float gain = (float) f->getDoubleAttribute ("gain", 1.0);
+                auto d = std::make_shared<nb::SampleData>();
+                d->sampleRate = (float) r->sampleRate;
+                d->path = f->getStringAttribute ("path").toStdString();
+                d->left.assign (buf.getReadPointer (0), buf.getReadPointer (0) + len);
+                const float* rp = buf.getNumChannels() > 1 ? buf.getReadPointer (1) : buf.getReadPointer (0);
+                d->right.assign (rp, rp + len);
+                if (gain != 1.0f) { for (auto& x : d->left) x *= gain; for (auto& x : d->right) x *= gain; }
+                std::shared_ptr<const nb::SampleData> ptr = d;
+                files[d->path] = ptr; keepAlive.push_back (ptr);
+                break;
+            }
+        }
+    juce::XmlElement copy (*state);
+    applyState (copy, how, lock);
+    if (how == Apply::Preset)
+    {
+        currentNjq = file.getFullPathName();
+        presetName = kit->name;
+        addRecent (file);
+        showStart.store (false);
+    }
+    return true;
+}
+
+// An older preset or a Batchcut kit, auditioned or loaded with a Lock: the same kit and sequence loadNjq takes,
+// set quietly, the locked parts left alone.
+bool NeoBeatProcessor::loadKitFile (njq::Kit& kit, const juce::File& file, Apply how, uint32_t lock, juce::String& error)
+{
+    juce::ignoreUnused (error);
+    auto set = [this, how] (const juce::String& id, float v) { setQuietly (id, v, how); };
+    const auto& lib = ws->kit().lib();
+    if ((lock & kLockKit) == 0)
+        for (int p = 0; p < kPads; ++p)
+        {
+            auto& ln = kit.lanes[(size_t) p];
+            if (! ln.set) continue;
+            set (paramId (p, "level"), ln.levelDb); set (paramId (p, "tune"), ln.tune); set (paramId (p, "decay"), ln.decay);
+            set (paramId (p, "pan"), ln.pan); set (paramId (p, "width"), ln.width); set (paramId (p, "tone"), ln.tone);
+            set (paramId (p, "drive"), ln.drive); set (paramId (p, "hollow"), ln.hollow); set (paramId (p, "evolve"), ln.evolve);
+            set (paramId (p, "choke"), (float) ln.choke);
+            if (ln.hasSample && ! ln.l.empty())
+            {
+                auto d = std::make_shared<nb::SampleData>();
+                d->sampleRate = (float) ln.sampleRate; d->left = std::move (ln.l); d->right = std::move (ln.r);
+                d->path = ("njq:" + file.getFullPathName() + "#" + juce::String (p)).toStdString();
+                std::shared_ptr<const nb::SampleData> ptr = d;
+                files[d->path] = ptr; keepAlive.push_back (ptr);
+                setPadSample (p, ptr);
+            }
+            else
+            {
+                clearSample (p);
+                const int si = ln.stock.isNotEmpty() ? lib.find (ln.stock.toStdString()) : -1;
+                if (si >= 0) set (paramId (p, "sound"), (float) si);
+            }
+            laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = ln.hollow > 0.0f;
+        }
+    if ((lock & kLockPattern) == 0)
+    {
+        for (int s = 0; s < nb::kNumScenes; ++s) pattern.loadScene (s, kit.scenes[(size_t) s]);
+        project.song = kit.song;
+        if (kit.patternIndex >= 0 && kit.patternIndex < nb::numPatterns()) currentPreset.store (kit.patternIndex);
+    }
+    set ("swing", kit.swing);
+    set ("tempo", (float) juce::jlimit (60.0, 200.0, kit.bpm));
+    suggestedBpm.store (kit.bpm);
+    if (how == Apply::Preset) { currentNjq = file.getFullPathName(); presetName = kit.name; addRecent (file); showStart.store (false); }
+    projectChanged();
+    return true;
+}
+
+// The browser's Lock: what stays as it is when another preset is loaded over it. Kit: the first Drums layer's
+// sounds and their settings (its lanes' parameters, samples and effects). Pattern: its scenes and its chain.
+void NeoBeatProcessor::mergeLocked (juce::XmlElement& incoming, const juce::XmlElement& now, uint32_t lock)
+{
+    auto replaceChild = [] (juce::XmlElement& into, const juce::XmlElement& from, const char* tag)
+    {
+        while (auto* c = into.getChildByName (tag)) into.removeChildElement (c, true);
+        if (auto* f = from.getChildByName (tag)) into.addChildElement (new juce::XmlElement (*f));
+    };
+    if (lock & kLockKit)
+    {
+        // the lanes' own parameters (p1_tune ...), as they are now
+        for (auto* pe : incoming.getChildWithTagNameIterator ("PARAM"))
+        {
+            const auto id = pe->getStringAttribute ("id");
+            if (! (id.startsWith ("p") && id.containsChar ('_'))) continue;
+            for (auto* ne : now.getChildWithTagNameIterator ("PARAM"))
+                if (ne->getStringAttribute ("id") == id) { pe->setAttribute ("value", ne->getDoubleAttribute ("value")); break; }
+        }
+        replaceChild (incoming, now, "SAMPLES");
+        if (auto* ip = incoming.getChildByName ("PROJECT")) if (auto* np = now.getChildByName ("PROJECT")) replaceChild (*ip, *np, "LANES");
+    }
+    if (lock & kLockPattern)
+    {
+        replaceChild (incoming, now, "SCENES");
+        if (auto* ip = incoming.getChildByName ("PROJECT")) if (auto* np = now.getChildByName ("PROJECT")) replaceChild (*ip, *np, "SONG");
+        if (auto* im = incoming.getChildByName ("META")) if (auto* nm = now.getChildByName ("META")) im->setAttribute ("preset", nm->getIntAttribute ("preset"));
+    }
+}
+
+// A preset's or kit's first Drums layer (its kit and its four scenes) into Drums layer `drums`: 0 the first,
+// 1-3 another, -1 a new one (the browser's "as a new layer" and "in place of this layer").
+bool NeoBeatProcessor::kitIntoLayer (const juce::File& file, int drums, juce::String& error)
+{
+    auto kit = std::make_unique<njq::Kit>();
+    if (! njq::load (file, *kit, error)) return false;
+    if (drums < 0) { drums = addDrumsLayer(); if (drums < 0) { error = "There are four Drums layers already."; return false; } }
+    if (drums == 0) return loadKitFile (*kit, file, Apply::Preset, 0, error);
+    if (drums > (int) project.drums.size()) { error = "That Drums layer is not there."; return false; }
+    auto& c = project.drums[(size_t) drums - 1];
+    const auto& lib = ws->kit().lib();
+    for (int p = 0; p < kPads; ++p)
+    {
+        auto& ln = kit->lanes[(size_t) p];
+        if (! ln.set) continue;
+        auto& l = c.pads[(size_t) p];
+        l.tune = ln.tune; l.decay = ln.decay; l.tone = ln.tone; l.drive = ln.drive; l.hollow = ln.hollow; l.evolve = ln.evolve;
+        l.pan = ln.pan; l.levelDb = ln.levelDb; l.width = ln.width; l.choke = ln.choke; l.file.clear();
+        if (ln.hasSample && ! ln.l.empty())
+        {
+            auto d = std::make_shared<nb::SampleData>();
+            d->sampleRate = (float) ln.sampleRate; d->left = std::move (ln.l); d->right = std::move (ln.r);
+            d->path = ("njq:" + file.getFullPathName() + "#" + juce::String (p)).toStdString();
+            std::shared_ptr<const nb::SampleData> ptr = d;
+            files[d->path] = ptr; keepAlive.push_back (ptr);
+            l.file = d->path;
+        }
+        else if (const int si = ln.stock.isNotEmpty() ? lib.find (ln.stock.toStdString()) : -1; si >= 0) l.sound = si;
+        c.lanes[(size_t) p] = nb::LaneTone();
+        c.lanes[(size_t) p].hollowOn = ln.hollow > 0.0f;
+    }
+    for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) drums - 1].loadScene (s, kit->scenes[(size_t) s]);
+    c.song = kit->song;
+    c.preset = kit->patternIndex;
+    c.name = "Drums " + std::to_string (drums + 1);
+    projectChanged();
+    return true;
+}
+
+// A preset's name, tags and notes changed from the browser: the file is written again with them (its sounds
+// and its state as they were) and renamed to the new name, numbered if that is taken.
+bool NeoBeatProcessor::editPresetInfo (juce::File& file, const PresetInfo& info, juce::String& error)
+{
+    auto kit = std::make_unique<njq::Kit>();
+    if (! njq::load (file, *kit, error)) return false;
+    std::shared_ptr<juce::XmlElement> part;
+    for (auto& e : kit->extras) if (e != nullptr && e->hasTagName ("NEOBEAT")) part = e;
+    if (part == nullptr)
+    {   // a kit gets a part of its own just for its tags (no state: it still loads as a kit)
+        part = std::make_shared<juce::XmlElement> ("NEOBEAT");
+        part->setAttribute ("format", kPresetFormat); part->setAttribute ("type", "kit");
+        kit->extras.push_back (part);
+    }
+    part->setAttribute ("tags", info.tags.joinIntoString (" "));
+    part->setAttribute ("notes", info.notes);
+    if (info.genre.isNotEmpty()) part->setAttribute ("genre", info.genre);
+    const auto newName = info.name.trim().isNotEmpty() ? info.name.trim() : kit->name;
+    juce::File target = file;
+    if (newName != file.getFileNameWithoutExtension())
+    {
+        target = file.getSiblingFile (juce::File::createLegalFileName (newName) + ".NJQ");
+        if (target.exists()) target = freePresetFile (newName);         // taken: the next free number, nothing overwritten
+    }
+    kit->name = target.getFileNameWithoutExtension();
+    if (! njq::save (target, *kit, error)) return false;
+    if (target != file) file.deleteFile();
+    if (currentNjq == file.getFullPathName()) { currentNjq = target.getFullPathName(); presetName = kit->name; }
+    file = target;
+    return true;
+}
+
+// ratings and favourites: one small file beside the presets, by file name (stock patterns as "stock:<n>")
+juce::File NeoBeatProcessor::ratingsFile() { return shared::Settings::load().presets().getChildFile ("NeoBeat ratings.xml"); }
+NeoBeatProcessor::Ratings NeoBeatProcessor::loadRatings()
+{
+    Ratings r;
+    if (auto xml = juce::XmlDocument::parse (ratingsFile()))
+        for (auto* e : xml->getChildWithTagNameIterator ("R"))
+            r[e->getStringAttribute ("key")] = { juce::jlimit (0, 5, e->getIntAttribute ("stars")), e->getBoolAttribute ("fav") };
+    return r;
+}
+void NeoBeatProcessor::saveRatings (const Ratings& r)
+{
+    juce::XmlElement xml ("RATINGS");
+    for (const auto& [k, v] : r)
+        if (v.stars > 0 || v.favourite)
+        {
+            auto* e = xml.createNewChildElement ("R");
+            e->setAttribute ("key", k); e->setAttribute ("stars", v.stars); e->setAttribute ("fav", v.favourite);
+        }
+    ratingsFile().getParentDirectory().createDirectory();
+    xml.writeTo (ratingsFile());
 }
 
 bool NeoBeatProcessor::makeDefault (const juce::File& njqFile, bool startWithIt, juce::String& error)
@@ -1651,6 +2064,13 @@ bool NeoBeatProcessor::loadUserPreset (const juce::String& section, const juce::
 
 void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    auto xml = stateXml();
+    copyXmlToBinary (*xml, destData);
+}
+
+// Everything NeoBeat is, as one element: what the host keeps with a set, and what a whole preset carries (step 7)
+std::unique_ptr<juce::XmlElement> NeoBeatProcessor::stateXml()
+{
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     auto* scenes = xml->createNewChildElement ("SCENES");
@@ -1665,7 +2085,7 @@ void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto* meta = xml->createNewChildElement ("META");
     meta->setAttribute ("preset", currentPreset.load());
     meta->setAttribute ("kit", currentKit.load());
-    meta->setAttribute ("version", "3.0.0");
+    meta->setAttribute ("version", "3.1.0");
     meta->setAttribute ("njq", currentNjq);
     meta->setAttribute ("editorScale", (double) editorScale.load());
     auto* smp = xml->createNewChildElement ("SAMPLES");
@@ -1715,7 +2135,7 @@ void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
             e->setAttribute ("seed", (int) pl.seed);
         }
     }
-    copyXmlToBinary (*xml, destData);
+    return xml;
 }
 
 void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
@@ -1724,6 +2144,20 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     stateRestored.store (true);
     showStart.store (false);              // a project reopens where it was left, not on the start screen
+    applyState (*xml, Apply::Host);
+}
+
+// how: Host - a set reopening (editor size and all); Preset - a preset loaded by hand (the host hears the new
+// values once, as one change); Audition - a preset tried from the browser (nothing reaches the host: tempo and
+// swing included, fix 8). Lock keeps parts of what is playing (the browser's Lock).
+void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t lock)
+{
+    // the parts the browser's Lock keeps, taken before anything changes
+    std::unique_ptr<juce::XmlElement> keep;
+    if (lock != 0) keep = stateXml();
+    auto owned = std::make_unique<juce::XmlElement> (xmlIn);
+    auto* xml = owned.get();
+    if (keep != nullptr) mergeLocked (*xml, *keep, lock);
     auto p = std::make_unique<nb::Pattern>();
     if (auto* scenes = xml->getChildByName ("SCENES"))
     {
@@ -1746,8 +2180,11 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         currentPreset.store (juce::jlimit (0, nb::numPatterns() - 1, meta->getIntAttribute ("preset", 0)));
         currentKit.store (juce::jlimit (0, (int) nb::kits().size() - 1, meta->getIntAttribute ("kit", 0)));
-        currentNjq = meta->getStringAttribute ("njq");
-        editorScale.store ((float) meta->getDoubleAttribute ("editorScale", 0.0));
+        if (how == Apply::Host)
+        {
+            currentNjq = meta->getStringAttribute ("njq");
+            editorScale.store ((float) meta->getDoubleAttribute ("editorScale", 0.0));     // a preset keeps the window as it is
+        }
     }
     const auto* projectXml = xml->getChildByName ("PROJECT");
     const bool hasLaneSwitches = projectXml != nullptr && projectXml->getChildByName ("LANES") != nullptr;
@@ -1815,12 +2252,15 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     else { bandsState = bc::BandsState(); bandsApply(); }
     for (auto* name : { "PATTERN", "SCENES", "META", "SAMPLES", "PROJECT", "JACK", "BANDS", "DRUMSSCENES" })
         while (auto* c = xml->getChildByName (name)) xml->removeChildElement (c, true);
-    apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    if (how == Apply::Host) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    else
+        for (auto* pe : xml->getChildWithTagNameIterator ("PARAM"))
+            if (pe->getStringAttribute ("id") != "jack") setQuietly (pe->getStringAttribute ("id"), (float) pe->getDoubleAttribute ("value"), how);
     if (! hasLaneSwitches) hollowSwitchesFromKnobs();     // saved before the switches: its Hollow plays as it did
     // IDM Jack is held through a host parameter, and host parameters are saved with the session, so
     // a session saved mid-seizure would open seizing. It opens let go; automation, if there is any,
     // takes it from there.
-    if (auto* jp = apvts.getParameter ("jack")) jp->setValueNotifyingHost (0.0f);
+    if (how == Apply::Host) { if (auto* jp = apvts.getParameter ("jack")) jp->setValueNotifyingHost (0.0f); }
     for (int pad = 0; pad < kPads; ++pad)
     {
         std::shared_ptr<const nb::SampleData> ptr;
@@ -1829,9 +2269,31 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     }
     reloadProjectFiles();
     projectChanged();
-    // a restored project starts with a clean history
-    baselineValid = false;
-    for (auto& h : history) { h.undo.clear(); h.redo.clear(); }
+    if (how == Apply::Host)
+    {   // a restored project starts with a clean history
+        baselineValid = false;
+        for (auto& h : history) { h.undo.clear(); h.redo.clear(); }
+    }
+}
+
+// A preset's parameter. Loaded by hand, the host hears it as any change. Auditioned, only the sound hears it:
+// the value NeoBeat plays from is set and the parameter itself is left alone, so the host, its undo and its
+// automation see nothing (fix 8: tempo and swing included), and closing the browser puts back what was there.
+void NeoBeatProcessor::setQuietly (const juce::String& id, float plain, Apply how)
+{
+    auto* prm = apvts.getParameter (id);
+    if (prm == nullptr) return;
+    const float norm = prm->convertTo0to1 (plain);
+    if (how != Apply::Audition) { prm->setValueNotifyingHost (norm); return; }
+    if (auto* raw = apvts.getRawParameterValue (id)) raw->store (prm->convertFrom0to1 (norm));
+}
+
+// After auditioning: every value back to what its parameter holds (the parameters were never changed).
+void NeoBeatProcessor::endAudition()
+{
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            if (auto* raw = apvts.getRawParameterValue (rp->getParameterID())) raw->store (rp->convertFrom0to1 (rp->getValue()));
 }
 
 juce::AudioProcessorEditor* NeoBeatProcessor::createEditor() { return new NeoBeatEditor (*this); }

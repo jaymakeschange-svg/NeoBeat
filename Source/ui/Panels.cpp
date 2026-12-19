@@ -439,9 +439,9 @@ public:
         paintPanel (g, *this, "MAKE THIS A DEFAULT SEQUENCE?");
         g.setColour (C::text()); g.setFont (font (15.0f, true));
         g.drawText (juce::File (ctx.overlayFile).getFileNameWithoutExtension(), 20, 46, getWidth() - 40, 24, juce::Justification::centredLeft, true);
-        paintText (g, "ADD TO MY SEQUENCES keeps it in your preset folder, so it is in the list (KIT / FILE > My sequences) in every project.\n"
+        paintText (g, "ADD TO MY SEQUENCES keeps it in your preset folder, so it is in the preset window (click the console) in every project.\n"
                       "ADD AND START WITH IT also makes every new NeoBeat open with it instead of the stock pattern.", { 20, 78, getWidth() - 40, 84 }, 12.5f);
-        paintText (g, "You can change either later from KIT / FILE.", { 250, 240, 330, 20 }, 11.0f, C::dim());
+        paintText (g, "You can change either later: right-click SAVE.", { 250, 240, 330, 20 }, 11.0f, C::dim());
     }
 private:
     Ctx& ctx;

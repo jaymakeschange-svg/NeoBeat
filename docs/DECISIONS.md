@@ -613,6 +613,85 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 19 December 2026 — NeoBeat 3.1, steps 7 and 8: presets and sequence keys, built as one
+
+**Asked (the user, 19 Dec, 11:06):** *"combine steps 7 and 8, then give me a working windows version to test before
+step 9 preset design"*, and (11:09) *"put a notation with the neobeats build so it doesnt replce my current working
+one. neobeats version3.1"*. So this build is **NeoBeat 3.1**, a plugin of its own beside the installed NeoBeat: plugin
+code `Nb31`, bundle id `com.marbelite.neobeat31`, files `NeoBeat 3.1.vst3` and `NeoBeat 3.1.exe` (`CMakeLists.txt`).
+Ableton lists both; a set saved with 3.1 opens in 3.1, an old set keeps opening in NeoBeat. The presets folder is the
+same one. The Windows download holds NeoBeat 3.1 and `docs/INSTALL-3.1.txt` only: Friction Stretch and Bounce Delay
+are left out so the installed copies stay as they are (`.github/workflows/build.yml`, artifact `NeoBeat-3.1-Windows`).
+
+The designs are the user's: fix 7 (*"an omnisphere style preset menu with genres and hashtags"*, *"NOT A DROPDOWN"*,
+the pattern menu as a small window, the kit menu gone), fix 8 (audition only once the mouse rests, never a queue,
+the host told nothing until a click), fix 1 (a taken name gets 01, 02), and fix N2 with his answers of 18 Dec (held by
+default; *"On the bar, meaning wherever the bar is in ableton, is where the sequence starts. Transpose is an option,
+starts auto on"*). Code: whole presets in `Source/plugin/PluginProcessor.cpp` (`savePreset`, `openPreset`,
+`readPresetInfo`, `applyState`, `setQuietly`, `endAudition`, `saveLayer`, `kitIntoLayer`, `editPresetInfo`, the
+ratings); the browser in `Source/ui/Browser.cpp`; SAVE and its menu in `Source/ui/Shell.cpp` (`Header`); the pattern
+window in `Source/ui/KitRoom.cpp`; the sequence keys in `Source/engine/Project.h` (`SeqKeys`), `Workstation.h`
+(`KeyRun`, `keyDown`, `keyBlock`), `ProjectIO.h`, the Drums room and the keyboard strip (`Frame.cpp`). Tests: sections
+6b, 18 and 19 of `tools/HostTest.cpp`; snapshots 46 to 49.
+
+### Claude's calls in step 7 (presets) - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| The format | A whole preset is one .NJQ: the shared format (version 2) with a `NEOBEAT` part, format 3, holding every layer's state and every sound it plays as FLAC inside the file. Batchcut and MidiJaQ read its first Drums layer as a kit, as before; a kit without the part (Batchcut's, an older NeoBeat's) loads as it always did; a format newer than 3 is refused with a message. |
+| SAVE never overwrites | One click saves at once under the next free name (`Name`, then `Name 01`, `Name 02`); for 8 seconds the status line becomes a name box and a #tags box (Return renames the file or keeps the tags). Saving over the loaded preset is not offered: asked below. |
+| Tags and genre to start with | The tags NeoBeat can tell (drums, layers, layermax, matrixxxer, sampler, stereoroom, samples) plus the loaded preset's own; the genre is the stock pattern's family, or the loaded preset's genre. |
+| The console's window | A window over the rooms, not a dropdown: search (words and #tags), Type (presets, layers, kits, patterns), stock or yours, favourites, genre, tempo range; sort by name, genre, tempo, newest or rating, yours before stock; five rating dots and a favourite star on every row (the same dot again takes the rating off); SIMILAR lists the ones sharing the most tags and the genre; the details panel loads it whole, as a new Drums layer, or in place of the Drums layer that is open, edits tags and notes (yours only), and shows the file. Right-click a row: load, add as a layer, favourite, rename, show in folder, delete (to the bin). The start screen has the same browser on its right. |
+| Stock kits in the browser | Under KITS, since the console's window replaces the kit menu (fix 7 left it open). |
+| Hover | A row plays once the pointer has rested on its name for 250 ms (the stars never play); the arrow keys step and play where they stop; Return loads; Escape or X closes and puts back what was there. While browsing, values change without telling Ableton and nothing becomes an undo step; the load that ends it is one undo step and tells Ableton once. With Ableton stopped, a row plays NeoBeat's own transport for about a bar, as the old bar did. |
+| Lock | LOCK KIT and LOCK PATTERN act on the first Drums layer. |
+| The pattern window | The Drums room's top left: < and > load the pattern before or after at once; the name opens the small window (stock patterns and yours, the same hover rules); a click loads into the Drums layer shown; Escape or a click anywhere else puts back what was there. The kit menu is gone. |
+| FILE went | Its items are under right-click SAVE: make this a default sequence, start with the stock pattern again, open a .NJQ, the preset folder, import a folder of samples, export WAV and MIDI, MIDI out; with two new ones: save the open Drums layer on its own (a "layer" in the browser), and save the kit for Batchcut and MidiJaQ (the old dialog). |
+| Rows are named by their file | What Save numbered, so two presets never show the same name. |
+| Ratings | In `NeoBeat ratings.xml` beside the presets, by file name (stock patterns as `stock:<n>`), so they follow the folder. |
+
+### Claude's calls in step 8 (sequence keys) - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| Per Drums layer | Each Drums layer in KEY mode has its own: HELD or LATCH, NEXT BAR, NEXT BEAT or AT ONCE, TRANSPOSE, and a GROUP (none, 1-4). They show in the lane box when KEY is on, and on the keyboard strip a right-click on a key opens them for the layer that key starts. Saved with the project and in presets; an older project gets the defaults, which play as KEY mode did. |
+| The next bar | The next multiple of four beats in Ableton's song position (4/4, as scene changes already wait). The sequence starts from its step 1 on that bar, on the sample, and stays in time with Ableton. Before this, a key joined the pattern wherever Ableton's position had it. |
+| Ableton stopped | No bar to wait for: it starts at once, from the key's own sample, on NeoBeat's clock. |
+| Latch | Any key press while it plays or waits stops it; Ableton stopping stops it too (fix N2's proposal). Held: lifting the last key stops it; if Ableton stops while a key is down it plays on from where it was. |
+| Groups | A layer that starts stops the others in its group, even if their key is still down. |
+| The first Drums layer's key range | It now listens only within its Layer tab key range, as the other Drums layers already did, so C3 can start Drums 1 and D3 Drums 2. Its default range is every key, so nothing changes until it is set. |
+| Shown on the keyboard | Keys that start a sequence show that Drums layer's colour; the editor's own keyboard now starts sequences as a MIDI key does. |
+| Ableton loops back | Past where a sequence started: it carries on from that bar. |
+| Layermax pattern zones | Unchanged (they play while held): asked below. |
+
+### Found and fixed on the way
+
+- An audition wrote the host's parameters' raw values, but `setValue` on a parameter does not move them: auditions now
+  store the raw values only, and closing the browser reads them back from the parameters (`endAudition`).
+- The shell's own 15-tick undo commit would have turned what was being tried into undo steps: no commit while
+  browsing.
+- Two presets saved under one name showed twice with the same name: rows take the file's name.
+- The host test made seven NeoBeats at once in its preset section and ran out of memory here: each is freed when done.
+  One NeoBeat measures about 420 MB playing (here, Linux); made and freed four times over, memory stays level.
+
+### Measured
+
+| What | Result |
+|---|---|
+| A sweep across 60 rows of the pattern window, one row every 4 ms | None of them played |
+| The pointer resting on the last row a quarter of a second | That row played, and only it |
+| 40 rows tried one after another, then the window closed | Ableton told nothing; no undo step; the pattern, swing, tempo and number put back |
+| A row clicked | Loaded, the window closed, Ableton told once |
+| A whole preset tried from the console's window, then closed | Played at its own tempo (133 BPM); closing put back the tempo and the layers; Ableton told nothing |
+| A preset saved, its sound file deleted, opened in a new NeoBeat | Both Drums layers, the levers, the Stereoroom, tempo and swing, and the sound from inside the file |
+| One click on SAVE with "Renamed Room" loaded | Saved as "Renamed Room 01"; nothing overwritten |
+| Held, next bar: a key on beat 1.3 | Silent until the bar line at beat 4, then step 1, the kick on it |
+| Next beat: a key on beat 9.3 | Starts on beat 10, from step 1 |
+| Latch | Plays on with no key down; the next press stops it; Ableton stopping stops it |
+| Ableton stopped | A key starts it at once, on NeoBeat's clock; E3 moves it 4 semitones, 0 with TRANSPOSE off |
+| Groups: C3 on Drums 1, D3 on Drums 2, both in group 1 | D3 starts Drums 2 and stops Drums 1 while C3 is still down |
+| Tests | The eight test programs pass (`test_chain` 114 s); the host test passes on seeds 7, 2026, 31337, 5 and 1234 with 136 checks each (37 new); pluginval strictness 10 on seeds 1, 2 and 3 (`NeoBeat 3.1.vst3`); snapshots 46 to 49 |
+
 ## 19 December 2026 — NeoBeat 3.0, step 6: the Stereoroom, built
 
 The design is the user's (the plan doc, "The Stereoroom": *"One stage, with every lane of every layer standing
@@ -850,3 +929,6 @@ keyboard strip, the FX, Mod and Mix rooms), the top bar and layout in `Source/ui
 | IDM Jack's third axis (micro-timing 1–100 ms) — confirmed? | 26 Nov | It came from research, not from the brief |
 | The five calls in "Claude's calls in this build" (27 Nov): seed per switch-on with LOCK, self-randomise not moving the knobs, ON as a host parameter, one lane list for Jack and ROLL, burst hits advancing the per-hit seed | 27 Nov | Nothing - built that way for the test; any can change |
 | NeoBeat's flat `Source/shared/` vs the other two trees' nested `Source/neobeat/shared/rooms/` | 26 Nov | **Closed 18 Dec:** the shared code lives on the `shared` branch and NeoBeat uses `Source/neobeat/` like the other two (`house-rules.md`, "The shared code") |
+| Save over the preset that is loaded: one-click SAVE always makes a new numbered file; is a "Save over <name>" item in SAVE's right-click menu wanted? | 19 Dec (steps 7 and 8) | Nothing: SAVE works without it |
+| Latch: any key press stops a latched sequence. Should a different key instead move it to that key's pitch and keep playing, with only the same key stopping it? | 19 Dec | Nothing: it works as fix N2 proposed |
+| Layermax pattern zones in the key map: give them HELD/LATCH, the start and groups too (they play while held now)? | 19 Dec | Nothing |

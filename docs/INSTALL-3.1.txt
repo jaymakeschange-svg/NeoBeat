@@ -1,0 +1,17 @@
+NeoBeat 3.1 - installing beside the NeoBeat you have
+
+NeoBeat 3.1 is a plugin of its own. It does not replace the NeoBeat already installed:
+Ableton lists both, and your sets that use NeoBeat keep opening in it.
+
+1. Close Ableton.
+2. Copy the folder "NeoBeat 3.1.vst3" into C:\Program Files\Common Files\VST3
+   (next to NeoBeat.vst3 - leave that one where it is).
+3. Open Ableton. If NeoBeat 3.1 does not show, go to Preferences > Plug-Ins and press Rescan.
+
+"NeoBeat 3.1.exe" is the same instrument as its own program, without Ableton.
+
+What is shared and what is not
+- Presets: the same folder as NeoBeat and Batchcut. Presets saved in 3.1 hold every layer and their
+  sounds; NeoBeat, Batchcut and MidiJaQ still open them as a kit (the first Drums layer).
+- A set saved with NeoBeat 3.1 in it opens only with NeoBeat 3.1.
+- Friction Stretch and Bounce Delay are not in this download: the copies you have stay as they are.
