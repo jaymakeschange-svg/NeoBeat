@@ -106,6 +106,24 @@ int main (int argc, char** argv)
         { "33_layer_tab", [&] { ctx.layer = 0; ctx.room = 0; P.layerMix[2].mute = false; P.layerMix[0].levelDb = 0.0f; proc->projectChanged(); ctx.select ({ ui::Sel::Pad, 2 }, 3); } },
         { "34_folded", [&] { ctx.inspectorFolded = true; ctx.stripFolded = true; ctx.select ({ ui::Sel::Pad, 2 }, 0); ctx.refreshNow(); } },
         { "35_unfolded", [&] { ctx.inspectorFolded = false; ctx.stripFolded = false; ctx.layer = 2; ctx.room = 2; ctx.select ({ ui::Sel::Grid, 0 }, 0); ctx.refreshNow(); } },
+        // step 4: a second Drums layer with another kit and a pattern of its own, open in the Drums room
+        { "36_drums_2", [&] {
+            const int d = proc->addDrumsLayer();
+            proc->loadKitInto (d, 2);
+            proc->loadPresetInto (d, 20);
+            P.layerMix[(size_t) nb::drumsLayer (d)].levelDb = -3.0f;
+            ctx.drums = d; ctx.layer = nb::drumsLayer (d); ctx.room = 0; ctx.select ({ ui::Sel::Pad, 4 }, 0); } },
+        // four Drums layers and two Samplers: the panel's shorter cards, and the Mix room
+        { "37_many_layers", [&] {
+            proc->addDrumsLayer(); proc->addDrumsLayer(); proc->addSamplerLayer();
+            P.layerMix[(size_t) nb::kLayerDrums3].mute = true; P.layerMix[(size_t) nb::kLayerSampler2].levelDb = -9.0f;
+            proc->projectChanged();
+            ctx.drums = 1; ctx.layer = nb::kLayerDrums2; ctx.room = 0; ctx.select ({ ui::Sel::Pad, 4 }, 0); } },
+        { "38_mix_many", [&] { ctx.layer = -1; ctx.room = 7; ctx.select ({ ui::Sel::Pad, 4 }, 0); } },
+        // the Layer tab's ranges on Drums 2: the upper half of the keyboard, channel 2
+        { "39_layer_ranges", [&] {
+            auto& m = P.layerMix[(size_t) nb::kLayerDrums2]; m.keyLo = 60; m.keyHi = 96; m.channel = 2; proc->projectChanged();
+            ctx.drums = 1; ctx.layer = nb::kLayerDrums2; ctx.room = 0; ctx.select ({ ui::Sel::Pad, 4 }, 3); } },
     };
     for (auto& s : shots)
     {

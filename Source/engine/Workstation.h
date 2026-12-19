@@ -23,7 +23,7 @@
 
 namespace nb
 {
-struct MidiIn { int offset = 0; int type = 0; int note = 60; float velocity = 0.8f; };   // type 0 on, 1 off, 2 all off
+struct MidiIn { int offset = 0; int type = 0; int note = 60; float velocity = 0.8f; int channel = 0; };   // type 0 on, 1 off, 2 all off; channel 1..16 (0: none)
 struct MidiOut { int offset = 0; bool on = true; int note = 36; int velocity = 100; int channel = 1; };
 
 struct Transport { bool hostPlaying = false; double hostPpq = 0.0; double bpm = 120.0; bool hostHasPpq = false; };
@@ -38,6 +38,20 @@ struct BlockParams
     int scene = 0;         // the scene to play when the chain is off (a change waits for the bar)
 };
 
+// What a Drums layer after the first plays with (step 4), published by the editor: its 16 lanes as the engine
+// takes them (samples included), each lane's own effects and mute, its chain of scenes, the scene it plays and
+// how it plays. Its scenes come separately, as the first layer's do (Workstation::setCopyScene).
+struct DrumsLive
+{
+    bool on = false;
+    std::array<PadSettings, kNumPads> pads {};
+    std::array<LaneTone, kNumPads> lanes {};
+    std::array<bool, kNumPads> mute {};
+    SongSettings song;
+    int scene = 0, mode = 0;
+};
+struct DrumsLiveState { std::array<DrumsLive, kMaxDrums - 1> copies {}; uint64_t serial = 0; };
+
 class Workstation
 {
 public:
@@ -49,6 +63,7 @@ public:
         { bc::BandsState d; bandsDry = d.dsp.dry; d.dsp.dry = 0.0f; bandsFx.setState (d); }
         events.reserve (8192);
         seqEvents.reserve (4096);
+        for (auto& c : copies) c.engine = std::make_unique<Engine> (engine->sharedLibrary());
     }
     ~Workstation() { renderer->stop(); }
 
@@ -67,8 +82,41 @@ public:
         for (auto* v : { &bandBusL, &bandBusR, &bandWetL, &bandWetR }) v->assign ((size_t) kSegment, 0.0f);
         bandsOn = false; bandsQuiet = 0;
         heldKeys = 0; internalPpq = 0.0; keyPpq = 0.0;
+        haveLayerState = false;
         for (auto& o : pendingOffs) o = {};
+        // the other Drums layers: a copy of the engine each, sharing its built sounds, and a sequencer each.
+        // Only the ones a preset has asked for are prepared (ensureCopy): preparing an engine builds its rooms,
+        // which takes a while, and most presets hold one Drums layer.
+        runPpq = 0.0;
+        prepared = sr;
+        for (int c = 0; c < kMaxDrums - 1; ++c) if (copies[(size_t) c].wanted) prepareCopy (c);
     }
+
+    // The editor's thread, before it publishes a preset that holds copy `c`: makes it ready to play. The audio
+    // thread leaves a copy alone until it is ready and on, so this can run while NeoBeat plays.
+    void ensureCopy (int c)
+    {
+        if (c < 0 || c >= kMaxDrums - 1) return;
+        auto& cp = copies[(size_t) c];
+        cp.wanted = true;
+        if (! cp.ready.load (std::memory_order_acquire) && prepared > 0.0) prepareCopy (c);
+    }
+
+    // ---- the Drums layers after the first (step 4): the same lanes and sequencer, run as copies
+    void setCopyScene (int copy, int scene, const Pattern& p) noexcept
+    {
+        if (copy < 0 || copy >= kMaxDrums - 1 || scene < 0 || scene >= kNumScenes) return;
+        copies[(size_t) copy].sequencer.setScene (scene, p);
+    }
+    void publishDrums (std::unique_ptr<DrumsLiveState> s) { s->serial = ++drumsSerial; drumsPublisher.publish (std::move (s)); }
+    RtPublisher<DrumsLiveState> drumsPublisher;
+    void auditionCopy (int copy, int pad, float vel) noexcept
+    {
+        if (copy >= 0 && copy < kMaxDrums - 1 && pad >= 0 && pad < kNumPads) pendingCopyAudition[(size_t) copy][(size_t) pad].store (vel);
+    }
+    Engine* copyKit (int copy) noexcept { return copy >= 0 && copy < kMaxDrums - 1 ? copies[(size_t) copy].engine.get() : nullptr; }
+    // for the editor: where each copy's sequencer is
+    std::array<std::atomic<int>, kMaxDrums - 1> copyStep {}, copyScene {};
 
     void startRenderer() { renderer->start (sr); }
 
@@ -102,7 +150,8 @@ public:
         if (n <= 0) return;
         const RtState* rt = publisher.beginBlock();
         const LiveState* lv = livePublisher.beginBlock();
-        if (n > maxN) { livePublisher.endBlock(); publisher.endBlock(); return; }   // the host broke its promise: stay silent rather than allocate
+        const DrumsLiveState* dl = drumsPublisher.beginBlock();
+        if (n > maxN) { drumsPublisher.endBlock(); livePublisher.endBlock(); publisher.endBlock(); return; }   // the host broke its promise: stay silent rather than allocate
         cur = rt; live = lv;
         bpm = tr.bpm > 0.0 ? tr.bpm : 120.0;
         swing = bp.swing;
@@ -120,6 +169,21 @@ public:
         }
         if (lv != nullptr) { sequencer.setSong (lv->song); midiCfg = lv->midi; }
         applyLaneTone (lv);
+        // the other Drums layers take their lanes when the editor has changed them
+        for (int c = 0; c < kMaxDrums - 1; ++c)
+            copyOn[(size_t) c] = dl != nullptr && dl->copies[(size_t) c].on && copies[(size_t) c].ready.load (std::memory_order_acquire);
+        if (dl != nullptr && dl->serial != lastDrums)
+        {
+            for (int c = 0; c < kMaxDrums - 1; ++c)
+            {
+                if (! copyOn[(size_t) c]) continue;
+                const auto& d = dl->copies[(size_t) c];
+                auto& e = *copies[(size_t) c].engine;
+                e.pads = d.pads; e.lanes = d.lanes;
+                copies[(size_t) c].sequencer.setSong (d.song);
+            }
+            lastDrums = dl->serial;
+        }
 
         // ---- transport
         const bool keysWereHeld = heldKeys > 0;
@@ -128,14 +192,36 @@ public:
         {
             const auto& m = midi[i];
             const int at = std::max (0, std::min (n - 1, m.offset));
-            if (m.type == 2) { heldKeys = 0; engine->allNotesOff(); players->allOff(); marks->allOff(); units->allOff(); gridKeyOn = false; continue; }
-            if (bp.mode == 1 && m.note >= kKeyRoot)
+            if (m.type == 2)
+            {
+                heldKeys = 0; engine->allNotesOff(); players->allOff(); marks->allOff(); units->allOff(); gridKeyOn = false;
+                for (auto& c : copies) if (c.ready.load (std::memory_order_acquire)) { c.heldKeys = 0; c.engine->allNotesOff(); }
+                continue;
+            }
+            // Key mode: the keys from C3 up hold a Drums layer's sequence, if that layer listens on this channel
+            // (and, for the layers after the first, on this key). A key taken that way plays nothing else in
+            // that layer; bit 0 of `taken` is the first Drums layer, bit c+1 the copy c.
+            int taken = 0;
+            const bool drumsChannel = lv == nullptr || lv->layerMix[(size_t) kLayerDrums].channel == 0 || m.channel == 0
+                                   || lv->layerMix[(size_t) kLayerDrums].channel == m.channel;
+            if (bp.mode == 1 && m.note >= kKeyRoot && drumsChannel)
             {
                 if (m.type == 0) { ++heldKeys; keySemis = m.note - kKeyRoot; }
                 else heldKeys = std::max (0, heldKeys - 1);
-                continue;
+                taken |= 1;
             }
-            addEvent ({ at, m.type == 0 ? Ev::NoteOn : Ev::NoteOff, m.note, 0, m.velocity, 0.0f, 0, 0, 0.0, 0 });
+            for (int c = 0; c < kMaxDrums - 1; ++c)
+            {
+                if (! copyOn[(size_t) c] || dl->copies[(size_t) c].mode != 1 || m.note < kKeyRoot) continue;
+                const LayerMix* lm = lv != nullptr ? &lv->layerMix[(size_t) drumsLayer (c + 1)] : nullptr;
+                if (lm != nullptr && ! lm->hears (m.note, lm->velLo, m.channel)) continue;     // its keys and channel (velocity: not for holding)
+                auto& cp = copies[(size_t) c];
+                if (m.type == 0) { if (cp.heldKeys == 0) cp.keyPpq = 0.0; ++cp.heldKeys; cp.keySemis = m.note - kKeyRoot; }
+                else cp.heldKeys = std::max (0, cp.heldKeys - 1);
+                taken |= 1 << (c + 1);
+            }
+            if (taken == (1 | (((1 << (kMaxDrums - 1)) - 1) << 1))) continue;
+            addEvent ({ at, m.type == 0 ? Ev::NoteOn : Ev::NoteOff, m.note, m.channel, m.velocity, 0.0f, 0, taken, 0.0, 0 });
         }
         if (bp.mode == 1 && heldKeys > 0 && ! keysWereHeld) keyPpq = 0.0;
         for (int p = 0; p < kNumPads; ++p)
@@ -143,6 +229,12 @@ public:
             const float a = pendingAudition[(size_t) p].exchange (0.0f);
             if (a > 0.0f) addEvent ({ 0, Ev::PadDirect, p, 0, a, 0.0f, 0, 0, 0.0, 0 });
         }
+        for (int c = 0; c < kMaxDrums - 1; ++c)
+            for (int p = 0; p < kNumPads; ++p)
+            {
+                const float a = pendingCopyAudition[(size_t) c][(size_t) p].exchange (0.0f);
+                if (a > 0.0f) addEvent ({ 0, Ev::CopyHit, p, 0, a, 0.0f, 0, c, 0.0, 0 });
+            }
         {
             const int off = pendingNoteOff.exchange (-1);
             if (off >= 0) addEvent ({ 0, Ev::NoteOff, off, 0, 0.0f, 0.0f, 0, 0, 0.0, 0 });
@@ -262,6 +354,43 @@ public:
         }
         queuedScene.store (sequencer.queuedScene());
         wasSeqOn = seqOn;
+
+        // ---- the other Drums layers' sequencers: each in its own play mode, on the same clock
+        for (int c = 0; c < kMaxDrums - 1; ++c)
+        {
+            auto& cp = copies[(size_t) c];
+            if (! copyOn[(size_t) c]) { copyStep[(size_t) c].store (-1); cp.wasOn = false; continue; }
+            const auto& d = dl->copies[(size_t) c];
+            bool on = false; double q0 = 0.0; float sm = 0.0f;
+            if (d.mode == 0)
+            {
+                if (tr.hostPlaying) { on = true; q0 = tr.hostPpq; }
+                else if (bp.run) { on = true; q0 = runPpq; }
+            }
+            else if (d.mode == 1 && cp.heldKeys > 0) { on = true; q0 = tr.hostPlaying ? tr.hostPpq : cp.keyPpq; sm = (float) cp.keySemis; }
+            const int want = std::max (0, std::min (d.scene, kNumScenes - 1));
+            if (! on) cp.sequencer.setLiveSceneNow (want);
+            else
+            {
+                cp.sequencer.settle (q0);
+                if (want != cp.sequencer.currentLiveScene() && want != cp.sequencer.queuedScene()) cp.sequencer.setLiveScene (want, std::ceil (q0 / 4.0 - 1.0e-9) * 4.0);
+                else if (want == cp.sequencer.currentLiveScene() && cp.sequencer.queuedScene() >= 0) cp.sequencer.setLiveScene (want, q0);
+            }
+            if (on)
+            {
+                cp.events.clear();
+                cp.sequencer.collect (q0, bpm, n, true, swing, sm, cp.events);
+                for (const auto& e : cp.events)
+                    if (! d.mute[(size_t) e.pad]) addEvent ({ e.offset, Ev::CopyHit, e.pad, e.step, e.velocity, sm, e.sub, c, e.ppq, e.scene });
+                const auto w = cp.sequencer.whereAt (q0);
+                copyStep[(size_t) c].store (w.step); copyScene[(size_t) c].store (w.scene);
+            }
+            else { copyStep[(size_t) c].store (-1); copyScene[(size_t) c].store (cp.sequencer.currentLiveScene()); }
+            if (d.mode == 1 && cp.heldKeys > 0 && ! tr.hostPlaying) cp.keyPpq += ppqPerSample * n;
+            cp.wasOn = on;
+        }
+        if (! tr.hostPlaying && bp.run) runPpq += ppqPerSample * n;
+        else if (! bp.run) runPpq = 0.0;
         if (bp.mode == 0 && ! tr.hostPlaying && bp.run) internalPpq += ppqPerSample * n;
         else if (! bp.run) internalPpq = 0.0;
         if (bp.mode == 1 && heldKeys > 0 && ! tr.hostPlaying) keyPpq += ppqPerSample * n;
@@ -347,6 +476,7 @@ public:
         jackAbs += n;
 
         cur = nullptr; live = nullptr;
+        drumsPublisher.endBlock();
         livePublisher.endBlock();
         publisher.endBlock();
     }
@@ -401,12 +531,13 @@ public:
             const bool heard = ! m.mute && (! anySolo || m.solo);
             engine->layerTarget[(size_t) k] = heard ? std::pow (10.0f, std::max (-60.0f, std::min (12.0f, m.levelDb)) / 20.0f) : 0.0f;
         }
+        if (! haveLayerState) { engine->layersPrimed = false; haveLayerState = true; }
     }
 
 private:
     struct Ev
     {
-        enum Kind : uint8_t { NoteOn, NoteOff, SeqNote, PadDirect, GridCol, Mark, PreHit, Follow, JackHit };
+        enum Kind : uint8_t { NoteOn, NoteOff, SeqNote, PadDirect, GridCol, Mark, PreHit, Follow, JackHit, CopyHit };
         int offset; Kind kind; int a; int b; float vel; float semis; int sub; int c; double ppq; int scene;
     };
     void addEvent (const Ev& e) noexcept { if (events.size() < events.capacity()) events.push_back (e); }
@@ -455,6 +586,14 @@ private:
             units->begin (*engine, m);
             engine->renderVoices (m, tapBuf.data() + start, tapPad);
             units->render (*engine, scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad);
+            // the other Drums layers, at their layers' gains; a layer just removed lets its last hits ring out
+            for (int c = 0; c < kMaxDrums - 1; ++c)
+            {
+                if (! copies[(size_t) c].ready.load (std::memory_order_acquire)) continue;
+                auto& e = *copies[(size_t) c].engine;
+                if (copyOn[(size_t) c] || e.activeVoices() > 0)
+                    e.renderAdd (scratchL.data(), scratchR.data(), m, engine->layerGains, drumsLayer (c + 1));
+            }
             if (bandsOn) renderBands (start, m);
             engine->finishMix (L + start, R + start, m, scratchL.data(), scratchR.data());
             start += m; len -= m;
@@ -598,7 +737,13 @@ private:
                 hitPad (e.a, e.vel, e.semis, 0.0f, 0.0f, false, 0, 0, kPadNoteBase + e.a, -1, e.ppq, 0, -1);
                 jackHitOff = nullptr;
                 break;
-            case Ev::NoteOn: noteOn (e.a, e.vel, 0.0f, false, 0, 0, blockPpq, 0, -1); break;
+            case Ev::NoteOn:
+                if ((e.c & 1) == 0) noteOn (e.a, e.vel, 0.0f, false, 0, 0, blockPpq, 0, -1, e.b);
+                copiesNoteOn (e.a, e.vel, e.b, e.c);
+                break;
+            case Ev::CopyHit:
+                if (e.c >= 0 && e.c < kMaxDrums - 1 && copyOn[(size_t) e.c]) copies[(size_t) e.c].engine->trigger (e.a, e.vel, e.semis);
+                break;
             case Ev::NoteOff: noteOff (e.a); break;
             case Ev::PadDirect: hitPad (e.a, e.vel, 0.0f, 0.0f, 0.0f, false, 0, 0, kPadNoteBase + e.a, -1, blockPpq, 0, -1); break;
             case Ev::SeqNote:
@@ -623,6 +768,28 @@ private:
         }
     }
 
+    // A key into the Drums layers after the first, unless that layer took it to hold its sequence (bit c+1 of
+    // taken): the 16 keys from the layer's lowest key play its lanes - from C1, like the first layer's, while
+    // its range starts at the bottom - if the layer hears the key, the velocity and the channel.
+    void copiesNoteOn (int note, float vel, int channel, int taken) noexcept
+    {
+        const int v127 = std::max (1, std::min (127, (int) std::lround (vel * 127.0f)));
+        for (int c = 0; c < kMaxDrums - 1; ++c)
+        {
+            if (! copyOn[(size_t) c] || (taken & (1 << (c + 1))) != 0) continue;
+            int base = kPadNoteBase;
+            if (live != nullptr)
+            {
+                const auto& lm = live->layerMix[(size_t) drumsLayer (c + 1)];
+                if (! lm.hears (note, v127, channel)) continue;
+                if (lm.keyLo > 0) base = lm.keyLo;
+            }
+            const int lane = note - base;
+            if (lane < 0 || lane >= kNumPads) continue;
+            copies[(size_t) c].engine->trigger (lane, vel);
+        }
+    }
+
     void noteOff (int note) noexcept
     {
         if (cur == nullptr) return;
@@ -631,16 +798,21 @@ private:
     }
 
     // every note lands in the key map. lead >= 0: not the hit itself but its warning, `lead` samples ahead.
-    void noteOn (int note, float vel, float semis, bool fromSeq, int step, int sub, double ppq, int scene, int lead) noexcept
+    // channel >= 0: a note from outside (MIDI 1..16, or 0 from NeoBeat's own keyboard), which reaches a zone only
+    // if the zone's layer hears it (its key range, velocity range and channel: LayerMix::hears). -1: the
+    // sequencer's own hit, never filtered.
+    void noteOn (int note, float vel, float semis, bool fromSeq, int step, int sub, double ppq, int scene, int lead, int channel = -1) noexcept
     {
         const RtState* rt = cur;
+        const int v127 = std::max (1, std::min (127, (int) std::lround (vel * 127.0f)));
+        auto hears = [&] (int layer) { return channel < 0 || live == nullptr || live->layerMix[(size_t) layer].hears (note, v127, channel); };
         if (rt == nullptr || rt->zones.empty())
         {   // no key map yet: the drum map
-            if (note >= kPadNoteBase && note < kPadNoteBase + kNumPads) hitPad (note - kPadNoteBase, vel, semis, 0.0f, 0.0f, fromSeq, step, sub, note, -1, ppq, scene, lead);
+            if (note >= kPadNoteBase && note < kPadNoteBase + kNumPads && hears (kLayerDrums))
+                hitPad (note - kPadNoteBase, vel, semis, 0.0f, 0.0f, fromSeq, step, sub, note, -1, ppq, scene, lead);
             return;
         }
         const bool real = lead < 0;
-        const int v127 = std::max (1, std::min (127, (int) std::lround (vel * 127.0f)));
         // round robin: zones of a group take turns among those that match
         std::array<int, 16> rrSeen {}; int rrCount = 0;
         for (size_t zi = 0; zi < rt->zones.size(); ++zi)
@@ -649,6 +821,7 @@ private:
             const auto& z = rz.z;
             if (note < z.loKey || note > z.hiKey || v127 < z.loVel || v127 > z.hiVel) continue;
             if (z.layer >= 0 && z.layer < (int) rt->layers.size() && ! rt->layers[(size_t) z.layer].on) continue;
+            if (! hears (zoneLayer (z))) continue;
             if (z.rrGroup > 0)
             {
                 bool seen = false; for (int i = 0; i < rrCount; ++i) seen |= rrSeen[(size_t) i] == z.rrGroup;
@@ -693,7 +866,7 @@ private:
             {
                 if (zfx != nullptr && rz.sample)
                 {   // the zone's effect, live, on its sample
-                    UnitRequest rq; rq.sample = rz.sample; rq.semis = semis + z.tune + key; rq.layer = kLayerSampler;
+                    UnitRequest rq; rq.sample = rz.sample; rq.semis = semis + z.tune + key; rq.layer = zoneLayer (z);
                     addFx (rq, *zfx, zoneFxId (zi), false);
                     rq.gain = dbToGain (z.gainDb) * vel; rq.pan = z.pan; rq.choke = z.choke;
                     rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm; rq.hit.beats = ppq; rq.hit.bpm = bpm; rq.hit.velocity = vel; rq.hit.key = note;
@@ -704,7 +877,7 @@ private:
                 PlayRequest r;
                 if (z.fx.kind != CellFx::None && rz.fxAudio) r.rendered = rz.fxAudio; else r.sample = rz.sample;
                 r.gain = dbToGain (z.gainDb) * vel; r.pan = z.pan; r.semis = semis + z.tune + key; r.choke = z.choke;
-                r.layer = kLayerSampler;
+                r.layer = zoneLayer (z);
                 if (z.choke > 0) { engine->chokeGroup (z.choke); units->chokeGroup (z.choke); }
                 players->play (r);
                 break;
@@ -717,7 +890,7 @@ private:
                 PadSettings ps = cur->kitPads[(size_t) k][(size_t) pad];
                 ps.levelDb += z.gainDb; ps.pan = std::max (-1.0f, std::min (1.0f, ps.pan + z.pan));
                 if (ps.choke > 0) { players->chokeGroup (ps.choke); units->chokeGroup (ps.choke); }
-                engine->nextLayer = kLayerSampler;      // a kit spread across keys is the Sampler's
+                engine->nextLayer = zoneLayer (z);      // a kit spread across keys is its Sampler layer's
                 engine->triggerWith (pad, ps, vel, semis + z.tune, nullptr, nullptr, 0.0f);
                 engine->nextLayer = kLayerDrums;
                 break;
@@ -1146,6 +1319,35 @@ private:
     }
 
     std::unique_ptr<Engine> engine;
+    // the Drums layers after the first (step 4): an engine and a sequencer each, made in prepare
+    struct DrumsCopyRt
+    {
+        std::unique_ptr<Engine> engine;
+        Sequencer sequencer;
+        std::vector<SeqEvent> events;
+        int heldKeys = 0, keySemis = 0;
+        double keyPpq = 0.0;
+        bool wasOn = false;
+        bool wanted = false;                       // a preset has held it: prepared, and prepared again on a new rate
+        std::atomic<bool> ready { false };         // prepared: the audio thread may play it
+    };
+    double prepared = 0.0;                         // the rate the workstation was last prepared at
+    void prepareCopy (int c)
+    {
+        auto& cp = copies[(size_t) c];
+        cp.ready.store (false, std::memory_order_release);
+        cp.engine->prepare ((float) prepared, false);
+        cp.engine->useLanes = true;
+        cp.sequencer.prepare (prepared);
+        cp.events.reserve (4096);
+        cp.heldKeys = 0; cp.keySemis = 0; cp.keyPpq = 0.0; cp.wasOn = false;
+        cp.ready.store (true, std::memory_order_release);
+    }
+    std::array<DrumsCopyRt, kMaxDrums - 1> copies;
+    std::array<bool, kMaxDrums - 1> copyOn {};
+    uint64_t lastDrums = 0, drumsSerial = 0;
+    double runPpq = 0.0;            // the clock of a copy in Host mode while NeoBeat plays on its own
+    bool haveLayerState = false;    // the first live state's layer levels are taken as they are, not glided to
     std::unique_ptr<PlayerPool> players;
     std::unique_ptr<MarkSynth> marks;
     std::unique_ptr<RenderService> renderer;
@@ -1169,6 +1371,7 @@ private:
     std::array<uint32_t, 16> rrCounter {};
     std::array<bool, kNumPads> mute {};
     std::array<std::atomic<float>, kNumPads> pendingAudition {};
+    std::array<std::array<std::atomic<float>, kNumPads>, kMaxDrums - 1> pendingCopyAudition {};
     std::atomic<int> pendingNote { -1 }, pendingNoteOff { -1 }, pendingMidiTest { -1 };
     std::atomic<float> pendingNoteVel { 0.8f };
     struct PendingOff { int note = -1; int channel = 1; int samplesLeft = 0; };

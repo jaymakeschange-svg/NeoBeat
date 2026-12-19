@@ -485,9 +485,15 @@ public:
     static constexpr int kVoicesPerPad = 4;
     static constexpr int kRoutes = 24, kMixBlock = 2048;
 
-    Engine() { library.build(); }
+    Engine() : libraryOwner (std::make_shared<Library>()), library (*libraryOwner) { library.build(); }
+    // A copy for another Drums layer (step 4): it plays from the same built sounds, so a copy costs no build
+    // time and no memory for them. All copies are prepared and played on the same thread.
+    explicit Engine (std::shared_ptr<Library> shared) : libraryOwner (std::move (shared)), library (*libraryOwner) {}
+    std::shared_ptr<Library> sharedLibrary() const noexcept { return libraryOwner; }
 
-    void prepare (float sampleRate)
+    // ownLibrary false: a copy for another Drums layer, whose built sounds belong to the first engine, which
+    // prepares them; a copy must never touch them, since the first engine may be playing while a copy is made.
+    void prepare (float sampleRate, bool ownLibrary = true)
     {
         SincReader::get();          // the resampler's tables, built here rather than at the first hit
         sr = sampleRate;
@@ -500,9 +506,9 @@ public:
         routeL.fill (nullptr); routeR.fill (nullptr);
         limiter.prepare (sr, 120.0f);
         for (auto& v : voices) v.prepare (sr);
-        library.tables.materialNoise->prepare (sr);
-        if (library.tables.rubberPrep.size() != library.tables.rubbers.size()
-            || (! library.tables.rubberPrep.empty() && library.tables.rubberPrep[0].fs != sr))
+        if (ownLibrary) library.tables.materialNoise->prepare (sr);
+        if (ownLibrary && (library.tables.rubberPrep.size() != library.tables.rubbers.size()
+            || (! library.tables.rubberPrep.empty() && library.tables.rubberPrep[0].fs != sr)))
         {
             library.tables.rubberPrep.clear();
             for (const auto& m : library.tables.rubbers) library.tables.rubberPrep.push_back (StretchVoice::makePrep (m, sr));
@@ -673,6 +679,20 @@ private:
     }
 
 public:
+
+    // A Drums layer after the first (step 4): its voices and lane buses into left/right, at its layer's gain,
+    // ahead of the first layer's sound chain. n <= kMixBlock.
+    void renderAdd (float* left, float* right, int n, const LayerGains& g, int layer) noexcept
+    {
+        renderVoices (n, nullptr, -1);
+        mixLanes (n);
+        const bool unity = g.unity (layer);
+        for (int i = 0; i < n; ++i)
+        {
+            const float k = unity ? 1.0f : g.at (layer, i);
+            left[i] += mixL[(size_t) i] * k; right[i] += mixR[(size_t) i] * k;
+        }
+    }
 
     // Adds into left/right. tap (optional) receives the mono sum of `tapPad`. addL/addR (optional): other
     // sources (players, marks, grid) mixed in before the master and the kit bus.
@@ -853,11 +873,17 @@ public:
     // Each layer's level, mute and solo (Rt.h, LayerGains): the workstation sets the targets each block and
     // begins each segment, which ramps the gains from where the last one ended. A voice takes nextLayer as it
     // starts (Drums unless the caller says otherwise, as a Kit zone of the key map does).
-    std::array<float, kNumLayers> layerTarget { 1.0f, 1.0f, 1.0f, 1.0f };
+    std::array<float, kNumLayers> layerTarget = LayerGains::ones();
     LayerGains layerGains;
     int nextLayer = kLayerDrums;
     void beginLayers (int n) noexcept
     {
+        if (! layersPrimed)
+        {   // the first targets a project brings start where they are set: no glide from full level at a load
+            layerGains.from = layerTarget; layerGains.step.fill (0.0f);
+            lastSegment = std::max (1, n); layersPrimed = true;
+            return;
+        }
         for (int k = 0; k < kNumLayers; ++k)
         {
             const float now = layerGains.from[(size_t) k] + layerGains.step[(size_t) k] * (float) lastSegment;
@@ -868,6 +894,7 @@ public:
         lastSegment = std::max (1, n);
     }
     int lastSegment = 1;
+    bool layersPrimed = false;
     int latency() const noexcept { return chainOn ? chain.latency() : 0; }   // samples the chain delays the sound by
     // Each lane's own effects, laid over the stored kit as a voice starts (set every block by the workstation).
     // Off (useLanes false), the settings a voice is given are taken as complete: the offline renders, which
@@ -899,7 +926,8 @@ private:
     const PadAlgo* nextAlgo = nullptr;
     float nextAlgoOffset = 0.0f;
     std::array<int64_t, kNumPlaces> roomIdle {};
-    Library library;
+    std::shared_ptr<Library> libraryOwner;
+    Library& library;
     std::array<PadVoice, kVoices> voices;
     std::vector<float> laneMix;                          // [2 * pad + channel][kMixBlock]: lanes with a transient on
     std::array<float*, kPads> laneL {}, laneR {};         // each lane's bus in laneMix, or null (routeLanes)

@@ -30,14 +30,31 @@ struct BandSend
 // The four kinds of layer a preset holds (NeoBeat 3.0, step 3). A sound belongs to the layer it comes from:
 // Drums - the 16 lanes, their prepared hits, effects and windows, One Shot, and lanes played from keys;
 // Matrixxxer - the Draw view's marks; Layermax - the grid; Sampler - the key map's Sample and Kit zones.
-enum Layer : int { kLayerDrums = 0, kLayerMatrix = 1, kLayerGrid = 2, kLayerSampler = 3, kNumLayers = 4 };
+// Step 4 adds up to three more Drums layers and three more Sampler layers (the user, 18 Dec: four of each, one
+// Matrixxxer, one Layermax). The first four keep their numbers, so a project saved after step 3 loads as it was.
+enum Layer : int
+{
+    kLayerDrums = 0, kLayerMatrix = 1, kLayerGrid = 2, kLayerSampler = 3,
+    kLayerDrums2 = 4, kLayerDrums3 = 5, kLayerDrums4 = 6,
+    kLayerSampler2 = 7, kLayerSampler3 = 8, kLayerSampler4 = 9,
+    kNumLayers = 10
+};
+constexpr int kMaxDrums = 4, kMaxSamplers = 4;
+// the n-th Drums or Sampler layer (0-based) and back; -1 where a layer is of another kind
+constexpr int drumsLayer (int n) noexcept { return n <= 0 ? kLayerDrums : kLayerDrums2 + (n - 1); }
+constexpr int samplerLayer (int n) noexcept { return n <= 0 ? kLayerSampler : kLayerSampler2 + (n - 1); }
+constexpr int drumsIndex (int layer) noexcept { return layer == kLayerDrums ? 0 : (layer >= kLayerDrums2 && layer <= kLayerDrums4 ? layer - kLayerDrums2 + 1 : -1); }
+constexpr int samplerIndex (int layer) noexcept { return layer == kLayerSampler ? 0 : (layer >= kLayerSampler2 && layer <= kLayerSampler4 ? layer - kLayerSampler2 + 1 : -1); }
+// what kind a layer is: kLayerDrums, kLayerMatrix, kLayerGrid or kLayerSampler
+constexpr int layerKind (int layer) noexcept { return drumsIndex (layer) >= 0 ? kLayerDrums : samplerIndex (layer) >= 0 ? kLayerSampler : layer; }
 
 // Each layer's gain across one segment - its level, mute and solo - ramped from where the last segment
 // ended, so moving a layer's level or muting it never clicks. Every source multiplies its output by
 // at (its layer, its sample index) before anything leaves it, room and BANDS sends included.
 struct LayerGains
 {
-    std::array<float, kNumLayers> from { 1.0f, 1.0f, 1.0f, 1.0f }, step {};
+    std::array<float, kNumLayers> from = ones(), step {};
+    static std::array<float, kNumLayers> ones() noexcept { std::array<float, kNumLayers> a {}; a.fill (1.0f); return a; }
     float at (int layer, int i) const noexcept
     {
         const int k = layer < 0 || layer >= kNumLayers ? 0 : layer;

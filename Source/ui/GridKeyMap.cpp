@@ -405,6 +405,7 @@ public:
                 nb::Zone z; z.loKey = k0; z.hiKey = k1; z.root = k0; z.loVel = std::abs (v1 - v0) < 8 ? 1 : v0; z.hiVel = std::abs (v1 - v0) < 8 ? 127 : v1;
                 z.layer = juce::jlimit (0, std::max (0, (int) ctx.P().keymap.layers.size() - 1), layer);
                 z.index = ctx.pad; z.keytrack = k1 > k0; z.name = "Pad " + std::to_string (ctx.pad + 1);
+                z.sampler = ctx.sampler;        // if it is made a sample, it plays in the Sampler layer last opened
                 zs.push_back (z);
                 ctx.select ({ Sel::Zone, (int) zs.size() - 1 }, 0);
             }

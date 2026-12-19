@@ -231,6 +231,26 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     PatternStore pattern;
+
+    // ---- the Drums layers after the first (step 4). Drums layer d: 0 is the first (Ableton's lanes, `pattern`),
+    // 1..3 are project.drums[d - 1] with their scenes in copyPatterns[d - 1]. The editor works on one at a time
+    // through these, whichever it is.
+    std::array<PatternStore, nb::kMaxDrums - 1> copyPatterns;
+    int drumsCount() const noexcept { return 1 + (int) project.drums.size(); }
+    PatternStore& patternOf (int drums) noexcept { return drums <= 0 || drums > (int) project.drums.size() ? pattern : copyPatterns[(size_t) drums - 1]; }
+    float laneValue (int drums, int pad, const char* name) const;
+    void setLaneValue (int drums, int pad, const char* name, float value);
+    nb::LaneTone& laneTone (int drums, int pad) noexcept { return drums <= 0 || drums > (int) project.drums.size() ? project.lanes[(size_t) pad] : project.drums[(size_t) drums - 1].lanes[(size_t) pad]; }
+    int addDrumsLayer();                               // the new layer's index (1..3), or -1 when there are four
+    void removeDrumsLayer (int drums);                 // 1..3; the ones after it move up
+    void loadKitInto (int drums, int kit);
+    void loadPresetInto (int drums, int index);       // a factory pattern into the scene being edited
+    bool loadSampleInto (int drums, int pad, const juce::File& file);
+    void auditionLane (int drums, int pad, float velocity) noexcept;
+    juce::String laneName (int drums, int pad) const;
+    uint32_t hitCountOf (int drums, int pad) const noexcept;
+    int addSamplerLayer();                             // the new Sampler's index (1..3), or -1 when there are four
+    void removeSamplerLayer (int sampler);             // 1..3: its zones go with it
     const nb::Library& library() const noexcept { return ws->kit().lib(); }
     std::atomic<int> currentPreset { 0 }, currentKit { 0 }, playStep { -1 }, playScene { 0 }, queuedScene { -1 }, playLink { -1 }, selectedPad { 0 };
     std::atomic<double> displayBpm { 120.0 };
@@ -273,6 +293,13 @@ private:
 
     std::vector<nb::Pattern> sceneCopy = std::vector<nb::Pattern> ((size_t) nb::kNumScenes);
     std::array<uint32_t, nb::kNumScenes> seenScene {};
+    std::array<std::array<uint32_t, nb::kNumScenes>, nb::kMaxDrums - 1> seenCopyScene {};
+    std::unique_ptr<nb::Pattern> copySceneTmp = std::make_unique<nb::Pattern>();
+    void publishDrums();
+    void writeCopyScenes (juce::XmlElement& root);
+    void readCopyScenes (const juce::XmlElement& root);
+    std::map<std::string, float> copySampleRms;     // measured once per file: publishDrums runs on every knob move
+    void shiftLayerMix (int from, int to, int count);
     std::vector<nb::MidiIn> midiIn;
     std::vector<nb::MidiOut> midiOut;
     std::vector<float> tapScratch;

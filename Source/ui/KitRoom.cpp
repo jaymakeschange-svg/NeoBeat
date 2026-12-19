@@ -36,20 +36,25 @@ public:
             auto r = padRect (p);
             paintPearl (g, r, 12.0f, ctx.pad == p);
             if (flash[(size_t) p] > 0.01f) { g.setColour (C::glow().withAlpha (0.5f * flash[(size_t) p])); g.fillRoundedRectangle (r, 12.0f); }
-            const auto col = groupColour (ctx.proc.padGroup (p));
+            const auto col = groupColour (ctx.laneGroup (p));
             g.setColour (col); g.fillEllipse (r.getX() + 8, r.getY() + 8, 7, 7);
             // the top row: number and cell count on the left, badges (inserts, windows, algorithm) and MUTE on
             // the right, so the name below has room for two lines
-            int cells = 0; for (const auto& c : P.matrix.oneShot.cells) cells += c.pad == p && c.scene == ctx.scene() ? 1 : 0;
+            // One Shot cells, inserts, windows and algorithms belong to the first Drums layer's lanes (step 4)
+            const bool own = ctx.firstDrums();
+            int cells = 0; if (own) for (const auto& c : P.matrix.oneShot.cells) cells += c.pad == p && c.scene == ctx.scene() ? 1 : 0;
             const auto top = r.toNearestInt().reduced (8, 4).removeFromTop (14);
             int x = (int) r.getRight() - 9;
             const float dy = (float) top.getCentreY() - 3.5f;
             auto dot = [&] (juce::Colour c) { g.setColour (c); g.fillEllipse ((float) x - 7, dy, 7, 7); g.setColour (juce::Colour (0x701f2925)); g.drawEllipse ((float) x - 7, dy, 7, 7, 0.8f); x -= 9; };
-            for (const auto& ins : P.padFx[(size_t) p].inserts) if (ins.kind != nb::CellFx::None) dot (C::fxColour (ins));
-            for (const auto& s : P.fs) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) dot (C::amber());
-            for (const auto& s : P.bd) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) dot (C::family ("BOUNCE"));
-            if (P.mod.algos[(size_t) p].type > 0) dot (C::mod (P.mod.algos[(size_t) p].src));
-            if (ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (p, "mute"))->load() > 0.5f)
+            if (own)
+            {
+                for (const auto& ins : P.padFx[(size_t) p].inserts) if (ins.kind != nb::CellFx::None) dot (C::fxColour (ins));
+                for (const auto& s : P.fs) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) dot (C::amber());
+                for (const auto& s : P.bd) if (s.on && s.src.kind == nb::SourceKind::Pad && s.src.index == p) dot (C::family ("BOUNCE"));
+                if (P.mod.algos[(size_t) p].type > 0) dot (C::mod (P.mod.algos[(size_t) p].src));
+            }
+            if (ctx.laneMuted (p))
             {
                 paintLabel (g, "MUTE", top.withRight (x - 2).withLeft (x - 32), juce::Justification::centredRight, 7.0f, juce::Colour (0xffb8322a));
                 x -= 32;
@@ -67,7 +72,7 @@ public:
             g.setColour (C::dim()); g.setFont (f);
             g.drawText (text, label, juce::Justification::centredLeft, true);
             g.setColour (C::text()); g.setFont (font (12.0f, true));
-            g.drawFittedText (ctx.proc.padName (p), r.toNearestInt().reduced (8, 5).withTrimmedTop (16), juce::Justification::centredLeft, 2, 0.85f);
+            g.drawFittedText (ctx.laneName (p), r.toNearestInt().reduced (8, 5).withTrimmedTop (16), juce::Justification::centredLeft, 2, 0.85f);
         }
     }
 
@@ -76,7 +81,7 @@ public:
         bool any = false;
         for (int p = 0; p < 16; ++p)
         {
-            const auto h = ctx.proc.hitCount (p);
+            const auto h = ctx.laneHits (p);
             if (h != lastHits[(size_t) p]) { lastHits[(size_t) p] = h; flash[(size_t) p] = 1.0f; any = true; }
             else if (flash[(size_t) p] > 0.0f) { flash[(size_t) p] *= 0.75f; any = true; }
         }
@@ -90,7 +95,7 @@ public:
         if (e.mods.isPopupMenu()) { padMenu (p); return; }
         const auto r = padRect (p);
         const float vel = juce::jlimit (0.25f, 1.0f, 1.0f - (e.position.y - r.getY()) / r.getHeight() * 0.75f);
-        ctx.proc.audition (p, vel);
+        ctx.audition (p, vel);
         ctx.select ({ Sel::Pad, p });
     }
 
@@ -99,12 +104,12 @@ public:
         juce::PopupMenu m;
         m.addSectionHeader ("LANE " + juce::String (p + 1));
         m.addItem (1, "Load a sample...");
-        m.addItem (2, "Back to the library sound", ctx.proc.padUsesSample (p));
-        m.addItem (6, "Match the stock sounds' loudness", ctx.proc.padUsesSample (p));
-        m.addItem (3, "Mute in the sequencer", true, ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (p, "mute"))->load() > 0.5f);
+        m.addItem (2, "Back to the library sound", ctx.laneUsesSample (p));
+        m.addItem (6, "Match the stock sounds' loudness", ctx.firstDrums() && ctx.proc.padUsesSample (p));
+        m.addItem (3, "Mute in the sequencer", true, ctx.laneMuted (p));
         m.addSeparator();
-        m.addItem (4, "Send lane to a Friction Stretch window");
-        m.addItem (5, "Send lane to a Bounce Delay window");
+        m.addItem (4, "Send lane to a Friction Stretch window", ctx.firstDrums());
+        m.addItem (5, "Send lane to a Bounce Delay window", ctx.firstDrums());
         m.showMenuAsync (juce::PopupMenu::Options(), [this, p] (int r)
         {
             if (r == 1)
@@ -112,12 +117,12 @@ public:
                 chooser = std::make_unique<juce::FileChooser> ("Load a sample onto lane " + juce::String (p + 1), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
                 chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, p] (const juce::FileChooser& fc)
                 {
-                    if (fc.getResult().existsAsFile() && ctx.proc.loadSample (p, fc.getResult())) { ctx.proc.matchLevel (p); ctx.proc.teachLane (p); if (ctx.refreshAll) ctx.refreshAll(); }
+                    if (fc.getResult().existsAsFile() && ctx.loadSample (p, fc.getResult())) { if (ctx.refreshAll) ctx.refreshAll(); }
                 });
             }
             if (r == 6) { ctx.proc.matchLevel (p); if (ctx.refreshAll) ctx.refreshAll(); }
-            if (r == 2) { ctx.proc.clearSample (p); if (ctx.refreshAll) ctx.refreshAll(); }
-            if (r == 3) { const auto id = ctx.proc.paramId (p, "mute"); ctx.proc.setParam (id, ctx.proc.apvts.getRawParameterValue (id)->load() > 0.5f ? 0.0f : 1.0f); repaint(); }
+            if (r == 2) { ctx.clearSample (p); if (ctx.refreshAll) ctx.refreshAll(); }
+            if (r == 3) { ctx.toggleLaneMute (p); repaint(); }
             if (r == 4 || r == 5) assignSlot (r == 4, p);
         });
     }
@@ -138,11 +143,8 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override
     {
         const int p = padAt ({ x, y });
-        if (p >= 0 && ! files.isEmpty() && ctx.proc.loadSample (p, juce::File (files[0])))
-        {   // as loud as the stock sounds; and this is the lane you say it belongs on
-            ctx.proc.matchLevel (p); ctx.proc.teachLane (p);
-            ctx.select ({ Sel::Pad, p });
-        }
+        // on the first Drums layer: as loud as the stock sounds, and this is the lane you say it belongs on
+        if (p >= 0 && ! files.isEmpty() && ctx.loadSample (p, juce::File (files[0]))) ctx.select ({ Sel::Pad, p });
     }
 
 private:
@@ -197,20 +199,20 @@ public:
         }
         auto& P = ctx.P();
         const int scene = ctx.scene();
-        const bool here = ctx.proc.playScene.load() == scene;
-        const int play = here ? ctx.proc.playStep.load() - f0 : -1;
+        const bool here = ctx.playScene() == scene;
+        const int play = here ? ctx.playStep() - f0 : -1;
         for (int t = 0; t < 16; ++t)
         {
             const float y = 18 + t * rh;
             const bool sel = t == ctx.pad;
             if (sel) { g.setColour (C::glow().withAlpha (0.22f)); g.fillRoundedRectangle (2, y + 1, (float) getWidth() - 4, rh - 2, 6.0f); }
-            const bool muted = ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (t, "mute"))->load() > 0.5f;
+            const bool muted = ctx.laneMuted (t);
             g.setColour (muted ? C::dim().withAlpha (0.5f) : C::text());
             g.setFont (font (11.5f, sel));
-            g.drawText (juce::String (t + 1).paddedLeft ('0', 2) + " " + ctx.proc.padName (t), juce::Rectangle<int> (6, (int) y, kLabel - 10, (int) rh), juce::Justification::centredLeft, true);
+            g.drawText (juce::String (t + 1).paddedLeft ('0', 2) + " " + ctx.laneName (t), juce::Rectangle<int> (6, (int) y, kLabel - 10, (int) rh), juce::Justification::centredLeft, true);
             for (int s = 0; s < len; ++s)
             {
-                const auto st = ctx.proc.pattern.get (t, f0 + s);
+                const auto st = ctx.pat().get (t, f0 + s);
                 const float cx = kLabel + (s + 0.5f) * sw, cy = y + rh * 0.5f;
                 const bool chosen = ctx.sel.kind == Sel::Node && ctx.sel.index == t * nb::Pattern::kMaxSteps + f0 + s;
                 if (chosen) { g.setColour (C::teal()); g.drawRoundedRectangle (cx - sw * 0.5f + 1, y + 1, sw - 2, rh - 2, 4.0f, 1.6f); }
@@ -253,33 +255,33 @@ public:
         if (e.x < kLabel && e.y >= 18)
         {
             const int t = juce::jlimit (0, 15, (int) ((e.y - 18) / rowH()));
-            if (e.mods.isPopupMenu()) { const auto id = ctx.proc.paramId (t, "mute"); ctx.proc.setParam (id, ctx.proc.apvts.getRawParameterValue (id)->load() > 0.5f ? 0.0f : 1.0f); repaint(); return; }
-            ctx.proc.audition (t, 0.85f);
+            if (e.mods.isPopupMenu()) { ctx.toggleLaneMute (t); repaint(); return; }
+            ctx.audition (t, 0.85f);
             ctx.select ({ Sel::Pad, t });
             return;
         }
         int t, s;
         if (! cellAt (e.getPosition(), t, s)) return;
         if (e.mods.isPopupMenu()) { stepMenu (t, s); return; }
-        auto st = ctx.proc.pattern.get (t, s);
+        auto st = ctx.pat().get (t, s);
         if (st.vel > 0 && ! e.mods.isShiftDown() && ! e.mods.isAltDown()) { dragMode = -1; st = {}; }
         else
         {
             dragMode = 1;
             dragVel = e.mods.isShiftDown() ? 127 : e.mods.isAltDown() ? 40 : 96;
             st.vel = dragVel;
-            ctx.proc.audition (t, dragVel / 127.0f);
+            ctx.audition (t, dragVel / 127.0f);
         }
-        ctx.proc.pattern.set (t, s, st);
+        ctx.pat().set (t, s, st);
         repaint();
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
         int t, s;
         if (dragMode == 0 || ! cellAt (e.getPosition(), t, s)) return;
-        auto st = ctx.proc.pattern.get (t, s);
-        if (dragMode > 0 && st.vel == 0) { st.vel = dragVel; ctx.proc.pattern.set (t, s, st); }
-        if (dragMode < 0 && st.vel > 0) { ctx.proc.pattern.set (t, s, {}); }
+        auto st = ctx.pat().get (t, s);
+        if (dragMode > 0 && st.vel == 0) { st.vel = dragVel; ctx.pat().set (t, s, st); }
+        if (dragMode < 0 && st.vel > 0) { ctx.pat().set (t, s, {}); }
         repaint();
     }
     void mouseUp (const juce::MouseEvent&) override { dragMode = 0; }
@@ -287,22 +289,25 @@ public:
     {
         int t, s;
         if (! cellAt (e.getPosition(), t, s)) return;
-        auto st = ctx.proc.pattern.get (t, s);
+        auto st = ctx.pat().get (t, s);
         if (st.vel == 0) return;
         st.vel = (uint8_t) juce::jlimit (1, 127, (int) st.vel + (w.deltaY > 0 ? 8 : -8));
-        ctx.proc.pattern.set (t, s, st);
+        ctx.pat().set (t, s, st);
         repaint();
     }
 
     // a node's menu: where it is sent (Init: nowhere), then the hit itself
     void stepMenu (int t, int s)
     {
-        auto st = ctx.proc.pattern.get (t, s);
-        const int cell = nodeCell (ctx, t, s);
+        auto st = ctx.pat().get (t, s);
+        // a node sent to an effect is a One Shot cell, which belongs to the first Drums layer (step 4)
+        const bool own = ctx.firstDrums();
+        const int cell = own ? nodeCell (ctx, t, s) : -1;
         juce::PopupMenu m;
         m.addSectionHeader ("NODE | LANE " + juce::String (t + 1) + ", STEP " + juce::String (s / 16 + 1) + "." + juce::String (s % 16 + 1));
-        addSendMenu (m, 100, cell >= 0 ? fxIndex (ctx.P().matrix.oneShot.cells[(size_t) cell].fx) : -1);
-        m.addItem (40, "Copy"); m.addItem (41, "Paste", ctx.clipHas); m.addItem (31, "Clear");
+        if (own) addSendMenu (m, 100, cell >= 0 ? fxIndex (ctx.P().matrix.oneShot.cells[(size_t) cell].fx) : -1);
+        if (own) { m.addItem (40, "Copy"); m.addItem (41, "Paste", ctx.clipHas); }
+        m.addItem (31, "Clear");
         m.addItem (42, "Show its settings on the right", st.vel > 0);
         m.addSeparator();
         m.addItem (1, "Single hit", true, st.roll == 0);
@@ -320,8 +325,8 @@ public:
             if (r >= 100) { sendNode (ctx, t, s, r - 101); repaint(); return; }
             if (r == 40) { copyNode (ctx, t, s); return; }
             if (r == 41) { pasteNode (ctx, t, s); repaint(); return; }
-            if (r == 42) { const int c = nodeCell (ctx, t, s); ctx.select (c >= 0 ? Sel { Sel::Cell, c } : Sel { Sel::Node, t * nb::Pattern::kMaxSteps + s }, c >= 0 ? 1 : 0); return; }
-            auto st2 = ctx.proc.pattern.get (t, s);
+            if (r == 42) { const int c = ctx.firstDrums() ? nodeCell (ctx, t, s) : -1; ctx.select (c >= 0 ? Sel { Sel::Cell, c } : Sel { Sel::Node, t * nb::Pattern::kMaxSteps + s }, c >= 0 ? 1 : 0); return; }
+            auto st2 = ctx.pat().get (t, s);
             if (st2.vel == 0 && r < 30) st2.vel = 96;
             if (r >= 1 && r <= 5) st2.roll = (uint8_t) (r == 1 ? 0 : r);
             if (r == 10) st2.vel = 127; if (r == 11) st2.vel = 96; if (r == 12) st2.vel = 40;
@@ -329,10 +334,10 @@ public:
             if (r == 31)
             {
                 st2 = {};
-                const int c = nodeCell (ctx, t, s);
+                const int c = ctx.firstDrums() ? nodeCell (ctx, t, s) : -1;
                 if (c >= 0) { auto& cs = ctx.P().matrix.oneShot.cells; cs.erase (cs.begin() + c); ctx.select ({ Sel::Pad, t }); ctx.changed(); }
             }
-            ctx.proc.pattern.set (t, s, st2);
+            ctx.pat().set (t, s, st2);
             repaint();
         });
     }
@@ -348,18 +353,18 @@ class BarStrip final : public juce::Component
 {
 public:
     explicit BarStrip (Ctx& c) : ctx (c) {}
-    int bars() const { return std::max (1, (ctx.proc.pattern.length() + 15) / 16); }
+    int bars() const { return std::max (1, (ctx.pat().length() + 15) / 16); }
     void paint (juce::Graphics& g) override
     {
         const int n = bars();
         const float w = (float) getWidth() / (float) std::max (n, 8);
-        const bool here = ctx.proc.playScene.load() == ctx.scene();
-        const int playBar = here && ctx.proc.playStep.load() >= 0 ? ctx.proc.playStep.load() / 16 : -1;
+        const bool here = ctx.playScene() == ctx.scene();
+        const int playBar = here && ctx.playStep() >= 0 ? ctx.playStep() / 16 : -1;
         for (int b = 0; b < n; ++b)
         {
             auto r = juce::Rectangle<float> (b * w + 1, 1, w - 2, (float) getHeight() - 2);
             int hits = 0;
-            for (int t = 0; t < 16; ++t) for (int s = b * 16; s < b * 16 + 16 && s < ctx.proc.pattern.length(); ++s) hits += ctx.proc.pattern.get (t, s).vel > 0 ? 1 : 0;
+            for (int t = 0; t < 16; ++t) for (int s = b * 16; s < b * 16 + 16 && s < ctx.pat().length(); ++s) hits += ctx.pat().get (t, s).vel > 0 ? 1 : 0;
             const bool inView = b >= ctx.viewBar && b < ctx.viewBar + ctx.viewBars;
             g.setColour (inView ? juce::Colours::white.withAlpha (0.85f) : juce::Colours::white.withAlpha (0.3f)); g.fillRoundedRectangle (r, 4.0f);
             g.setColour (C::teal().withAlpha (juce::jlimit (0.0f, 0.85f, hits / 40.0f))); g.fillRoundedRectangle (r.reduced (2), 3.0f);
@@ -389,8 +394,8 @@ public:
     juce::Rectangle<int> link (int i) const { return { i * 46, 0, 42, getHeight() }; }
     void paint (juce::Graphics& g) override
     {
-        const auto& sg = ctx.P().song;
-        const int playing = sg.chainOn ? ctx.proc.playLink.load() : -1;
+        const auto& sg = ctx.song();
+        const int playing = sg.chainOn ? ctx.playLink() : -1;
         for (int i = 0; i < sg.numLinks; ++i)
         {
             auto r = link (i).toFloat();
@@ -407,7 +412,7 @@ public:
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
-        auto& sg = ctx.P().song;
+        auto& sg = ctx.song();
         if (sg.numLinks < nb::SongSettings::kMaxLinks && link (sg.numLinks).withWidth (26).contains (e.getPosition()))
         {
             sg.chain[(size_t) sg.numLinks++] = { (uint8_t) ctx.scene(), 1 };
@@ -425,7 +430,7 @@ public:
                 m.addSeparator(); m.addItem (99, "Remove from the chain");
                 m.showMenuAsync (juce::PopupMenu::Options(), [this, i] (int r)
                 {
-                    auto& s2 = ctx.P().song;
+                    auto& s2 = ctx.song();
                     if (r <= 0 || i >= s2.numLinks) return;
                     if (r >= 1 && r <= nb::kNumScenes) s2.chain[(size_t) i].scene = (uint8_t) (r - 1);
                     if (r > 100) s2.chain[(size_t) i].repeats = (uint8_t) (r - 100);
@@ -440,7 +445,7 @@ public:
     }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        auto& sg = ctx.P().song;
+        auto& sg = ctx.song();
         for (int i = 0; i < sg.numLinks; ++i)
             if (link (i).contains (e.getPosition())) { sg.chain[(size_t) i].repeats = (uint8_t) juce::jlimit (1, 32, (int) sg.chain[(size_t) i].repeats + (w.deltaY > 0 ? 1 : -1)); ctx.changed (false); repaint(); }
     }
@@ -463,14 +468,22 @@ public:
         presets.onLoadItem = [this] (int i)
         {
             const int n = nb::numPatterns();
-            if (i < n) { ctx.proc.loadPreset (i); userLoaded = -1; }
+            if (i < n) { ctx.loadPreset (i); userLoaded = -1; }
             else
             {
                 const auto user = ctx.proc.userPresets ("Pattern");
-                if (i - n >= user.size() || ! ctx.proc.loadUserPreset ("Pattern", user[i - n])) return false;
+                if (i - n >= user.size()) return false;
+                if (ctx.firstDrums()) { if (! ctx.proc.loadUserPreset ("Pattern", user[i - n])) return false; }
+                else
+                {   // another Drums layer takes only the pattern: tempo and swing are the first layer's
+                    auto xml = juce::XmlDocument::parse (NeoBeatProcessor::userRoot().getChildFile ("Pattern").getChildFile (user[i - n] + ".nbp"));
+                    auto* pe = xml != nullptr ? xml->getChildByName ("PATTERN") : nullptr;
+                    if (pe == nullptr) return false;
+                    nb::Pattern pat; io::readPattern (*pe, pat); ctx.pat().load (pat);
+                }
                 userLoaded = i - n;
             }
-            seenPreset = ctx.proc.currentPreset.load();
+            seenPreset = ctx.presetShown();
             ctx.changed (false);
             return true;
         };
@@ -478,19 +491,20 @@ public:
         presets.onSnapshot = [this]
         {
             auto x = std::make_unique<juce::XmlElement> ("BROWSE");
-            nb::Pattern pat; ctx.proc.snapshotPattern (pat);
+            nb::Pattern pat; ctx.pat().snapshot (pat);
             io::writePattern (*x->createNewChildElement ("PATTERN"), pat);
             x->setAttribute ("swing", ctx.proc.getParam ("swing")); x->setAttribute ("tempo", ctx.proc.getParam ("tempo"));
-            x->setAttribute ("preset", ctx.proc.currentPreset.load()); x->setAttribute ("user", userLoaded);
+            x->setAttribute ("preset", ctx.presetShown()); x->setAttribute ("user", userLoaded);
             return x;
         };
         presets.onRestore = [this] (const juce::XmlElement& x)
         {
-            if (auto* pe = x.getChildByName ("PATTERN")) { nb::Pattern pat; io::readPattern (*pe, pat); ctx.proc.pattern.load (pat); }
+            if (auto* pe = x.getChildByName ("PATTERN")) { nb::Pattern pat; io::readPattern (*pe, pat); ctx.pat().load (pat); }
             ctx.proc.setParam ("swing", (float) x.getDoubleAttribute ("swing", 0.64));
             ctx.proc.setParam ("tempo", (float) x.getDoubleAttribute ("tempo", 120.0));
-            ctx.proc.currentPreset.store (x.getIntAttribute ("preset", 0));
-            seenPreset = ctx.proc.currentPreset.load(); userLoaded = x.getIntAttribute ("user", -1);
+            if (auto* c = ctx.copy()) c->preset = x.getIntAttribute ("preset", -1);
+            else ctx.proc.currentPreset.store (x.getIntAttribute ("preset", 0));
+            seenPreset = ctx.presetShown(); userLoaded = x.getIntAttribute ("user", -1);
             ctx.changed (false);
         };
         // With the host stopped, an audition runs NeoBeat's own transport for about a bar
@@ -502,25 +516,25 @@ public:
         presets.onAuditionStop = [this] { ctx.proc.auditionRun.store (false); };
         for (auto* b : { &save, &clear, &chain, &followBtn }) addAndMakeVisible (b);
         save.onClick = [this] { saveUser(); };
-        clear.onClick = [this] { ctx.proc.clearScene (ctx.scene()); ctx.changed(); };
+        clear.onClick = [this] { ctx.clearScene (ctx.scene()); ctx.changed(); };
         clear.setTooltip ("Empty this scene (its nodes and where they are sent)");
         addAndMakeVisible (kitBox);
         for (int k = 0; k < (int) nb::kits().size(); ++k) kitBox.addItem ("KIT | " + juce::String (nb::kits()[(size_t) k].name).toUpperCase(), k + 1);
-        kitBox.onChange = [this] { ctx.proc.loadKit (kitBox.getSelectedId() - 1); ctx.changed(); };
+        kitBox.onChange = [this] { ctx.loadKit (kitBox.getSelectedId() - 1); ctx.changed(); };
         addAndMakeVisible (modes);
-        modes.onSelect = [this] (int i) { ctx.proc.setParam ("mode", (float) i); };
+        modes.onSelect = [this] (int i) { ctx.setMode (i); };
         addAndMakeVisible (scenes);
-        scenes.onSelect = [this] (int i) { ctx.proc.setScene (i); ctx.viewBar = 0; if (ctx.sel.kind == Sel::Node || ctx.sel.kind == Sel::Cell) ctx.sel = { Sel::Pad, ctx.pad }; if (ctx.refreshAll) ctx.refreshAll(); };
+        scenes.onSelect = [this] (int i) { ctx.setScene (i); ctx.viewBar = 0; if (ctx.sel.kind == Sel::Node || ctx.sel.kind == Sel::Cell) ctx.sel = { Sel::Pad, ctx.pad }; if (ctx.refreshAll) ctx.refreshAll(); };
         scenes.setTooltip ("Four scenes, each up to 32 bars. While it plays, a new scene starts on the next bar. Right-click: copy or clear.");
         scenes.addMouseListener (this, true);
         addAndMakeVisible (barsBox);
         for (int b : { 1, 2, 4, 8, 16, 32 }) barsBox.addItem (juce::String (b) + (b == 1 ? " BAR" : " BARS"), b);
-        barsBox.onChange = [this] { const int b = barsBox.getSelectedId(); if (b > 0) { ctx.proc.pattern.setLength (b * 16); ctx.viewBar = juce::jlimit (0, std::max (0, b - ctx.viewBars), ctx.viewBar); ctx.changed(); } };
+        barsBox.onChange = [this] { const int b = barsBox.getSelectedId(); if (b > 0) { ctx.pat().setLength (b * 16); ctx.viewBar = juce::jlimit (0, std::max (0, b - ctx.viewBars), ctx.viewBar); ctx.changed(); } };
         addAndMakeVisible (zoom);
         zoom.onSelect = [this] (int i) { ctx.viewBars = 1 << i; ctx.viewBar -= ctx.viewBar % ctx.viewBars; if (ctx.refreshAll) ctx.refreshAll(); };
         zoom.setTooltip ("How many bars the grid shows at once");
         chain.setClickingTogglesState (true);
-        chain.onClick = [this] { auto& sg = ctx.P().song; sg.chainOn = chain.getToggleState() && sg.numLinks > 0; ctx.changed(); };
+        chain.onClick = [this] { auto& sg = ctx.song(); sg.chainOn = chain.getToggleState() && sg.numLinks > 0; ctx.changed(); };
         chain.setTooltip ("Play the scenes one after another (up to 128 bars and more), instead of looping the one shown");
         followBtn.setClickingTogglesState (true);
         followBtn.onClick = [this] { ctx.follow = followBtn.getToggleState(); };
@@ -548,8 +562,8 @@ public:
         m.addSeparator(); m.addItem (20, "Clear scene " + name);
         m.showMenuAsync (juce::PopupMenu::Options(), [this, sc] (int r)
         {
-            if (r >= 1 && r <= nb::kNumScenes) ctx.proc.copyScene (sc, r - 1);
-            if (r == 20) ctx.proc.clearScene (sc);
+            if (r >= 1 && r <= nb::kNumScenes) ctx.copySceneTo (sc, r - 1);
+            if (r == 20) ctx.clearScene (sc);
             if (r > 0) ctx.changed();
         });
     }
@@ -557,11 +571,25 @@ public:
     void saveUser()
     {
         auto* w = new juce::AlertWindow ("Save the scene", "A name for this scene's pattern (kept in your NeoBeat presets).\nTo keep the kit and all four scenes in one file, use KIT / FILE > Save as .NJQ.", juce::MessageBoxIconType::NoIcon);
-        w->addTextEditor ("name", nb::patternPreset (ctx.proc.currentPreset.load()).name + " (mine)");
+        w->addTextEditor ("name", nb::patternPreset (juce::jmax (0, ctx.presetShown())).name + " (mine)");
         w->addButton ("SAVE", 1); w->addButton ("CANCEL", 0);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r)
         {
-            if (r == 1) { ctx.proc.saveUserPreset ("Pattern", w->getTextEditorContents ("name")); refresh(); }
+            if (r == 1)
+            {
+                if (ctx.firstDrums()) ctx.proc.saveUserPreset ("Pattern", w->getTextEditorContents ("name"));
+                else
+                {   // another Drums layer's scene, written as the first layer's would be
+                    const auto dir = NeoBeatProcessor::userRoot().getChildFile ("Pattern"); dir.createDirectory();
+                    juce::XmlElement e ("NEOBEAT_PRESET"); e.setAttribute ("section", "Pattern");
+                    nb::Pattern pat; ctx.pat().snapshot (pat);
+                    auto* pe = e.createNewChildElement ("PATTERN"); io::writePattern (*pe, pat);
+                    pe->setAttribute ("swing", (double) ctx.proc.getParam ("swing")); pe->setAttribute ("tempo", (double) ctx.proc.getParam ("tempo"));
+                    const auto name = w->getTextEditorContents ("name").trim();
+                    e.writeTo (dir.getChildFile (juce::File::createLegalFileName (name.isEmpty() ? "Untitled" : name) + ".nbp"));
+                }
+                refresh();
+            }
         }), true);
     }
 
@@ -571,17 +599,17 @@ public:
         auto info = juce::Rectangle<int> (426, 54, 380, 180);
         paintWell (g, info.toFloat(), 12.0f);
         const int p = ctx.pad;
-        paintLabel (g, "LANE " + juce::String (p + 1) + " | " + ctx.proc.padGroup (p), info.reduced (12, 8).removeFromTop (12), juce::Justification::centredLeft, 8.0f);
+        paintLabel (g, "LANE " + juce::String (p + 1) + " | " + ctx.laneGroup (p), info.reduced (12, 8).removeFromTop (12), juce::Justification::centredLeft, 8.0f);
         g.setColour (C::text()); g.setFont (font (17.0f, true));
-        g.drawText (ctx.proc.padName (p), info.reduced (12, 0).withTrimmedTop (24).withHeight (24), juce::Justification::centredLeft, true);
+        g.drawText (ctx.laneName (p), info.reduced (12, 0).withTrimmedTop (24).withHeight (24), juce::Justification::centredLeft, true);
         g.setColour (C::dim()); g.setFont (font (11.5f));
         g.drawFittedText ("Click a lane's pad to hear it. Its sound, effects and modulation are on the right. Right-click a pad to load a sample; drop audio files onto pads.",
                           info.reduced (12, 0).withTrimmedTop (50).withWidth (212).withHeight (120), juce::Justification::topLeft, 7);
         paintLabel (g, "SCENE", { 14, 240, 60, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
         paintLabel (g, "LENGTH", { 196, 240, 60, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
         paintLabel (g, "SHOW BARS", { 300, 240, 70, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        const int q = ctx.proc.queuedScene.load();
-        if (q >= 0 && ! ctx.P().song.chainOn) paintLabel (g, "NEXT BAR: " + juce::String::charToString ((juce::juce_wchar) ('A' + q)), { 76, 240, 110, 12 }, juce::Justification::centredLeft, 7.0f, C::amber().darker (0.4f));
+        const int q = ctx.queuedScene();
+        if (q >= 0 && ! ctx.song().chainOn) paintLabel (g, "NEXT BAR: " + juce::String::charToString ((juce::juce_wchar) ('A' + q)), { 76, 240, 110, 12 }, juce::Justification::centredLeft, 7.0f, C::amber().darker (0.4f));
         paintLabel (g, "NODES | CLICK HIT | SHIFT ACCENT | ALT GHOST | WHEEL VELOCITY | RIGHT-CLICK: SEND NODE TO, ROLLS, COPY", { 14, 308, 780, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
     }
 
@@ -618,16 +646,16 @@ public:
             if (names != presetNames) { presetNames = names; presets.setItems (names, presetIndex()); }
             else presets.setCurrent (presetIndex());
         }
-        kitBox.setSelectedId (ctx.proc.currentKit.load() + 1, juce::dontSendNotification);
-        const int bars = std::max (1, (ctx.proc.pattern.length() + 15) / 16);
+        kitBox.setSelectedId (ctx.kitShown() + 1, juce::dontSendNotification);
+        const int bars = std::max (1, (ctx.pat().length() + 15) / 16);
         barsBox.setSelectedId (bars, juce::dontSendNotification);
-        if (barsBox.getSelectedId() != bars) barsBox.setText (juce::String (ctx.proc.pattern.length()) + " STEPS", juce::dontSendNotification);
+        if (barsBox.getSelectedId() != bars) barsBox.setText (juce::String (ctx.pat().length()) + " STEPS", juce::dontSendNotification);
         ctx.viewBar = juce::jlimit (0, std::max (0, bars - 1), ctx.viewBar);
         scenes.setSelected (ctx.scene());
         zoom.setSelected (ctx.viewBars == 1 ? 0 : ctx.viewBars == 2 ? 1 : 2);
-        chain.setToggleState (ctx.P().song.chainOn, juce::dontSendNotification);
+        chain.setToggleState (ctx.song().chainOn, juce::dontSendNotification);
         followBtn.setToggleState (ctx.follow, juce::dontSendNotification);
-        modes.setSelected ((int) ctx.proc.apvts.getRawParameterValue ("mode")->load());
+        modes.setSelected (ctx.mode());
         repaint(); pads.repaint(); steps.repaint(); strip.repaint(); chainStrip.repaint();
     }
 
@@ -636,23 +664,23 @@ public:
         pads.tick();
         swing.syncFromParam(); tempo.syncFromParam();
         // the chain plays other scenes than the one shown: show the one that sounds
-        const int playing = ctx.proc.playScene.load();
-        if (ctx.P().song.chainOn && ctx.proc.playStep.load() >= 0 && ctx.follow && playing != ctx.scene()) { ctx.proc.pattern.edit.store (playing); ctx.viewBar = 0; if (ctx.refreshAll) ctx.refreshAll(); }
+        const int playing = ctx.playScene();
+        if (ctx.song().chainOn && ctx.playStep() >= 0 && ctx.follow && playing != ctx.scene()) { ctx.pat().edit.store (playing); ctx.viewBar = 0; if (ctx.refreshAll) ctx.refreshAll(); }
         // a scene chosen by the host (automation) or reached on the bar line
-        const int wanted = (int) std::lround (ctx.proc.apvts.getRawParameterValue ("scene")->load());
-        if (! ctx.P().song.chainOn && wanted != ctx.scene()) { ctx.proc.pattern.edit.store (juce::jlimit (0, 3, wanted)); if (ctx.refreshAll) ctx.refreshAll(); }
-        const int s = ctx.proc.playStep.load();
+        const int wanted = ctx.firstDrums() ? (int) std::lround (ctx.proc.apvts.getRawParameterValue ("scene")->load()) : ctx.copy()->scene;
+        if (! ctx.song().chainOn && wanted != ctx.scene()) { ctx.pat().edit.store (juce::jlimit (0, 3, wanted)); if (ctx.refreshAll) ctx.refreshAll(); }
+        const int s = ctx.playStep();
         if (ctx.follow && s >= 0 && playing == ctx.scene())
         {
             const int page = (s / 16) - (s / 16) % ctx.viewBars;
             if (page != ctx.viewBar) { ctx.viewBar = page; if (ctx.refreshAll) ctx.refreshAll(); }
         }
-        const auto v = ctx.proc.pattern.version.load();
-        const int q = ctx.proc.queuedScene.load(), link = ctx.proc.playLink.load();
+        const auto v = ctx.pat().version.load();
+        const int q = ctx.queuedScene(), link = ctx.playLink();
         if (s != lastStep || v != lastVersion) { if (s / 16 != lastStep / 16 || v != lastVersion) strip.repaint(); lastStep = s; lastVersion = v; steps.repaint(); }
         if (q != lastQueued || link != lastLink) { lastQueued = q; lastLink = link; repaint(); chainStrip.repaint(); }
         // a pattern loaded from elsewhere (the host's program list) shows here
-        if (ctx.proc.currentPreset.load() != seenPreset) { seenPreset = ctx.proc.currentPreset.load(); userLoaded = -1; presets.setCurrent (presetIndex()); }
+        if (ctx.presetShown() != seenPreset) { seenPreset = ctx.presetShown(); userLoaded = -1; presets.setCurrent (presetIndex()); }
     }
 
 private:
@@ -665,7 +693,7 @@ private:
     bc::PresetBar presets;
     juce::StringArray presetNames;
     int userLoaded = -1, seenPreset = -1;      // a MINE pattern loaded through the bar, and the factory one last seen
-    int presetIndex() const { return userLoaded >= 0 ? nb::numPatterns() + userLoaded : ctx.proc.currentPreset.load(); }
+    int presetIndex() const { return userLoaded >= 0 ? nb::numPatterns() + userLoaded : juce::jmax (0, ctx.presetShown()); }
     Pill save { "SAVE" }, clear { "CLEAR" }, chain { "CHAIN" }, followBtn { "FOLLOW" };
     Segmented scenes, zoom, modes;
     Knob swing, tempo;

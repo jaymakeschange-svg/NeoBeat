@@ -57,11 +57,24 @@ struct LayerMix
 {
     float levelDb = 0.0f;       // -60 .. +12
     bool mute = false, solo = false;
-    bool operator== (const LayerMix& o) const { return levelDb == o.levelDb && mute == o.mute && solo == o.solo; }
+    // What the layer hears from outside (MIDI, and NeoBeat's own keyboard): a key range, a velocity range and a
+    // MIDI channel (0: every channel). The sequencer's own hits are not filtered: they are the layer playing.
+    int keyLo = 0, keyHi = 127, velLo = 1, velHi = 127, channel = 0;
+    // channel 0 here: a note from NeoBeat's own keyboard, which has no channel
+    bool hears (int note, int velocity, int fromChannel) const noexcept
+    {
+        return note >= keyLo && note <= keyHi && velocity >= velLo && velocity <= velHi
+            && (channel == 0 || fromChannel == 0 || fromChannel == channel);
+    }
+    bool operator== (const LayerMix& o) const
+    {
+        return levelDb == o.levelDb && mute == o.mute && solo == o.solo && keyLo == o.keyLo && keyHi == o.keyHi
+            && velLo == o.velLo && velHi == o.velHi && channel == o.channel;
+    }
 };
 inline const char* layerName (int layer)
 {
-    static const char* n[] = { "Drums", "Matrixxxer", "Layermax", "Sampler" };
+    static const char* n[] = { "Drums", "Matrixxxer", "Layermax", "Sampler", "Drums 2", "Drums 3", "Drums 4", "Sampler 2", "Sampler 3", "Sampler 4" };
     return n[layer < 0 || layer >= kNumLayers ? 0 : layer];
 }
 
@@ -80,8 +93,16 @@ struct Zone
     int rrGroup = 0;          // > 0: zones of a group take turns
     int choke = 0;
     CellFx fx;                // an effect on this zone's hits (rendered ahead)
+    int sampler = 0;          // a Sample or Kit zone: which Sampler layer it belongs to (0..3, step 4)
 };
 
+// The layer a key-map zone belongs to: a sample, or a kit spread across the keys, is the Sampler's; a Layermax
+// pattern is Layermax's; a lane or a One Shot preset is Drums'.
+inline int zoneLayer (const Zone& z) noexcept
+{
+    return z.src == ZoneSource::Sample || z.src == ZoneSource::Kit ? samplerLayer (std::max (0, std::min (z.sampler, kMaxSamplers - 1)))
+         : z.src == ZoneSource::GridPattern ? kLayerGrid : kLayerDrums;
+}
 struct ZoneLayer { std::string name; uint32_t colour = 0xff7fe0d0; bool on = true; };
 
 struct KeyMapState
@@ -340,6 +361,36 @@ struct LaneTone
     }
 };
 
+// One lane of a Drums layer after the first (step 4). The first Drums layer keeps its lanes as Ableton's
+// parameters; the others keep them here, the same knobs, saved with the project.
+struct DrumsLane
+{
+    int sound = 0;
+    float tune = 0.0f, decay = 1.0f, tone = 0.0f, drive = 0.0f, hollow = 0.0f, evolve = 0.5f, pan = 0.0f, levelDb = 0.0f, width = 1.0f;
+    int choke = 0;
+    bool mute = false;
+    std::string file;         // a dropped sample; empty: the built-in sound
+    bool operator== (const DrumsLane& o) const
+    {
+        return sound == o.sound && tune == o.tune && decay == o.decay && tone == o.tone && drive == o.drive && hollow == o.hollow
+            && evolve == o.evolve && pan == o.pan && levelDb == o.levelDb && width == o.width && choke == o.choke && mute == o.mute && file == o.file;
+    }
+};
+// A second, third or fourth Drums layer: the same 16 lanes and sequencer as the first, run as a copy of their
+// own. Its four scenes live beside the project in the processor, as the first layer's do, because the grid
+// changes them on every click.
+struct DrumsCopy
+{
+    std::string name;
+    int kit = 0;                                   // the factory kit it started from (its card says so)
+    int preset = -1;                               // the factory pattern last loaded into it (the preset bar shows it)
+    std::array<DrumsLane, kNumPads> pads {};
+    std::array<LaneTone, kNumPads> lanes {};
+    SongSettings song;
+    int scene = 0;                                 // the scene it plays (A..D)
+    int mode = 0;                                  // 0 Host (with the transport), 1 Key (held keys from C3), 2 Pads
+};
+
 struct Project
 {
     SongSettings song;        // the chain of scenes
@@ -355,5 +406,14 @@ struct Project
     ChainSettings chain;      // the sound chain everything passes through (Source/dsp/MasterChain.h)
     std::array<LaneTone, kNumPads> lanes {};
     std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
+    std::vector<DrumsCopy> drums;                       // the Drums layers after the first: 0 to 3 (step 4)
+    int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)
 };
+// Whether a preset holds this layer: the first of each kind always; Drums 2-4 and Sampler 2-4 once added.
+inline bool layerExists (const Project& P, int layer) noexcept
+{
+    if (const int d = drumsIndex (layer); d >= 0) return d <= (int) P.drums.size();
+    if (const int s = samplerIndex (layer); s >= 0) return s < std::max (1, P.samplers);
+    return layer >= 0 && layer < kNumLayers;
+}
 } // namespace nb

@@ -149,6 +149,160 @@ void prepare (NeoBeatProcessor& p)
     p.renderer().renderNow (*p.renderInputs(), (float) kRate);
 }
 
+// ---- NeoBeatRender --bench: what each layer type costs to play (step 4 of the 3.0 build sets the layer limit
+// from these numbers). Each case plays 8 bars at 48 kHz in 512-sample blocks, as Ableton would, and is timed on
+// this thread; the cost is the time taken as a share of the time the audio lasts, net of an idle NeoBeat
+// (transport running, nothing to play: the sound chain and the bookkeeping).
+bool writeWav24 (const juce::File& f, const juce::AudioBuffer<float>& b);
+
+struct BenchCase
+{
+    std::function<void (NeoBeatProcessor&)> setup;            // after the kit and pattern are loaded
+    std::function<void (juce::MidiBuffer&, double ppq0, double ppq1, int n)> midi;   // notes for a block, if any
+    int pattern = 0;
+};
+
+double benchRun (const BenchCase& c, double bars = 8.0)
+{
+    auto proc = std::make_unique<NeoBeatProcessor>();
+    PlayHead ph;
+    proc->setPlayHead (&ph);
+    proc->setPlayConfigDetails (0, 2, kRate, kBlock);
+    proc->prepareToPlay (kRate, kBlock);
+    proc->renderer().stop();
+    proc->loadKit (0);
+    proc->loadPreset (c.pattern);
+    if (c.setup) c.setup (*proc);
+    ph.bpm = nb::patternPreset (c.pattern).tempo;
+    prepare (*proc);
+    const double ppqLen = 4.0 * bars;
+    const int total = (int) (ppqLen * 60.0 / ph.bpm * kRate);
+    juce::AudioBuffer<float> buf (2, kBlock);
+    juce::MidiBuffer midi;
+    double busy = 0.0;
+    for (int pos = 0; pos < total; pos += kBlock)
+    {
+        ph.ppq = (double) pos / kRate * ph.bpm / 60.0;
+        ph.playing = true;
+        midi.clear();
+        if (c.midi) c.midi (midi, ph.ppq, ph.ppq + kBlock / kRate * ph.bpm / 60.0, kBlock);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        proc->processBlock (buf, midi);
+        busy += juce::Time::getMillisecondCounterHiRes() - t0;
+    }
+    proc->setPlayHead (nullptr);
+    return 100.0 * busy / 1000.0 / (total / kRate);
+}
+
+int bench()
+{
+    auto silenceDrums = [] (NeoBeatProcessor& p) { for (int s = 0; s < nb::kNumScenes; ++s) p.clearScene (s); p.setScene (0); };
+    // the idle cost, taken as the least of three runs (the machine's own noise only adds)
+    double idle = 1.0e9;
+    for (int i = 0; i < 3; ++i) idle = std::min (idle, benchRun ({ silenceDrums, {}, 0 }));
+    std::printf ("Idle NeoBeat (transport running, nothing playing): %.2f%% of one core. The costs below are on top of it.\n", idle);
+    auto stats = [] (std::vector<double> v, const char* what)
+    {
+        std::sort (v.begin(), v.end());
+        const double med = v[v.size() / 2], p90 = v[(size_t) std::min (v.size() - 1, (size_t) (0.9 * (double) v.size()))], mx = v.back();
+        std::printf ("%-46s typical %5.2f%%, 9 in 10 under %5.2f%%, the busiest %5.2f%%  (%zu cases)\n", what, med, p90, mx, v.size());
+        return mx;
+    };
+    // Drums: every factory pattern on the stock kit
+    std::vector<double> drums;
+    for (int i = 0; i < nb::numPatterns(); ++i) drums.push_back (std::max (0.0, benchRun ({ {}, {}, i }, 4.0) - idle));
+    stats (drums, "Drums layer, each factory pattern:");
+    // the three busiest, timed again three times each (the least of the three: this machine's noise only adds)
+    std::vector<int> order ((size_t) nb::numPatterns());
+    for (int i = 0; i < (int) order.size(); ++i) order[(size_t) i] = i;
+    std::sort (order.begin(), order.end(), [&] (int a, int b) { return drums[(size_t) a] > drums[(size_t) b]; });
+    double drumsMax = 0.0;
+    for (int r = 0; r < 3; ++r)
+    {
+        const int i = order[(size_t) r];
+        double best = 1.0e9;
+        for (int t = 0; t < 3; ++t) best = std::min (best, std::max (0.0, benchRun ({ {}, {}, i }, 4.0) - idle));
+        drumsMax = std::max (drumsMax, best);
+        std::printf ("   busiest %d: %-28s %5.2f%% (first pass %5.2f%%)\n", r + 1, nb::patternPreset (i).name.c_str(), best, drums[(size_t) i]);
+    }
+    // Layermax: the kit's 16 rows, every 16th step of a 16-step pattern lit on half the rows (128 hits a bar)
+    auto grid = [&] (NeoBeatProcessor& p)
+    {
+        silenceDrums (p);
+        auto& g = p.project.grid; g.play = true; g.useKit = true;
+        auto& pat = g.patterns[0]; pat.length = 16; pat.rate = 1;
+        for (int row = 0; row < 16; ++row)
+            for (int col = 0; col < 16; ++col)
+                if ((row + col) % 2 == 0) pat.cells[(size_t) (row * 64 + col)] = nb::GridPattern::pack (200, 128, 128 + (row % 5) * 6, nb::GridPattern::kOn);
+        p.projectChanged();
+    };
+    std::vector<double> gridCost { std::max (0.0, benchRun ({ grid, {}, 0 }) - idle) };
+    stats (gridCost, "Layermax layer, half its 16x16 cells lit:");
+    // Matrixxxer: every factory Draw preset
+    std::vector<double> draw;
+    for (int i = 1; i < (int) nb::seqNames().size(); ++i)
+        draw.push_back (std::max (0.0, benchRun ({ [&, i] (NeoBeatProcessor& p) { silenceDrums (p); p.project.matrix.seq = nb::makeSeq (i); p.project.matrix.seqIndex = i; p.projectChanged(); }, {}, 0 }, 4.0) - idle));
+    stats (draw, "Matrixxxer layer, each factory Draw preset:");
+    // Sampler: a 2-second sample across the keys, a four-note chord on every 8th note, each note held a 16th
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_bench_tone.wav");
+    {
+        juce::AudioBuffer<float> t (2, (int) (2.0 * kRate));
+        for (int i = 0; i < t.getNumSamples(); ++i)
+        {
+            const float env = std::exp (-1.5f * (float) i / (float) kRate);
+            const float x = 0.3f * env * (std::sin (2.0f * 3.14159265f * 220.0f * (float) i / (float) kRate) + 0.4f * std::sin (2.0f * 3.14159265f * 660.0f * (float) i / (float) kRate));
+            t.setSample (0, i, x); t.setSample (1, i, x);
+        }
+        writeWav24 (tmp, t);
+    }
+    auto sampler = [&] (NeoBeatProcessor& p)
+    {
+        silenceDrums (p);
+        p.loadFile (tmp);
+        nb::Zone z; z.name = "bench"; z.src = nb::ZoneSource::Sample; z.file = tmp.getFullPathName().toStdString();
+        z.loKey = 36; z.hiKey = 96; z.root = 60; z.keytrack = true;
+        p.project.keymap.zones.push_back (z);
+        p.projectChanged();
+    };
+    auto chords = [] (juce::MidiBuffer& m, double a, double b, int n)
+    {
+        static const int notes[] = { 60, 64, 67, 71 };
+        for (double t = std::ceil (a * 2.0) / 2.0; t < b; t += 0.5)
+        {
+            const int at = juce::jlimit (0, n - 1, (int) ((t - a) / (b - a) * n));
+            for (int k : notes) m.addEvent (juce::MidiMessage::noteOn (1, k, (juce::uint8) 100), at);
+        }
+        for (double t = std::ceil ((a - 0.25) * 2.0) / 2.0 + 0.25; t < b; t += 0.5)
+        {
+            if (t < a) continue;
+            const int at = juce::jlimit (0, n - 1, (int) ((t - a) / (b - a) * n));
+            for (int k : notes) m.addEvent (juce::MidiMessage::noteOff (1, k), at);
+        }
+    };
+    std::vector<double> samp { std::max (0.0, benchRun ({ sampler, chords, 0 }) - idle) };
+    stats (samp, "Sampler layer, a 4-note chord every 8th note:");
+    // four Drums layers at once (step 4): the first on its pattern, three more each with another kit and pattern
+    auto fourDrums = [&] (int base)
+    {
+        return [base] (NeoBeatProcessor& p)
+        {
+            for (int k = 1; k <= 3; ++k)
+            {
+                const int d = p.addDrumsLayer();
+                p.loadKitInto (d, k % (int) nb::kits().size());
+                p.loadPresetInto (d, (base + 37 * k) % nb::numPatterns());
+            }
+        };
+    };
+    std::vector<double> four;
+    for (int base : { 0, 40, 80, 120 }) four.push_back (std::max (0.0, benchRun ({ fourDrums (base), {}, base }, 4.0) - idle));
+    stats (four, "Four Drums layers together (four mixes):");
+    tmp.deleteFile();
+    std::printf ("\nAt the busiest Drums layer (%.2f%%), one core holds %d of them on top of idle; half a core, %d.\n",
+                 drumsMax, (int) ((100.0 - idle) / std::max (0.01, drumsMax)), (int) ((50.0 - idle) / std::max (0.01, drumsMax)));
+    return 0;
+}
+
 bool writeWav24 (const juce::File& f, const juce::AudioBuffer<float>& b)
 {
     f.getParentDirectory().createDirectory();
@@ -182,7 +336,8 @@ int main (int argc, char** argv)
     setenv ("MARBELITE_SHARED_DIR", sharedDir.getFullPathName().toRawUTF8(), 1);
 
     juce::ScopedJuceInitialiser_GUI init;
-    if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n"); return 1; }
+    if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n       NeoBeatRender --bench\n"); return 1; }
+    if (std::string (argv[1]) == "--bench") { const int r = bench(); sharedDir.deleteRecursively(); return r; }
     const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]);
     const int bars = argc > 2 ? std::max (1, std::atoi (argv[2])) : 4;
     const std::string only = argc > 3 ? argv[3] : "";

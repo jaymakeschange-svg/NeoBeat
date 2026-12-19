@@ -11,17 +11,29 @@ namespace ui
 {
 juce::Colour layerColour (int k)
 {
-    static const juce::uint32 c[] = { 0xff4fc7b4, 0xffe0a24a, 0xff8ea6f2, 0xffc58ee0 };
-    return juce::Colour (c[juce::jlimit (0, 3, k)]);
+    // the first four kinds, then Drums 2-4 near the first Drums' teal and Sampler 2-4 near its violet, apart
+    // enough to tell on the keyboard strip
+    static const juce::uint32 c[] = { 0xff4fc7b4, 0xffe0a24a, 0xff8ea6f2, 0xffc58ee0,
+                                      0xff3fa2d6, 0xff6fd47e, 0xff2f8f80,
+                                      0xffe08ec2, 0xff9a7ee0, 0xffdcaaf2 };
+    return juce::Colour (c[juce::jlimit (0, nb::kNumLayers - 1, k)]);
 }
-int roomOfLayer (int k) { static const int r[] = { 0, 1, 2, 3 }; return r[juce::jlimit (0, 3, k)]; }
+// the room a layer opens: Drums (any of them) the sequencer, then Matrixxxer, Layermax, and the key map for a Sampler
+int roomOfLayer (int k) { static const int r[] = { 0, 1, 2, 3 }; return r[juce::jlimit (0, 3, nb::layerKind (k))]; }
 
 namespace
 {
 // The order layers are shown in, everywhere: the plan's (Drums, Layermax, Matrixxxer, Sampler), as on the start
-// screen. The engine numbers them otherwise (nb::Layer), so cards, the legend and the mix map through this.
-constexpr int kShown[nb::kNumLayers] = { nb::kLayerDrums, nb::kLayerGrid, nb::kLayerMatrix, nb::kLayerSampler };
-int shownAt (int layer) { for (int i = 0; i < nb::kNumLayers; ++i) if (kShown[i] == layer) return i; return 0; }
+// screen, with each kind's extra layers after its first. The engine numbers them otherwise (nb::Layer), so cards,
+// the legend and the mix map through this; a layer the preset does not hold is left out (nb::layerExists).
+constexpr int kOrder[nb::kNumLayers] = { nb::kLayerDrums, nb::kLayerDrums2, nb::kLayerDrums3, nb::kLayerDrums4, nb::kLayerGrid, nb::kLayerMatrix,
+                                         nb::kLayerSampler, nb::kLayerSampler2, nb::kLayerSampler3, nb::kLayerSampler4 };
+std::vector<int> shownLayers (const nb::Project& P)
+{
+    std::vector<int> v;
+    for (int k : kOrder) if (nb::layerExists (P, k)) v.push_back (k);
+    return v;
+}
 
 juce::String dbText (float db) { return db <= -59.5f ? juce::String ("off") : (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB"; }
 
@@ -29,10 +41,13 @@ juce::String dbText (float db) { return db <= -59.5f ? juce::String ("off") : (d
 juce::String layerState (Ctx& ctx, int k)
 {
     auto& P = ctx.P();
-    if (k == nb::kLayerDrums)
+    if (const int d = nb::drumsIndex (k); d >= 0)
     {
         const auto& ks = nb::kits();
-        return juce::String (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, ctx.proc.currentKit.load())].name) + " | 16 lanes";
+        const int kit = d == 0 ? ctx.proc.currentKit.load() : P.drums[(size_t) d - 1].kit;
+        static const char* modes[] = { "", " | Key", " | Pads" };
+        const int mode = d == 0 ? (int) ctx.proc.apvts.getRawParameterValue ("mode")->load() : P.drums[(size_t) d - 1].mode;
+        return juce::String (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, kit)].name) + " | 16 lanes" + modes[juce::jlimit (0, 2, mode)];
     }
     if (k == nb::kLayerMatrix)
     {
@@ -48,7 +63,7 @@ juce::String layerState (Ctx& ctx, int k)
         return "Pattern " + juce::String (P.grid.current + 1) + (P.grid.play ? " | playing" : follows > 0 ? " | follows the lanes" : " | off");
     }
     int zones = 0;
-    for (const auto& z : P.keymap.zones) zones += (z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) ? 1 : 0;
+    for (const auto& z : P.keymap.zones) zones += nb::zoneLayer (z) == k ? 1 : 0;
     return zones == 0 ? juce::String ("no samples on the keys yet") : juce::String (zones) + (zones == 1 ? " sample zone" : " sample zones");
 }
 } // namespace
@@ -104,7 +119,13 @@ private:
 class LayerPanel final : public juce::Component, public Part
 {
 public:
-    explicit LayerPanel (Ctx& c) : ctx (c) { refresh(); }
+    explicit LayerPanel (Ctx& c) : ctx (c)
+    {
+        addAndMakeVisible (add);
+        add.setTooltip ("Add a layer: another Drums kit with its own 16 lanes and scenes, or another Sampler. Four of each at most.");
+        add.onClick = [this] { addMenu(); };
+        refresh();
+    }
 
     void refresh() override { layout(); repaint(); }
 
@@ -113,9 +134,10 @@ public:
         paintPlate (g, getLocalBounds().toFloat());
         paintLabel (g, "LAYERS", { 12, 8, 120, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
         auto& P = ctx.P();
-        for (int k = 0; k < nb::kNumLayers; ++k)
+        for (int k : shown)
         {
-            const auto r = cards[(size_t) k].toFloat();
+            const auto c = cards[(size_t) k];
+            const auto r = c.toFloat();
             const bool open = ctx.layer == k;
             paintPearl (g, r, 10.0f, open);
             if (! open && r.contains (hover.toFloat())) { g.setColour (juce::Colours::white.withAlpha (0.25f)); g.fillRoundedRectangle (r, 10.0f); }
@@ -124,20 +146,25 @@ public:
             const bool heard = ! m.mute && (! anySolo() || m.solo);
             g.setColour (heard ? C::text() : C::dim());
             g.setFont (caps (12.5f));
-            g.drawText (juce::String (nb::layerName (k)).toUpperCase(), cards[(size_t) k].withTrimmedLeft (18).withHeight (24).translated (0, 4), juce::Justification::centredLeft, true);
-            g.setColour (C::dim()); g.setFont (font (10.5f));
-            g.drawText (layerState (ctx, k), cards[(size_t) k].withTrimmedLeft (18).withTrimmedRight (8).withTop (cards[(size_t) k].getY() + 24).withHeight (14), juce::Justification::centredLeft, true);
+            g.drawText (juce::String (nb::layerName (k)).toUpperCase(), c.withTrimmedLeft (18).withHeight (24).translated (0, 4), juce::Justification::centredLeft, true);
+            if (cardH >= 50)
+            {
+                g.setColour (C::dim()); g.setFont (font (10.5f));
+                g.drawText (layerState (ctx, k), c.withTrimmedLeft (18).withTrimmedRight (8).withTop (c.getY() + 24).withHeight (14), juce::Justification::centredLeft, true);
+            }
             // the level, as a bar along the card's foot: drag it, double-click for 0 dB
             const auto lv = levelBar (k).toFloat();
             g.setColour (juce::Colour (0x30000000)); g.fillRoundedRectangle (lv, 3.0f);
             const float f = (m.levelDb + 60.0f) / 72.0f;
             g.setColour (layerColour (k).withAlpha (heard ? 0.9f : 0.35f)); g.fillRoundedRectangle (lv.withWidth (lv.getWidth() * juce::jlimit (0.0f, 1.0f, f)), 3.0f);
             g.setColour (C::dim()); g.setFont (font (9.5f));
-            g.drawText (dbText (m.levelDb), levelBar (k).translated (0, -13).withHeight (12), juce::Justification::centredRight, false);
+            // the level in numbers: above the bar on a full card, beside M and S on a short one
+            const auto dbArea = cardH >= 50 ? levelBar (k).translated (0, -13).withHeight (12) : muteRect (k).translated (-50, 0).withWidth (46);
+            g.drawText (dbText (m.levelDb), dbArea, juce::Justification::centredRight, false);
             pill (g, muteRect (k), "M", m.mute, juce::Colour (0xffd96b5a));
             pill (g, soloRect (k), "S", m.solo, juce::Colour (0xffe3c24a));
         }
-        // Drums' lanes, while Drums is open
+        // the open Drums layer's lanes
         for (int p = 0; p < (int) laneRows.size(); ++p)
         {
             const auto r = laneRows[(size_t) p];
@@ -145,7 +172,7 @@ public:
             if (sel) paintPearl (g, r.toFloat(), 6.0f, true);
             else if (r.contains (hover)) { g.setColour (juce::Colours::white.withAlpha (0.3f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
             g.setColour (C::text()); g.setFont (font (10.5f));
-            g.drawText (juce::String (p + 1).paddedLeft ('0', 2) + "  " + ctx.proc.padName (p), r.withTrimmedLeft (8), juce::Justification::centredLeft, true);
+            g.drawText (juce::String (p + 1).paddedLeft ('0', 2) + "  " + ctx.laneName (p), r.withTrimmedLeft (8), juce::Justification::centredLeft, true);
         }
         if (! roomRows.empty())
             paintLabel (g, "ROOMS | THE WHOLE PRESET", { 12, roomRows.front().getY() - 18, 190, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
@@ -171,7 +198,7 @@ public:
     {
         const auto pt = e.getPosition();
         dragging = -1;
-        for (int k = 0; k < nb::kNumLayers; ++k)
+        for (int k : shown)
         {
             auto& m = ctx.P().layerMix[(size_t) k];
             if (muteRect (k).contains (pt)) { m.mute = ! m.mute; ctx.changed (false); repaint(); return; }
@@ -181,13 +208,18 @@ public:
                 if (e.getNumberOfClicks() > 1) { m.levelDb = 0.0f; ctx.changed (false); repaint(); return; }
                 dragging = k; dragX = pt.x; dragFrom = m.levelDb; return;
             }
-            if (cards[(size_t) k].contains (pt)) { open (k); return; }
+            if (cards[(size_t) k].contains (pt))
+            {
+                if (e.mods.isPopupMenu()) cardMenu (k);
+                else open (k);
+                return;
+            }
         }
         for (int p = 0; p < (int) laneRows.size(); ++p)
             if (laneRows[(size_t) p].contains (pt))
             {
-                ctx.room = 0; ctx.layer = 0; ctx.select ({ Sel::Pad, p });
-                if (! e.mods.isPopupMenu()) ctx.proc.audition (p, 0.85f);
+                ctx.room = 0; ctx.layer = nb::drumsLayer (ctx.drums); ctx.select ({ Sel::Pad, p });
+                if (! e.mods.isPopupMenu()) ctx.audition (p, 0.85f);
                 return;
             }
         for (int i = 0; i < (int) roomRows.size(); ++i)
@@ -215,9 +247,51 @@ private:
     void open (int k)
     {
         ctx.layer = k; ctx.room = roomOfLayer (k);
-        if (k == nb::kLayerDrums) ctx.select ({ Sel::Pad, ctx.pad });
+        if (const int d = nb::drumsIndex (k); d >= 0) { ctx.drums = d; ctx.viewBar = 0; ctx.select ({ Sel::Pad, ctx.pad }); }
         else if (k == nb::kLayerGrid) ctx.select ({ Sel::Grid, 0 });
-        else ctx.select ({ Sel::None, 0 });
+        else { if (const int s = nb::samplerIndex (k); s >= 0) ctx.sampler = s; ctx.select ({ Sel::None, 0 }); }
+    }
+    void addMenu()
+    {
+        const auto& P = ctx.P();
+        juce::PopupMenu m;
+        m.addSectionHeader ("ADD A LAYER");
+        m.addItem (1, "Drums: another kit with its own 16 lanes and scenes", (int) P.drums.size() < nb::kMaxDrums - 1);
+        m.addItem (2, "Sampler: another set of samples across the keys", P.samplers < nb::kMaxSamplers);
+        m.addSeparator();
+        m.addItem (3, "Four of each is the most: Drums " + juce::String (1 + (int) P.drums.size()) + " of 4, Sampler " + juce::String (P.samplers) + " of 4", false);
+        m.showMenuAsync (juce::PopupMenu::Options(), [this] (int r)
+        {
+            if (r == 1) { const int d = ctx.proc.addDrumsLayer(); if (d > 0) { ctx.commit(); open (nb::drumsLayer (d)); } }
+            if (r == 2) { const int s = ctx.proc.addSamplerLayer(); if (s > 0) { ctx.commit(); open (nb::samplerLayer (s)); } }
+        });
+    }
+    void cardMenu (int k)
+    {
+        const int d = nb::drumsIndex (k), s = nb::samplerIndex (k);
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String (nb::layerName (k)).toUpperCase());
+        m.addItem (1, "Open"); m.addItem (2, "Mute", true, ctx.P().layerMix[(size_t) k].mute); m.addItem (3, "Solo", true, ctx.P().layerMix[(size_t) k].solo);
+        m.addItem (4, "Level back to 0 dB");
+        m.addSeparator();
+        if (d > 0 || s > 0) m.addItem (10, "Remove this layer (Undo brings it back)");
+        else m.addItem (10, "The first layer of a kind stays", false);
+        m.showMenuAsync (juce::PopupMenu::Options(), [this, k, d, s] (int r)
+        {
+            auto& mx = ctx.P().layerMix[(size_t) k];
+            if (r == 1) open (k);
+            if (r == 2) { mx.mute = ! mx.mute; ctx.changed (false); }
+            if (r == 3) { mx.solo = ! mx.solo; ctx.changed (false); }
+            if (r == 4) { mx.levelDb = 0.0f; ctx.changed (false); }
+            if (r == 10)
+            {
+                if (d > 0) { ctx.proc.removeDrumsLayer (d); if (ctx.drums >= d) ctx.drums = std::max (0, ctx.drums - 1); }
+                if (s > 0) { ctx.proc.removeSamplerLayer (s); if (ctx.sampler >= s) ctx.sampler = std::max (0, ctx.sampler - 1); }
+                ctx.commit();
+                open (d > 0 ? nb::drumsLayer (ctx.drums) : nb::samplerLayer (ctx.sampler));
+            }
+            if (ctx.refreshAll) ctx.refreshAll();
+        });
     }
     juce::Rectangle<int> muteRect (int k) const { return { cards[(size_t) k].getRight() - 52, cards[(size_t) k].getY() + 7, 22, 18 }; }
     juce::Rectangle<int> soloRect (int k) const { return { cards[(size_t) k].getRight() - 28, cards[(size_t) k].getY() + 7, 22, 18 }; }
@@ -228,29 +302,48 @@ private:
         g.setColour (on ? juce::Colours::black.withAlpha (0.8f) : C::dim()); g.setFont (caps (9.5f));
         g.drawText (t, r, juce::Justification::centred, false);
     }
+    // Cards, + LAYER, the open Drums layer's lanes, then the rooms at the foot. With many layers the cards get
+    // shorter (their second line goes), and if that is not enough the lane list goes: the sequencer shows the lanes.
     void layout()
     {
         const int w = getWidth() - 16;
+        shown = shownLayers (ctx.P());
+        for (auto& c : cards) c = {};
+        laneRows.clear(); roomRows.clear(); addRow = {};
+        const int roomsTop = getHeight() - 5 * 23 - 8;
+        const int avail = roomsTop - 20 - 24 - 30;                    // above the rooms' heading, below LAYERS, less + LAYER
+        const int lanesH = nb::kNumPads * 14 + 4;
+        const bool drumsOpen = nb::drumsIndex (ctx.layer) >= 0;
+        cardH = 56;
+        int need = (int) shown.size() * (cardH + 4) + (drumsOpen ? lanesH : 0);
+        if (need > avail) { cardH = 42; need = (int) shown.size() * (cardH + 4) + (drumsOpen ? lanesH : 0); }
+        const bool lanes = drumsOpen && need <= avail;
         int y = 24;
-        laneRows.clear(); roomRows.clear();
-        for (int i = 0; i < nb::kNumLayers; ++i)
+        for (int k : shown)
         {
-            const int k = kShown[i];
-            cards[(size_t) k] = { 8, y, w, 56 };
-            y += 60;
-            if (k == nb::kLayerDrums && ctx.layer == nb::kLayerDrums)
+            cards[(size_t) k] = { 8, y, w, cardH };
+            y += cardH + 4;
+            if (lanes && k == ctx.layer)
             {
                 for (int p = 0; p < nb::kNumPads; ++p) laneRows.push_back ({ 14, y + p * 14, w - 6, 14 });
-                y += nb::kNumPads * 14 + 4;
+                y += lanesH;
             }
         }
-        y = std::max (y + 20, getHeight() - 5 * 23 - 8);
+        addRow = { 8, y + 2, w, 24 };
+        // + LAYER: another Drums or Sampler layer, up to four of each (the user, 18 Dec)
+        add.setBounds (addRow);
+        add.setEnabled ((int) ctx.P().drums.size() < nb::kMaxDrums - 1 || ctx.P().samplers < nb::kMaxSamplers);
+        y = std::max (y + 46, roomsTop);
         for (int i = 0; i < 5; ++i) roomRows.push_back ({ 8, y + i * 23, w, 22 });
     }
 
     Ctx& ctx;
+    std::vector<int> shown;
+    int cardH = 56;
     std::array<juce::Rectangle<int>, nb::kNumLayers> cards {};
     std::vector<juce::Rectangle<int>> laneRows, roomRows;
+    juce::Rectangle<int> addRow;
+    Pill add { "+ LAYER" };
     juce::Point<int> hover { -1, -1 };
     int dragging = -1, dragX = 0;
     float dragFrom = 0.0f;
@@ -277,9 +370,10 @@ public:
         const auto& P = ctx.P();
         for (const auto& z : P.keymap.zones)
         {
-            const int layer = z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit ? nb::kLayerSampler
-                            : z.src == nb::ZoneSource::GridPattern ? nb::kLayerGrid : nb::kLayerDrums;
-            for (int n = std::max (0, z.loKey); n <= std::min (127, z.hiKey); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
+            // a key shows a layer's colour only where the layer also listens (its key range in the Layer tab)
+            const int layer = nb::zoneLayer (z);
+            const auto& m = P.layerMix[(size_t) layer];
+            for (int n = std::max ({ 0, z.loKey, m.keyLo }); n <= std::min ({ 127, z.hiKey, m.keyHi }); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
         }
         repaint();
     }
@@ -295,10 +389,13 @@ public:
         paintLabel (g, "KEYS", { 14, 10, 80, 12 }, juce::Justification::centredLeft, 8.0f);
         if (ctx.stripFolded) return;
         g.setColour (C::dim()); g.setFont (font (10.0f));
-        g.drawFittedText ("Each key in the colour of the layer it plays. Press one to hear it.", juce::Rectangle<int> (14, 28, 130, 60), juce::Justification::topLeft, 4);
-        for (int k = 0; k < nb::kNumLayers; ++k)      // the colours, named
+        const auto layers = shownLayers (ctx.P());
+        const int rows = ((int) layers.size() + 1) / 2, legendTop = getHeight() - 10 - rows * 12;
+        g.drawFittedText ("Each key in the colour of the layer it plays. Press one to hear it.", juce::Rectangle<int> (14, 26, 130, legendTop - 30), juce::Justification::topLeft, 4);
+        for (int i = 0; i < (int) layers.size(); ++i)      // the colours, named
         {
-            const int x = 14 + (shownAt (k) % 2) * 68, y = 72 + (shownAt (k) / 2) * 14;
+            const int k = layers[(size_t) i];
+            const int x = 14 + (i % 2) * 68, y = legendTop + (i / 2) * 12;
             g.setColour (layerColour (k)); g.fillEllipse ((float) x, (float) y + 2.0f, 7.0f, 7.0f);
             g.setColour (C::dim()); g.setFont (font (9.5f));
             g.drawText (nb::layerName (k), x + 10, y - 1, 58, 12, juce::Justification::centredLeft, true);
@@ -556,7 +653,7 @@ private:
     {
         ctx.layer = layer; ctx.room = room;
         ctx.home = false; ctx.proc.showStart.store (false);
-        if (layer == 0) ctx.select ({ Sel::Pad, ctx.pad });
+        if (layer == 0) { ctx.drums = 0; ctx.select ({ Sel::Pad, ctx.pad }); }
         else if (layer == 2) ctx.select ({ Sel::Grid, 0 });
         else ctx.select ({ Sel::None, 0 });
         if (ctx.refreshAll) ctx.refreshAll();
@@ -742,10 +839,10 @@ public:
             const auto range = prm != nullptr ? prm->getNormalisableRange() : juce::NormalisableRange<float> (-60.0f, 24.0f);
             auto* f = lane.add (new Fader (range.start, range.end));
             f->label = juce::String (p + 1).paddedLeft ('0', 2);
-            f->onChange = [this, p] (float v) { ctx.proc.setParam (ctx.proc.paramId (p, "level"), v); };
+            f->onChange = [this, p] (float v) { ctx.setLane (p, "level", v); };
             addAndMakeVisible (f);
             auto* m = laneMute.add (new Pill ("M", true));
-            m->onClick = [this, p, m] { ctx.proc.setParam (ctx.proc.paramId (p, "mute"), m->getToggleState() ? 1.0f : 0.0f); };
+            m->onClick = [this, p, m] { ctx.setLane (p, "mute", m->getToggleState() ? 1.0f : 0.0f); };
             m->setTooltip ("Mute this lane");
             addAndMakeVisible (m);
         }
@@ -759,7 +856,8 @@ public:
             ms[2 * k]->setToggleState (m.mute, juce::dontSendNotification);
             ms[2 * k + 1]->setToggleState (m.solo, juce::dontSendNotification);
         }
-        for (int p = 0; p < nb::kNumPads; ++p) lane[p]->setTooltip (ctx.proc.padName (p) + ": its level. Double-click for 0 dB.");
+        for (int p = 0; p < nb::kNumPads; ++p) lane[p]->setTooltip (ctx.laneName (p) + ": its level. Double-click for 0 dB.");
+        resized();
         tick();
     }
     void tick() override
@@ -767,19 +865,24 @@ public:
         master->setValue (ctx.proc.getParam ("master"));
         for (int p = 0; p < nb::kNumPads; ++p)
         {
-            lane[p]->setValue (ctx.proc.getParam (ctx.proc.paramId (p, "level")));
-            laneMute[p]->setToggleState (ctx.proc.getParam (ctx.proc.paramId (p, "mute")) > 0.5f, juce::dontSendNotification);
+            lane[p]->setValue (ctx.lane (p, "level"));
+            laneMute[p]->setToggleState (ctx.laneMuted (p), juce::dontSendNotification);
         }
     }
     void resized() override
     {
         const int top = 40, fh = 250;
-        for (int k = 0; k < nb::kNumLayers; ++k)
+        const auto layers = shownLayers (ctx.P());
+        // as many layers as the preset holds, side by side; narrower when there are many
+        const int step = std::min (110, (getWidth() - 160) / std::max (1, (int) layers.size()));
+        for (int k = 0; k < nb::kNumLayers; ++k) { layer[k]->setVisible (false); ms[2 * k]->setVisible (false); ms[2 * k + 1]->setVisible (false); }
+        for (int i = 0; i < (int) layers.size(); ++i)
         {
-            const int x = 24 + shownAt (k) * 110;
-            layer[k]->setBounds (x, top, 70, fh);
-            ms[2 * k]->setBounds (x + 2, top + fh + 4, 32, 22);
-            ms[2 * k + 1]->setBounds (x + 36, top + fh + 4, 32, 22);
+            const int k = layers[(size_t) i], x = 24 + i * step, fw = std::min (70, step - 8);
+            layer[k]->setVisible (true); ms[2 * k]->setVisible (true); ms[2 * k + 1]->setVisible (true);
+            layer[k]->setBounds (x, top, fw, fh);
+            ms[2 * k]->setBounds (x + fw / 2 - 33, top + fh + 4, 32, 22);
+            ms[2 * k + 1]->setBounds (x + fw / 2 + 1, top + fh + 4, 32, 22);
         }
         master->setBounds (getWidth() - 110, top, 80, fh);
         const int ly = top + fh + 70, lw = (getWidth() - 32) / nb::kNumPads, lh = getHeight() - ly - 40;
@@ -793,7 +896,8 @@ public:
     {
         paintPlate (g, getLocalBounds().toFloat());
         paintLabel (g, "MIX | THE LAYERS", { 16, 12, 300, 14 }, juce::Justification::centredLeft, 8.0f);
-        paintLabel (g, "DRUMS | ITS LANES", { 16, 40 + 250 + 44, 300, 14 }, juce::Justification::centredLeft, 8.0f);
+        paintLabel (g, juce::String (nb::layerName (nb::drumsLayer (ctx.firstDrums() ? 0 : ctx.drums))).toUpperCase() + " | ITS LANES (THE DRUMS LAYER OPEN LAST)",
+                    { 16, 40 + 250 + 44, 500, 14 }, juce::Justification::centredLeft, 8.0f);
     }
 private:
     Ctx& ctx;

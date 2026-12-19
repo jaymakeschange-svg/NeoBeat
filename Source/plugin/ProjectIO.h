@@ -107,7 +107,8 @@ template <class V> void visit (nb::Zone& z, V& v)
     v ("name", z.name); v ("layer", z.layer); v ("loKey", z.loKey); v ("hiKey", z.hiKey); v ("loVel", z.loVel); v ("hiVel", z.hiVel); v ("root", z.root);
     int src = (int) z.src; v ("src", src); z.src = (nb::ZoneSource) juce::jlimit (0, 4, src);
     v ("index", z.index); v ("file", z.file); v ("tune", z.tune); v ("gainDb", z.gainDb); v ("pan", z.pan); v ("keytrack", z.keytrack);
-    v ("rrGroup", z.rrGroup); v ("choke", z.choke);
+    v ("rrGroup", z.rrGroup); v ("choke", z.choke); v ("sampler", z.sampler);
+    z.sampler = juce::jlimit (0, nb::kMaxSamplers - 1, z.sampler);
 }
 template <class V> void visit (nb::Mark& m, V& v)
 {
@@ -399,13 +400,12 @@ inline void readChain (const juce::XmlElement& c, nb::ChainSettings& s)
     s.disperserPinch = f ("disperserPinch", d.disperserPinch);
     s.air = f ("air", d.air); s.fire = f ("fire", d.fire); s.stone = f ("stone", d.stone); s.range = f ("range", d.range);
 }
-inline void writeLanes (juce::XmlElement& root, const nb::Project& P)
+inline void writeLaneTones (juce::XmlElement& ls, const std::array<nb::LaneTone, nb::kNumPads>& lanes)
 {
-    auto* ls = root.createNewChildElement ("LANES");
     for (int p = 0; p < nb::kNumPads; ++p)
     {
-        const auto& t = P.lanes[(size_t) p];
-        auto* e = ls->createNewChildElement ("LANE");
+        const auto& t = lanes[(size_t) p];
+        auto* e = ls.createNewChildElement ("LANE");
         e->setAttribute ("index", p);
         e->setAttribute ("hollowOn", t.hollowOn ? 1 : 0);
         e->setAttribute ("bodyOn", t.bodyOn ? 1 : 0); e->setAttribute ("body", (double) t.body);
@@ -415,13 +415,14 @@ inline void writeLanes (juce::XmlElement& root, const nb::Project& P)
         e->setAttribute ("place", t.place);
     }
 }
-inline void readLanes (const juce::XmlElement& ls, nb::Project& P)
+inline void writeLanes (juce::XmlElement& root, const nb::Project& P) { writeLaneTones (*root.createNewChildElement ("LANES"), P.lanes); }
+inline void readLaneTones (const juce::XmlElement& ls, std::array<nb::LaneTone, nb::kNumPads>& lanes)
 {
     for (auto* e : ls.getChildWithTagNameIterator ("LANE"))
     {
         const int p = e->getIntAttribute ("index", -1);
         if (p < 0 || p >= nb::kNumPads) continue;
-        auto& t = P.lanes[(size_t) p];
+        auto& t = lanes[(size_t) p];
         const nb::LaneTone d;
         t.hollowOn = e->getIntAttribute ("hollowOn", 0) != 0;
         t.bodyOn = e->getIntAttribute ("bodyOn", 0) != 0; t.body = (float) e->getDoubleAttribute ("body", d.body);
@@ -429,6 +430,67 @@ inline void readLanes (const juce::XmlElement& ls, nb::Project& P)
         t.spaceOn = e->getIntAttribute ("spaceOn", 0) != 0; t.space = (float) e->getDoubleAttribute ("space", d.space);
         t.transientOn = e->getIntAttribute ("transientOn", 0) != 0; t.transient = (float) e->getDoubleAttribute ("transient", d.transient);
         t.place = juce::jlimit (-1, 7, e->getIntAttribute ("place", -1));
+    }
+}
+inline void readLanes (const juce::XmlElement& ls, nb::Project& P) { readLaneTones (ls, P.lanes); }
+
+// The Drums layers after the first and how many Sampler layers there are (step 4). Their scenes are written by
+// the processor beside this (they live in its pattern stores), under each DRUMS element as SCENE children.
+inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* ds = root.createNewChildElement ("DRUMSLAYERS");
+    ds->setAttribute ("samplers", P.samplers);
+    for (const auto& c : P.drums)
+    {
+        auto* e = ds->createNewChildElement ("DRUMS");
+        e->setAttribute ("name", juce::String (c.name)); e->setAttribute ("kit", c.kit);
+        e->setAttribute ("scene", c.scene); e->setAttribute ("mode", c.mode); e->setAttribute ("preset", c.preset);
+        auto* pads = e->createNewChildElement ("PADS");
+        for (int p = 0; p < nb::kNumPads; ++p)
+        {
+            const auto& l = c.pads[(size_t) p];
+            auto* le = pads->createNewChildElement ("PAD");
+            le->setAttribute ("index", p); le->setAttribute ("sound", l.sound);
+            le->setAttribute ("tune", (double) l.tune); le->setAttribute ("decay", (double) l.decay); le->setAttribute ("tone", (double) l.tone);
+            le->setAttribute ("drive", (double) l.drive); le->setAttribute ("hollow", (double) l.hollow); le->setAttribute ("evolve", (double) l.evolve);
+            le->setAttribute ("pan", (double) l.pan); le->setAttribute ("level", (double) l.levelDb); le->setAttribute ("width", (double) l.width);
+            le->setAttribute ("choke", l.choke); le->setAttribute ("mute", l.mute ? 1 : 0);
+            if (! l.file.empty()) le->setAttribute ("file", juce::String (l.file));
+        }
+        writeLaneTones (*e->createNewChildElement ("LANES"), c.lanes);
+        writeSong (*e->createNewChildElement ("SONG"), c.song);
+    }
+}
+inline void readDrumsLayers (const juce::XmlElement& ds, nb::Project& P)
+{
+    P.samplers = juce::jlimit (1, nb::kMaxSamplers, ds.getIntAttribute ("samplers", 1));
+    P.drums.clear();
+    for (auto* e : ds.getChildWithTagNameIterator ("DRUMS"))
+    {
+        if ((int) P.drums.size() >= nb::kMaxDrums - 1) break;
+        nb::DrumsCopy c;
+        c.name = e->getStringAttribute ("name", "Drums " + juce::String ((int) P.drums.size() + 2)).toStdString();
+        c.kit = juce::jmax (0, e->getIntAttribute ("kit", 0));
+        c.scene = juce::jlimit (0, nb::kNumScenes - 1, e->getIntAttribute ("scene", 0));
+        c.mode = juce::jlimit (0, 2, e->getIntAttribute ("mode", 0));
+        c.preset = e->getIntAttribute ("preset", -1);
+        if (auto* pads = e->getChildByName ("PADS"))
+            for (auto* le : pads->getChildWithTagNameIterator ("PAD"))
+            {
+                const int p = le->getIntAttribute ("index", -1);
+                if (p < 0 || p >= nb::kNumPads) continue;
+                auto& l = c.pads[(size_t) p];
+                const nb::DrumsLane d;
+                auto f = [&] (const char* k, float v) { return (float) le->getDoubleAttribute (k, v); };
+                l.sound = juce::jmax (0, le->getIntAttribute ("sound", 0));
+                l.tune = f ("tune", d.tune); l.decay = f ("decay", d.decay); l.tone = f ("tone", d.tone); l.drive = f ("drive", d.drive);
+                l.hollow = f ("hollow", d.hollow); l.evolve = f ("evolve", d.evolve); l.pan = f ("pan", d.pan); l.levelDb = f ("level", d.levelDb);
+                l.width = f ("width", d.width); l.choke = juce::jlimit (0, 4, le->getIntAttribute ("choke", 0)); l.mute = le->getIntAttribute ("mute", 0) != 0;
+                l.file = le->getStringAttribute ("file").toStdString();
+            }
+        if (auto* ls = e->getChildByName ("LANES")) readLaneTones (*ls, c.lanes);
+        if (auto* sg = e->getChildByName ("SONG")) readSong (*sg, c.song);
+        P.drums.push_back (std::move (c));
     }
 }
 
@@ -442,6 +504,8 @@ inline void writeLayerMix (juce::XmlElement& root, const nb::Project& P)
         auto* e = ls->createNewChildElement ("LAYER");
         e->setAttribute ("index", k); e->setAttribute ("name", nb::layerName (k));
         e->setAttribute ("level", (double) m.levelDb); e->setAttribute ("mute", m.mute ? 1 : 0); e->setAttribute ("solo", m.solo ? 1 : 0);
+        e->setAttribute ("keyLo", m.keyLo); e->setAttribute ("keyHi", m.keyHi);
+        e->setAttribute ("velLo", m.velLo); e->setAttribute ("velHi", m.velHi); e->setAttribute ("channel", m.channel);
     }
 }
 inline void readLayerMix (const juce::XmlElement& ls, nb::Project& P)
@@ -453,6 +517,9 @@ inline void readLayerMix (const juce::XmlElement& ls, nb::Project& P)
         auto& m = P.layerMix[(size_t) k];
         m.levelDb = juce::jlimit (-60.0f, 12.0f, (float) e->getDoubleAttribute ("level", 0.0));
         m.mute = e->getIntAttribute ("mute", 0) != 0; m.solo = e->getIntAttribute ("solo", 0) != 0;
+        m.keyLo = juce::jlimit (0, 127, e->getIntAttribute ("keyLo", 0)); m.keyHi = juce::jlimit (m.keyLo, 127, e->getIntAttribute ("keyHi", 127));
+        m.velLo = juce::jlimit (1, 127, e->getIntAttribute ("velLo", 1)); m.velHi = juce::jlimit (m.velLo, 127, e->getIntAttribute ("velHi", 127));
+        m.channel = juce::jlimit (0, 16, e->getIntAttribute ("channel", 0));
     }
 }
 
@@ -472,6 +539,7 @@ inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
     writeChain (*root, P);
     writeLanes (*root, P);
     writeLayerMix (*root, P);
+    writeDrumsLayers (*root, P);
     return root;
 }
 
@@ -523,6 +591,7 @@ inline void readInto (const juce::XmlElement& root, nb::Project& P)
     if (auto* c = root.getChildByName ("CHAIN")) readChain (*c, P.chain);
     if (auto* ls = root.getChildByName ("LANES")) readLanes (*ls, P);
     if (auto* lm = root.getChildByName ("LAYERMIX")) readLayerMix (*lm, P);
+    if (auto* ds = root.getChildByName ("DRUMSLAYERS")) readDrumsLayers (*ds, P);
 }
 inline void fromXml (const juce::XmlElement& root, nb::Project& P)
 {

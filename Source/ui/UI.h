@@ -87,12 +87,72 @@ struct Ctx
     bool home = false;       // the start screen is up
     bool inspectorFolded = false, stripFolded = false;
     int gridRow = 0;         // the Layermax row last touched (the inspector shows what it follows)
-    int scene() const { return proc.scene(); }
+    // ---- the Drums layer the Drums room shows (step 4): 0 the first (Ableton's lanes), 1..3 the ones after it.
+    // Everything the room and the inspector do to "the lanes" and "the pattern" goes through here.
+    int drums = 0;
+    int sampler = 0;         // the Sampler layer last opened: a sample dropped on the keys goes to it
+    bool firstDrums() const { return drums <= 0 || drums > (int) proc.project.drums.size(); }
+    nb::DrumsCopy* copy() { return firstDrums() ? nullptr : &proc.project.drums[(size_t) drums - 1]; }
+    PatternStore& pat() { return proc.patternOf (firstDrums() ? 0 : drums); }
+    const PatternStore& pat() const { return const_cast<NeoBeatProcessor&> (proc).patternOf (firstDrums() ? 0 : drums); }
+    float lane (int pad, const char* name) const { return proc.laneValue (firstDrums() ? 0 : drums, pad, name); }
+    void setLane (int pad, const char* name, float v) { proc.setLaneValue (firstDrums() ? 0 : drums, pad, name, v); }
+    bool laneMuted (int pad) const { return lane (pad, "mute") > 0.5f; }
+    void toggleLaneMute (int pad) { setLane (pad, "mute", laneMuted (pad) ? 0.0f : 1.0f); }
+    juce::String laneName (int pad) const { return proc.laneName (firstDrums() ? 0 : drums, pad); }
+    uint32_t laneHits (int pad) const { return proc.hitCountOf (firstDrums() ? 0 : drums, pad); }
+    void audition (int pad, float vel) { proc.auditionLane (firstDrums() ? 0 : drums, pad, vel); }
+    nb::SongSettings& song() { return firstDrums() ? proc.project.song : copy()->song; }
+    int playStep() const { return firstDrums() ? proc.playStep.load() : proc.workstation().copyStep[(size_t) drums - 1].load(); }
+    int playScene() const { return firstDrums() ? proc.playScene.load() : proc.workstation().copyScene[(size_t) drums - 1].load(); }
+    int queuedScene() const { return firstDrums() ? proc.queuedScene.load() : -1; }
+    int mode() const { return firstDrums() ? (int) proc.apvts.getRawParameterValue ("mode")->load() : proc.project.drums[(size_t) drums - 1].mode; }
+    void setMode (int m) { if (firstDrums()) proc.setParam ("mode", (float) m); else { copy()->mode = m; proc.projectChanged(); } }
+    void setScene (int s)
+    {
+        if (firstDrums()) { proc.setScene (s); return; }
+        pat().edit.store (juce::jlimit (0, nb::kNumScenes - 1, s)); copy()->scene = pat().scene(); proc.projectChanged();
+    }
+    void loadKit (int k) { proc.loadKitInto (firstDrums() ? 0 : drums, k); }
+    int kitShown() const { return firstDrums() ? proc.currentKit.load() : proc.project.drums[(size_t) drums - 1].kit; }
+    int presetShown() const { return firstDrums() ? proc.currentPreset.load() : proc.project.drums[(size_t) drums - 1].preset; }
+    int playLink() const { return firstDrums() ? proc.playLink.load() : -1; }
+    juce::String laneGroup (int pad) const
+    {
+        if (firstDrums()) return proc.padGroup (pad);
+        const auto& l = proc.project.drums[(size_t) drums - 1].pads[(size_t) pad];
+        if (! l.file.empty()) return "Sample";
+        const auto& lib = proc.library();
+        return lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, l.sound)].group;
+    }
+    bool laneUsesSample (int pad) const { return firstDrums() ? proc.padUsesSample (pad) : ! proc.project.drums[(size_t) drums - 1].pads[(size_t) pad].file.empty(); }
+    bool loadSample (int pad, const juce::File& f)
+    {
+        if (firstDrums()) { if (! proc.loadSample (pad, f)) return false; proc.matchLevel (pad); proc.teachLane (pad); return true; }
+        return proc.loadSampleInto (drums, pad, f);
+    }
+    void clearSample (int pad)
+    {
+        if (firstDrums()) { proc.clearSample (pad); return; }
+        setLane (pad, "sound", lane (pad, "sound"));          // the library sound again: setting it lets go of the file
+    }
+    void loadPreset (int i) { proc.loadPresetInto (firstDrums() ? 0 : drums, i); }
+    void clearScene (int s)
+    {
+        if (firstDrums()) { proc.clearScene (s); return; }
+        nb::Pattern empty; empty.length = pat().lengthOf (s); pat().loadScene (s, empty);
+    }
+    void copySceneTo (int from, int to)
+    {
+        if (firstDrums()) { proc.copyScene (from, to); return; }
+        nb::Pattern p; pat().snapshotScene (from, p); pat().loadScene (to, p);
+    }
+    int scene() const { return pat().scene(); }
     // the part of the scene the step grids show: `viewBars` bars from bar `viewBar`
     int viewBar = 0, viewBars = 2;
     bool follow = true;      // the view turns its pages with the playhead
     int firstStep() const { return viewBar * 16; }
-    int shownSteps() const { return std::max (1, std::min (viewBars * 16, proc.pattern.length() - viewBar * 16)); }
+    int shownSteps() const { return std::max (1, std::min (viewBars * 16, pat().length() - viewBar * 16)); }
     // overlays: 0 none, 1 export, 2 MIDI out, 3 import a folder, 4 "make this a default sequence?"
     int overlay = 0;
     juce::String overlayFile;

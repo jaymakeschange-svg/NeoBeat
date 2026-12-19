@@ -293,7 +293,8 @@ int main (int argc, char** argv)
                     if (auto* b = dynamic_cast<juce::Button*> (ch))
                     {
                         const auto t = b->getButtonText().toUpperCase();
-                        if (t.contains ("LOAD") || t.contains ("FOLDER") || t.contains ("SAVE") || t.contains ("FILE") || t.contains ("SOURCE")) continue;
+                        // + LAYER opens a menu, a desktop window this display cannot take (see the preset bar below)
+                        if (t.contains ("LOAD") || t.contains ("FOLDER") || t.contains ("SAVE") || t.contains ("FILE") || t.contains ("SOURCE") || t.contains ("+ LAYER")) continue;
                     }
                     if (dynamic_cast<juce::ComboBox*> (ch) != nullptr) continue;
                     // The preset bar's list opens as a desktop window, as a combo box's does, and the
@@ -613,7 +614,8 @@ int main (int argc, char** argv)
         CHECK (! t0.hollowOn && ! t0.bodyOn && ! t0.fatOn && ! t0.spaceOn && ! t0.transientOn && t0.place < 0, "it starts with every lane effect off, Hollow included");
         CHECK (std::abs (p3->getParam (p3->paramId (0, "tone"))) < 0.002f && p3->getParam (p3->paramId (0, "drive")) < 0.002f
                && std::abs (p3->getParam (p3->paramId (0, "decay")) - 1.0f) < 0.01f, "and Tone, Drive and Decay back where they leave the sound as it is");
-        p3->project.chain.colourMode = 5; p3->project.chain.colourAmount = 0.35f;   // not the default (Steel), so a lost attribute shows p3->project.chain.disperserOn = true; p3->project.chain.stone = 0.7f;
+        // Punch, not the default (Steel), so a colour lost on the way would show
+        p3->project.chain.colourMode = 5; p3->project.chain.colourAmount = 0.35f; p3->project.chain.disperserOn = true; p3->project.chain.stone = 0.7f;
         auto& t5 = p3->project.lanes[5];
         t5.spaceOn = true; t5.space = 0.4f; t5.transientOn = true; t5.transient = -0.5f; t5.place = 2;
         p3->projectChanged();
@@ -640,6 +642,52 @@ int main (int argc, char** argv)
         CHECK (std::abs (p6->editorScale.load() - 0.75f) < 1.0e-6f, "and so does the window's size");
         Host h6 (*p6); h6.prepare (48000.0, 512); h6.playing = true; h6.run (1.0, true);
         CHECK (! h6.bad, "it plays with a layer soloed, every sample finite and under full scale");
+    }
+    std::printf ("15. several Drums and Sampler layers (step 4)\n");
+    {
+        auto p7 = std::make_unique<NeoBeatProcessor>();
+        CHECK (p7->addDrumsLayer() == 1 && p7->addDrumsLayer() == 2 && p7->addDrumsLayer() == 3 && p7->addDrumsLayer() == -1,
+               "three Drums layers can be added after the first, and no more: four in all");
+        CHECK (p7->addSamplerLayer() == 1 && p7->addSamplerLayer() == 2 && p7->addSamplerLayer() == 3 && p7->addSamplerLayer() == -1,
+               "and three Sampler layers: four in all");
+        p7->loadKitInto (2, 1); p7->loadPresetInto (2, 30); p7->loadPresetInto (3, 60);
+        p7->setLaneValue (2, 4, "tune", 3.5f); p7->setLaneValue (2, 6, "mute", 1.0f); p7->laneTone (2, 7).spaceOn = true;
+        p7->project.drums[1].mode = 2; p7->project.drums[2].scene = 1;
+        p7->project.layerMix[nb::kLayerDrums3].levelDb = -5.0f; p7->project.layerMix[nb::kLayerDrums4].keyLo = 72;
+        nb::Zone z; z.src = nb::ZoneSource::Kit; z.index = 2; z.loKey = 84; z.hiKey = 96; z.root = 84; z.sampler = 3;
+        p7->project.keymap.zones.push_back (z);
+        p7->projectChanged();
+        nb::Pattern scene2; p7->patternOf (2).snapshotScene (0, scene2);
+        juce::MemoryBlock st; p7->getStateInformation (st);
+        auto p8 = std::make_unique<NeoBeatProcessor>();
+        p8->setStateInformation (st.getData(), (int) st.getSize());
+        bool lanesBack = p8->project.drums.size() == 3;
+        for (size_t i = 0; lanesBack && i < 3; ++i)
+            lanesBack = p8->project.drums[i].pads == p7->project.drums[i].pads && p8->project.drums[i].lanes == p7->project.drums[i].lanes
+                     && p8->project.drums[i].kit == p7->project.drums[i].kit && p8->project.drums[i].mode == p7->project.drums[i].mode
+                     && p8->project.drums[i].scene == p7->project.drums[i].scene;
+        CHECK (lanesBack, "the three extra Drums layers come back from a saved state: kits, lanes, lane effects, modes, scenes");
+        nb::Pattern back; p8->patternOf (2).snapshotScene (0, back);
+        bool same = back.length == scene2.length;
+        for (int t = 0; same && t < nb::Pattern::kTracks; ++t) for (int s2 = 0; same && s2 < scene2.length; ++s2) same = back.steps[(size_t) t][(size_t) s2].vel == scene2.steps[(size_t) t][(size_t) s2].vel;
+        CHECK (same, "and so do their patterns");
+        CHECK (p8->project.samplers == 4 && p8->project.layerMix == p7->project.layerMix && p8->project.keymap.zones.back().sampler == 3,
+               "and the four Sampler layers, every layer's level and ranges, a zone's Sampler layer");
+        Host h8 (*p8); h8.prepare (48000.0, 512); h8.playing = true; h8.run (2.0, true);
+        char line[160]; std::snprintf (line, sizeof line, "four Drums layers and four Samplers play, with random MIDI: every sample finite and under full scale (peak %.2f)", h8.maxAbs);
+        CHECK (! h8.bad, line);
+        // removing the second Drums layer: the third and fourth move up, with their patterns
+        nb::Pattern third; p8->patternOf (3).snapshotScene (0, third);
+        p8->undoCommit (0);
+        p8->removeDrumsLayer (2);
+        nb::Pattern moved; p8->patternOf (2).snapshotScene (0, moved);
+        bool movedSame = p8->project.drums.size() == 2 && moved.length == third.length;
+        for (int t = 0; movedSame && t < nb::Pattern::kTracks; ++t) for (int s2 = 0; movedSame && s2 < third.length; ++s2) movedSame = moved.steps[(size_t) t][(size_t) s2].vel == third.steps[(size_t) t][(size_t) s2].vel;
+        CHECK (movedSame && p8->project.layerMix[nb::kLayerDrums3].keyLo == 72, "removing Drums 3: Drums 4 moves up, its pattern and its key range with it");
+        p8->undo (0);
+        CHECK (p8->project.drums.size() == 3 && p8->project.drums[1].kit == 1, "and Undo brings it back");
+        h8.run (1.0, true);
+        CHECK (! h8.bad, "it plays on after the removal and the undo");
     }
     tmp.deleteRecursively();
 

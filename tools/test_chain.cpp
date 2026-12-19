@@ -169,7 +169,7 @@ static void load (Workstation& w, const RenderInputs& in)
     w.publishLive (buildLiveState (in.project));
     w.render().renderNow (in, SR);
 }
-static Out play (Workstation& w, const RenderInputs& in, double seconds)
+static Out play (Workstation& w, const RenderInputs& in, double seconds, const std::vector<MidiIn>& midiFirst = {})
 {
     Out o; const int total = (int) (seconds * SR);
     o.l.assign ((size_t) total, 0.0f); o.r.assign ((size_t) total, 0.0f);
@@ -182,7 +182,9 @@ static Out play (Workstation& w, const RenderInputs& in, double seconds)
         Transport tr; tr.bpm = in.bpm; tr.hostPlaying = true; tr.hostPpq = ppq; tr.hostHasPpq = true;
         mo.clear();
         for (int p = 0; p < kNumPads; ++p) w.kit().pads[(size_t) p] = in.pads[(size_t) p];
-        w.process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, nullptr, 0, mo, nullptr);
+        // MIDI given for the first block arrives there (offsets within it)
+        const bool first = pos == 0 && ! midiFirst.empty();
+        w.process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, first ? midiFirst.data() : nullptr, first ? (int) midiFirst.size() : 0, mo, nullptr);
         ppq += in.bpm / 60.0 * n / SR;
     }
     return o;
@@ -669,6 +671,97 @@ int main (int argc, char** argv)
             const Out gMuted = renderGrid (gm);
             CHECK (peakOf (tail (gMuted)) < 1.0e-6, fmt ("Layermax muted: silence, its Bounce Delay window too (peak %.1f dB)", db (peakOf (tail (gMuted)))));
         }
+        // What a layer hears from outside (step 4): the Sampler's tone zone (keys 90-96) played by MIDI on note 92,
+        // with Drums muted so only the Sampler can sound. A range, a velocity window or a channel that leaves the
+        // note out must leave it silent; the sequencer's own hits are never filtered.
+        {
+            auto key = [&] (const std::array<LayerMix, kNumLayers>& mix, int vel127, int channel)
+            {
+                RenderInputs in = base; in.project.layerMix = mix; in.project.layerMix[kLayerDrums].mute = true;
+                auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+                load (*w, in);
+                std::vector<MidiIn> m { { 0, 0, 92, vel127 / 127.0f, channel } };
+                const Out o = play (*w, in, 1.0, m);
+                return toneDb (o.l, 2048, 24000, 1000.0, SR);
+            };
+            std::array<LayerMix, kNumLayers> km {};
+            const double open = key (km, 100, 1);
+            CHECK (open > -30.0, fmt ("note 92 on channel 1 plays the Sampler's tone (%.1f dB)", open));
+            km[kLayerSampler].keyHi = 91;
+            const double below = key (km, 100, 1);
+            CHECK (below < -90.0, fmt ("with the Sampler's keys ending at G5 (91), note 92 is silent (%.1f dB)", below));
+            km = {}; km[kLayerSampler].velLo = 101;
+            const double soft = key (km, 100, 1), hard = key (km, 110, 1);
+            CHECK (soft < -90.0 && hard > -30.0, fmt ("softest 101: velocity 100 silent (%.1f dB), 110 heard (%.1f dB)", soft, hard));
+            km = {}; km[kLayerSampler].channel = 2;
+            const double ch1 = key (km, 100, 1), ch2 = key (km, 100, 2), own = key (km, 100, 0);
+            CHECK (ch1 < -90.0 && ch2 > -30.0 && own > -30.0,
+                   fmt ("listening on channel 2: channel 1 silent (%.1f dB), channel 2 heard (%.1f dB), NeoBeat's own keys heard (%.1f dB)", ch1, ch2, own));
+            // the Drums layer narrowed to one key: the sequencer still plays every lane
+            RenderInputs in = base; in.project.layerMix[kLayerDrums].keyLo = in.project.layerMix[kLayerDrums].keyHi = 127;
+            const Out seq = playFresh (in, 2.0), seqAll = playFresh (base, 2.0);
+            CHECK (residualDb (seq, seqAll) < -90.0, fmt ("Drums' key range does not touch the sequencer's own hits (%.1f dB)", residualDb (seq, seqAll)));
+        }
+    }
+
+    std::printf ("7. several Drums layers: a second, third and fourth kit, each with its own sequencer (step 4)\n");
+    {
+        auto w0 = std::make_unique<Workstation>(); w0->prepare (SR, BLOCK);
+        RenderInputs base = baseInputs (*w0, 0);
+        w0.reset();
+        base.project.chain = neutralChain();
+        auto tail = [] (const Out& o) { Out t; t.l.assign (o.l.begin() + 4096, o.l.end()); t.r.assign (o.r.begin() + 4096, o.r.end()); return t; };
+        // a copy that holds exactly what the first Drums layer holds: the same kit, the same scenes
+        auto copyLike = [&] (const RenderInputs& in, Workstation& w, int mode = 0)
+        {
+            w.ensureCopy (0);                        // as the processor does before it publishes a copy
+            auto d = std::make_unique<DrumsLiveState>();
+            auto& c = d->copies[0];
+            c.on = true; c.pads = in.pads; c.lanes = in.project.lanes; c.mode = mode;
+            for (int s = 0; s < kNumScenes; ++s) w.setCopyScene (0, s, in.scenes[(size_t) s]);
+            w.publishDrums (std::move (d));
+        };
+        auto run = [&] (const RenderInputs& in, bool withCopy, double secs, int mode = 0, const std::vector<MidiIn>& midi = {})
+        {
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            if (withCopy) copyLike (in, *w, mode);
+            return play (*w, in, secs, midi);
+        };
+        const Out first = run (base, false, 2.0);
+        // the first layer muted, the copy alone: the same kit and pattern through the copy's own engine
+        RenderInputs m1 = base; m1.project.layerMix[kLayerDrums].mute = true;
+        const Out copyAlone = run (m1, true, 2.0);
+        CHECK (peakOf (copyAlone) > 0.05 && std::fabs (db (rmsOf (copyAlone)) - db (rmsOf (first))) < 0.5,
+               fmt ("a second Drums layer with the same kit and pattern plays them as the first does: %.2f dB against %.2f dB", db (rmsOf (copyAlone)), db (rmsOf (first))));
+        // both together: about twice the first (6 dB up where the two line up)
+        const Out both = run (base, true, 2.0);
+        CHECK (db (rmsOf (both)) - db (rmsOf (first)) > 4.0, fmt ("both layers together: %.1f dB louder than one", db (rmsOf (both)) - db (rmsOf (first))));
+        // the copy's own mute, level and solo
+        RenderInputs m2 = m1; m2.project.layerMix[kLayerDrums2].mute = true;
+        CHECK (peakOf (tail (run (m2, true, 2.0))) < 1.0e-6, "the second Drums layer muted as well: silence");
+        RenderInputs m3 = base; m3.project.layerMix[kLayerDrums2].solo = true;
+        const Out solo2 = run (m3, true, 2.0);
+        CHECK (residualDb (tail (solo2), tail (copyAlone)) < -90.0, fmt ("the second Drums layer soloed: only it plays (%.1f dB from it alone)", residualDb (tail (solo2), tail (copyAlone))));
+        RenderInputs m4 = m1; m4.project.layerMix[kLayerDrums2].levelDb = -6.0206f;
+        Out half = run (m4, true, 2.0);
+        for (auto& v : half.l) v *= 2.0f; for (auto& v : half.r) v *= 2.0f;
+        CHECK (residualDb (tail (half), tail (copyAlone)) < -90.0, fmt ("its level at -6 dB: half (%.1f dB)", residualDb (tail (half), tail (copyAlone))));
+        // Pads mode: the copy's sequencer stays still; a key plays a lane (C1 = lane 1, as in the first layer)
+        RenderInputs m5 = m1;
+        const Out padsIdle = run (m5, true, 1.0, 2);
+        CHECK (peakOf (padsIdle) < 1.0e-6, "in Pads mode the copy's sequencer stays still");
+        const Out padsKey = run (m5, true, 1.0, 2, { { 0, 0, 36, 0.9f, 1 } });
+        CHECK (peakOf (padsKey) > 0.01, fmt ("and C1 from MIDI plays its lane 1 (peak %.1f dB)", db (peakOf (padsKey))));
+        // its key range moves the lanes: lowest key C3 puts lane 1 on C3
+        RenderInputs m6 = m5; m6.project.layerMix[kLayerDrums2].keyLo = 60;
+        CHECK (peakOf (run (m6, true, 1.0, 2, { { 0, 0, 36, 0.9f, 1 } })) < 1.0e-6 && peakOf (run (m6, true, 1.0, 2, { { 0, 0, 60, 0.9f, 1 } })) > 0.01,
+               "with its lowest key at C3, C1 passes it by and C3 plays lane 1");
+        // Key mode: nothing until a key from C3 is held; held, it runs the copy's sequence
+        const Out keyIdle = run (m5, true, 1.0, 1);
+        const Out keyHeld = run (m5, true, 2.0, 1, { { 0, 0, 60, 0.9f, 1 } });
+        CHECK (peakOf (keyIdle) < 1.0e-6 && std::fabs (db (rmsOf (keyHeld)) - db (rmsOf (copyAlone))) < 1.0,
+               fmt ("in Key mode it waits for a key; holding C3 runs its sequence (%.2f dB, %.2f dB in Host mode)", db (rmsOf (keyHeld)), db (rmsOf (copyAlone))));
     }
 
     const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();

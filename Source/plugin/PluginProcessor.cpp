@@ -399,6 +399,18 @@ void NeoBeatProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const uint32_t v = pattern.sceneVersion[(size_t) s].load (std::memory_order_acquire);
         if (v != seenScene[(size_t) s]) { pattern.snapshotScene (s, sceneCopy[(size_t) s]); ws->setScene (s, sceneCopy[(size_t) s]); seenScene[(size_t) s] = v; }
     }
+    // the other Drums layers' scenes, the same way
+    for (int c = 0; c < nb::kMaxDrums - 1; ++c)
+        for (int s = 0; s < nb::kNumScenes; ++s)
+        {
+            const uint32_t v = copyPatterns[(size_t) c].sceneVersion[(size_t) s].load (std::memory_order_acquire);
+            if (v != seenCopyScene[(size_t) c][(size_t) s])
+            {
+                copyPatterns[(size_t) c].snapshotScene (s, *copySceneTmp);
+                ws->setCopyScene (c, s, *copySceneTmp);
+                seenCopyScene[(size_t) c][(size_t) s] = v;
+            }
+        }
 
     nb::Transport tr;
     tr.bpm = tempoParam->load();
@@ -427,8 +439,8 @@ void NeoBeatProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     {
         const auto m = meta.getMessage();
         if (midiIn.size() >= midiIn.capacity()) break;
-        if (m.isNoteOn()) midiIn.push_back ({ meta.samplePosition, 0, m.getNoteNumber(), m.getFloatVelocity() });
-        else if (m.isNoteOff()) midiIn.push_back ({ meta.samplePosition, 1, m.getNoteNumber(), 0.0f });
+        if (m.isNoteOn()) midiIn.push_back ({ meta.samplePosition, 0, m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() });
+        else if (m.isNoteOff()) midiIn.push_back ({ meta.samplePosition, 1, m.getNoteNumber(), 0.0f, m.getChannel() });
         else if (m.isAllNotesOff() || m.isAllSoundOff()) midiIn.push_back ({ meta.samplePosition, 2, 0, 0.0f });
     }
     midi.clear();
@@ -450,6 +462,7 @@ void NeoBeatProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 void NeoBeatProcessor::publishLive()
 {
     ws->publishLive (nb::buildLiveState (project));
+    publishDrums();
     publishedVersion = projectVersion.load();
 }
 
@@ -701,6 +714,261 @@ juce::String NeoBeatProcessor::padGroup (int pad) const
     return ws->kit().lib().sounds[(size_t) si].group;
 }
 
+// ------------------------------------------------------------------ the Drums layers after the first (step 4)
+
+namespace
+{
+// the level a sample is played against (the voice's loudness match), as setPadSample measures it
+float sampleRmsOf (const nb::SampleData& d)
+{
+    double sum = 0.0; int last = 1;
+    for (size_t i = 0; i < d.left.size(); ++i)
+    {
+        sum += 0.5 * ((double) d.left[i] * d.left[i] + (double) d.right[i] * d.right[i]);
+        if (std::fabs (d.left[i]) > 1.0e-4f) last = (int) i + 1;
+    }
+    return (float) std::sqrt (sum / std::max (last, 1));
+}
+nb::DrumsLane laneFromKit (const nb::PadSettings& ps)
+{
+    nb::DrumsLane l;
+    l.sound = ps.sound; l.tune = ps.tune; l.decay = ps.decay; l.tone = ps.tone; l.drive = ps.drive; l.hollow = ps.hollow;
+    l.evolve = ps.evolve; l.pan = ps.pan; l.levelDb = ps.levelDb; l.choke = ps.choke; l.width = 1.0f;
+    return l;
+}
+// a copy's lane knob by the name the first layer's Ableton parameter has (paramId)
+float* laneField (nb::DrumsLane& l, const juce::String& n)
+{
+    if (n == "tune") return &l.tune;     if (n == "decay") return &l.decay;   if (n == "tone") return &l.tone;
+    if (n == "drive") return &l.drive;   if (n == "hollow") return &l.hollow; if (n == "evolve") return &l.evolve;
+    if (n == "pan") return &l.pan;       if (n == "level") return &l.levelDb; if (n == "width") return &l.width;
+    return nullptr;
+}
+}
+
+float NeoBeatProcessor::laneValue (int drums, int pad, const char* name) const
+{
+    if (drums <= 0 || drums > (int) project.drums.size() || pad < 0 || pad >= kPads) return getParam (paramId (juce::jlimit (0, kPads - 1, pad), name));
+    auto l = project.drums[(size_t) drums - 1].pads[(size_t) pad];
+    const juce::String n (name);
+    if (n == "sound") return (float) l.sound;
+    if (n == "choke") return (float) l.choke;
+    if (n == "mute") return l.mute ? 1.0f : 0.0f;
+    if (auto* f = laneField (l, n)) return *f;
+    return 0.0f;                                   // BANDS and the rest stay with the first Drums layer
+}
+
+void NeoBeatProcessor::setLaneValue (int drums, int pad, const char* name, float value)
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) { setParam (paramId (pad, name), value); return; }
+    if (pad < 0 || pad >= kPads) return;
+    auto& l = project.drums[(size_t) drums - 1].pads[(size_t) pad];
+    const juce::String n (name);
+    if (n == "sound") { l.sound = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, (int) std::lround (value)); l.file.clear(); }
+    else if (n == "choke") l.choke = juce::jlimit (0, 4, (int) std::lround (value));
+    else if (n == "mute") l.mute = value > 0.5f;
+    else if (auto* f = laneField (l, n)) *f = value;
+    else return;
+    projectChanged();
+}
+
+int NeoBeatProcessor::addDrumsLayer()
+{
+    if ((int) project.drums.size() >= nb::kMaxDrums - 1) return -1;
+    const int d = (int) project.drums.size() + 1;
+    nb::DrumsCopy c;
+    c.name = "Drums " + std::to_string (d + 1);                // its card's name: "Drums 2" for the second
+    project.drums.push_back (c);
+    project.layerMix[(size_t) nb::drumsLayer (d)] = nb::LayerMix();
+    // a blank start: the stock kit, four empty scenes of two bars
+    nb::Pattern empty; empty.length = 32;
+    for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) d - 1].loadScene (s, empty);
+    copyPatterns[(size_t) d - 1].edit.store (0);
+    loadKitInto (d, 0);
+    return d;
+}
+
+void NeoBeatProcessor::shiftLayerMix (int from, int to, int count)
+{
+    for (int i = 0; i < count; ++i) project.layerMix[(size_t) (to + i)] = project.layerMix[(size_t) (from + i)];
+}
+
+void NeoBeatProcessor::removeDrumsLayer (int drums)
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) return;
+    const int n = (int) project.drums.size();
+    // the layers after it move up one: their settings, their level and ranges, their scenes
+    for (int d = drums; d < n; ++d)
+    {
+        project.layerMix[(size_t) nb::drumsLayer (d)] = project.layerMix[(size_t) nb::drumsLayer (d + 1)];
+        for (int s = 0; s < nb::kNumScenes; ++s) { copyPatterns[(size_t) d].snapshotScene (s, *copySceneTmp); copyPatterns[(size_t) d - 1].loadScene (s, *copySceneTmp); }
+        copyPatterns[(size_t) d - 1].edit.store (copyPatterns[(size_t) d].edit.load());
+    }
+    project.layerMix[(size_t) nb::drumsLayer (n)] = nb::LayerMix();
+    project.drums.erase (project.drums.begin() + (drums - 1));
+    for (size_t i = 0; i < project.drums.size(); ++i) project.drums[i].name = "Drums " + std::to_string (i + 2);
+    projectChanged();
+}
+
+void NeoBeatProcessor::loadKitInto (int drums, int kit)
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) { loadKit (kit); return; }
+    if (kit < 0 || kit >= (int) nb::kits().size()) return;
+    auto& c = project.drums[(size_t) drums - 1];
+    const auto& lib = ws->kit().lib();
+    for (int p = 0; p < kPads; ++p)
+    {
+        const bool mute = c.pads[(size_t) p].mute;
+        c.pads[(size_t) p] = laneFromKit (nb::kitPadSettings (lib, kit, p));
+        c.pads[(size_t) p].mute = mute;
+        c.lanes[(size_t) p] = nb::LaneTone();
+        c.lanes[(size_t) p].hollowOn = c.pads[(size_t) p].hollow > 0.0f;     // the kit keeps the Hollow it was saved with
+    }
+    c.kit = kit;
+    projectChanged();
+}
+
+void NeoBeatProcessor::loadPresetInto (int drums, int index)
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) { loadPreset (index); return; }
+    if (index < 0 || index >= nb::numPatterns()) return;
+    patternOf (drums).load (nb::patternPreset (index).pattern);      // the tempo and swing stay the first layer's
+    project.drums[(size_t) drums - 1].preset = index;
+}
+
+bool NeoBeatProcessor::loadSampleInto (int drums, int pad, const juce::File& file)
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) return loadSample (pad, file);
+    if (pad < 0 || pad >= kPads || ! loadFile (file)) return false;
+    auto& c = project.drums[(size_t) drums - 1];
+    auto& l = c.pads[(size_t) pad];
+    l.file = file.getFullPathName().toStdString();
+    l.tone = 0.0f; l.drive = 0.0f; l.decay = 1.0f;                 // a dropped sample plays as it is (fix N1)
+    c.lanes[(size_t) pad] = nb::LaneTone();
+    projectChanged();
+    return true;
+}
+
+void NeoBeatProcessor::auditionLane (int drums, int pad, float velocity) noexcept
+{
+    if (drums <= 0 || drums > (int) project.drums.size()) { audition (pad, velocity); return; }
+    ws->auditionCopy (drums - 1, pad, velocity);
+}
+
+juce::String NeoBeatProcessor::laneName (int drums, int pad) const
+{
+    if (drums <= 0 || drums > (int) project.drums.size() || pad < 0 || pad >= kPads) return padName (juce::jlimit (0, kPads - 1, pad));
+    const auto& l = project.drums[(size_t) drums - 1].pads[(size_t) pad];
+    if (! l.file.empty()) return juce::File (l.file).getFileNameWithoutExtension();
+    const auto& lib = ws->kit().lib();
+    return lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, l.sound)].name;
+}
+
+uint32_t NeoBeatProcessor::hitCountOf (int drums, int pad) const noexcept
+{
+    if (pad < 0 || pad >= kPads) return 0;
+    if (drums <= 0) return hitCount (pad);
+    if (auto* e = ws->copyKit (drums - 1)) return e->hitCounter[(size_t) pad].load (std::memory_order_relaxed);
+    return 0;
+}
+
+int NeoBeatProcessor::addSamplerLayer()
+{
+    if (project.samplers >= nb::kMaxSamplers) return -1;
+    const int s = std::max (1, project.samplers);
+    project.samplers = s + 1;
+    project.layerMix[(size_t) nb::samplerLayer (s)] = nb::LayerMix();
+    projectChanged();
+    return s;
+}
+
+void NeoBeatProcessor::removeSamplerLayer (int sampler)
+{
+    if (sampler <= 0 || sampler >= project.samplers) return;
+    auto& zones = project.keymap.zones;
+    zones.erase (std::remove_if (zones.begin(), zones.end(), [&] (const nb::Zone& z)
+        { return (z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) && z.sampler == sampler; }), zones.end());
+    for (auto& z : zones) if (z.sampler > sampler) --z.sampler;
+    for (int k = sampler; k < project.samplers - 1; ++k)
+        project.layerMix[(size_t) nb::samplerLayer (k)] = project.layerMix[(size_t) nb::samplerLayer (k + 1)];
+    project.layerMix[(size_t) nb::samplerLayer (project.samplers - 1)] = nb::LayerMix();
+    --project.samplers;
+    projectChanged();
+}
+
+// The copies' scenes, beside the project: under DRUMSSCENES, a COPY per Drums layer after the first
+void NeoBeatProcessor::writeCopyScenes (juce::XmlElement& root)
+{
+    auto* ds = root.createNewChildElement ("DRUMSSCENES");
+    for (int c = 0; c < (int) project.drums.size() && c < nb::kMaxDrums - 1; ++c)
+    {
+        auto& store = copyPatterns[(size_t) c];
+        auto* ce = ds->createNewChildElement ("COPY");
+        ce->setAttribute ("index", c); ce->setAttribute ("edit", store.scene());
+        for (int s = 0; s < nb::kNumScenes; ++s)
+        {
+            store.snapshotScene (s, *copySceneTmp);
+            auto* se = ce->createNewChildElement ("SCENE"); se->setAttribute ("index", s);
+            io::writePattern (*se, *copySceneTmp);
+        }
+    }
+}
+void NeoBeatProcessor::readCopyScenes (const juce::XmlElement& root)
+{
+    nb::Pattern empty; empty.length = 32;
+    for (int c = 0; c < nb::kMaxDrums - 1; ++c)
+        for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) c].loadScene (s, empty);
+    if (auto* ds = root.getChildByName ("DRUMSSCENES"))
+        for (auto* ce : ds->getChildWithTagNameIterator ("COPY"))
+        {
+            const int c = ce->getIntAttribute ("index", -1);
+            if (c < 0 || c >= nb::kMaxDrums - 1) continue;
+            for (auto* se : ce->getChildWithTagNameIterator ("SCENE"))
+            {
+                const int s = se->getIntAttribute ("index", -1);
+                if (s < 0 || s >= nb::kNumScenes) continue;
+                *copySceneTmp = nb::Pattern(); io::readPattern (*se, *copySceneTmp);
+                copyPatterns[(size_t) c].loadScene (s, *copySceneTmp);
+            }
+            copyPatterns[(size_t) c].edit.store (juce::jlimit (0, nb::kNumScenes - 1, ce->getIntAttribute ("edit", 0)));
+        }
+}
+
+// What the copies play with, for the audio thread: their lanes as the engine takes them, samples included
+void NeoBeatProcessor::publishDrums()
+{
+    auto d = std::make_unique<nb::DrumsLiveState>();
+    const auto& lib = ws->kit().lib();
+    for (size_t i = 0; i < project.drums.size() && i < d->copies.size(); ++i)
+    {
+        ws->ensureCopy ((int) i);                  // ready before it is published as on
+        const auto& c = project.drums[i];
+        auto& o = d->copies[i];
+        o.on = true; o.lanes = c.lanes; o.song = c.song; o.scene = c.scene; o.mode = c.mode;
+        for (int p = 0; p < kPads; ++p)
+        {
+            const auto& l = c.pads[(size_t) p];
+            // the kit's own settings for what the lane keeps no knob of (place, gestures, bounces) ...
+            auto ps = nb::kitPadSettings (lib, c.kit, p);
+            // ... and the lane's knobs over them
+            ps.sound = juce::jlimit (0, (int) lib.sounds.size() - 1, l.sound);
+            ps.tune = l.tune; ps.decay = l.decay; ps.tone = l.tone; ps.drive = l.drive; ps.hollow = l.hollow; ps.evolve = l.evolve;
+            ps.pan = l.pan; ps.levelDb = l.levelDb; ps.choke = l.choke; ps.width = l.width; ps.bands = 0.0f;
+            if (! l.file.empty())
+                if (auto it = files.find (l.file); it != files.end() && it->second)
+                {
+                    ps.useSample = true; ps.sample = it->second;
+                    auto r = copySampleRms.find (l.file);
+                    if (r == copySampleRms.end()) r = copySampleRms.emplace (l.file, sampleRmsOf (*it->second)).first;
+                    ps.sampleRms = r->second;
+                }
+            o.pads[(size_t) p] = ps;
+            o.mute[(size_t) p] = l.mute;
+        }
+    }
+    ws->publishDrums (std::move (d));
+}
+
 void NeoBeatProcessor::reloadProjectFiles()
 {
     for (const auto& f : project.grid.files) loadFile (juce::File (f));
@@ -728,6 +996,7 @@ juce::String sectionLabel (const juce::String& name)
     if (name == "song") return "chain";
     if (name == "tone") return "tone";
     if (name == "layers") return "layers";
+    if (name == "drums") return "Drums layers";
     return "Layermax";
 }
 }
@@ -772,6 +1041,7 @@ NeoBeatProcessor::Sections NeoBeatProcessor::captureSections()
     child ("midi", [&] (juce::XmlElement& r) { io::writeMidi (*r.createNewChildElement ("MIDI"), project.midi); });
     child ("tone", [&] (juce::XmlElement& r) { io::writeChain (r, project); io::writeLanes (r, project); });
     child ("layers", [&] (juce::XmlElement& r) { io::writeLayerMix (r, project); });
+    child ("drums", [&] (juce::XmlElement& r) { io::writeDrumsLayers (r, project); writeCopyScenes (r); });
     child ("song", [&] (juce::XmlElement& r) { io::writeSong (*r.createNewChildElement ("SONG"), project.song); });
     child ("layermax", [&] (juce::XmlElement& r) { io::writeGrid (*r.createNewChildElement ("GRID"), project.grid, false); });
     for (int i = 0; i < (int) project.grid.patterns.size(); ++i)
@@ -855,7 +1125,10 @@ void NeoBeatProcessor::applySections (const Sections& secs)
             }
         }
         else if (auto xml = juce::XmlDocument::parse (textOf (mb)))
+        {
             io::readInto (*xml, project);
+            if (name == "drums") readCopyScenes (*xml);
+        }
     }
     reloadProjectFiles();
     projectChanged();
@@ -1358,6 +1631,7 @@ void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int pad = 0; pad < kPads; ++pad)
         if (useSample[(size_t) pad].load() && samples[(size_t) pad]) smp->setAttribute ("p" + juce::String (pad), juce::String (samples[(size_t) pad]->path));
     xml->addChildElement (io::toXml (project).release());
+    writeCopyScenes (*xml);
     {
         // IDM Jack's panel and the include list it shares with ROLL. Whether it is held is the host
         // parameter "jack", saved with the others - and let go again on load (setStateInformation).
@@ -1438,6 +1712,8 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     const bool hasLaneSwitches = projectXml != nullptr && projectXml->getChildByName ("LANES") != nullptr;
     if (projectXml != nullptr) io::fromXml (*projectXml, project);
     else project = nb::Project();
+    readCopyScenes (*xml);
+    for (const auto& c : project.drums) for (const auto& l : c.pads) if (! l.file.empty()) loadFile (juce::File (l.file));
     std::unique_ptr<juce::XmlElement> smpCopy;
     if (auto* smp = xml->getChildByName ("SAMPLES")) smpCopy = std::make_unique<juce::XmlElement> (*smp);
     if (auto* j = xml->getChildByName ("JACK"))
@@ -1496,7 +1772,7 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
         bandsApply();
     }
     else { bandsState = bc::BandsState(); bandsApply(); }
-    for (auto* name : { "PATTERN", "SCENES", "META", "SAMPLES", "PROJECT", "JACK", "BANDS" })
+    for (auto* name : { "PATTERN", "SCENES", "META", "SAMPLES", "PROJECT", "JACK", "BANDS", "DRUMSSCENES" })
         while (auto* c = xml->getChildByName (name)) xml->removeChildElement (c, true);
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
     if (! hasLaneSwitches) hollowSwitchesFromKnobs();     // saved before the switches: its Hollow plays as it did

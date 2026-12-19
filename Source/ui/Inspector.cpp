@@ -330,8 +330,52 @@ private:
     }
 
     // ---------------------------------------------------------------- a pad
+    // A lane of a Drums layer after the first (step 4): the same sound knobs and lane effects, kept in the
+    // project rather than as Ableton's parameters. Its inserts, windows, BANDS and modulation stay with the
+    // first Drums layer for now (the user's list, 18 Dec).
+    void buildCopyPad (FlowPanel& f, int p)
+    {
+        crumb = juce::String (nb::layerName (nb::drumsLayer (ctx.drums))).toUpperCase() + " > LANE " + juce::String (p + 1);
+        lcd.set ("LANE " + juce::String (p + 1).paddedLeft ('0', 2) + " | " + ctx.laneName (p).toUpperCase(), ctx.laneGroup (p).toUpperCase());
+        if (ctx.tab != 0)
+        {
+            f.text ("Inserts, windows, BANDS and modulation work on the first Drums layer's lanes. On this layer, every lane has "
+                    "its sound knobs and lane effects (the SOUND tab).", 60);
+            return;
+        }
+        juce::StringArray names;
+        for (const auto& sd : ctx.proc.library().sounds) names.add (juce::String (sd.group) + " | " + sd.name);
+        f.combo ("SOUND", names, (int) ctx.lane (p, "sound"), [this, p] (int i) { ctx.setLane (p, "sound", (float) i); ctx.audition (p, 0.85f); if (ctx.refreshAll) ctx.refreshAll(); });
+        const juce::String ids[] = { "tune", "decay", "tone", "drive", "evolve", "pan", "level", "width" };
+        const char* labels[] = { "TUNE", "DECAY", "TONE", "DRIVE", "EVOLVE", "PAN", "LEVEL", "WIDTH" };
+        for (int i = 0; i < 8; ++i)
+        {
+            // the same ranges and wording as the first layer's knobs: lane 1's parameters stand as the template
+            auto* prm = dynamic_cast<juce::RangedAudioParameter*> (ctx.proc.apvts.getParameter (ctx.proc.paramId (0, ids[i].toRawUTF8())));
+            const auto range = prm != nullptr ? prm->getNormalisableRange() : juce::NormalisableRange<float> (0.0f, 1.0f);
+            const auto id = ids[i];
+            auto& k = f.knob (labels[i], range.start, range.end, ctx.lane (p, id.toRawUTF8()), false,
+                              [this, p, id] (float v) { ctx.setLane (p, id.toRawUTF8(), v); });
+            k.toText = [prm] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (v); };
+            if (id == "decay") k.setRange (0.25f, 4.0f, true);
+            k.setValue (ctx.lane (p, id.toRawUTF8()));
+        }
+        laneEffects (f, p);
+        f.combo ("CHOKE", { "NONE", "GROUP 1", "GROUP 2", "GROUP 3", "GROUP 4" }, (int) ctx.lane (p, "choke"), [this, p] (int i) { ctx.setLane (p, "choke", (float) i); });
+        f.button ("PLAY", [this, p] { ctx.audition (p, 0.9f); });
+        f.button ("MUTE", [this, p] { ctx.toggleLaneMute (p); if (ctx.refreshAll) ctx.refreshAll(); }, true, ctx.laneMuted (p));
+        f.button (ctx.laneUsesSample (p) ? "CLEAR SAMPLE" : "LOAD SAMPLE", [this, p]
+        {
+            if (ctx.laneUsesSample (p)) { ctx.clearSample (p); if (ctx.refreshAll) ctx.refreshAll(); return; }
+            chooser = std::make_unique<juce::FileChooser> ("Load a sample onto lane " + juce::String (p + 1), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, p] (const juce::FileChooser& fc)
+            { if (fc.getResult().existsAsFile() && ctx.loadSample (p, fc.getResult()) && ctx.refreshAll) ctx.refreshAll(); });
+        });
+    }
+
     void buildPad (FlowPanel& f, int p)
     {
+        if (! ctx.firstDrums()) { buildCopyPad (f, p); return; }
         crumb = "SEQUENCER > LANE " + juce::String (p + 1);
         lcd.set ("LANE " + juce::String (p + 1).paddedLeft ('0', 2) + " | " + ctx.proc.padName (p).toUpperCase(), ctx.proc.padGroup (p).toUpperCase());
         const juce::String dp = "pad/" + juce::String (p) + "/";
@@ -440,25 +484,34 @@ private:
     void laneEffects (FlowPanel& f, int p)
     {
         f.section ("LANE EFFECTS | EACH ONE IS OFF UNTIL YOU SWITCH IT ON");
-        const auto& lt = ctx.P().lanes[(size_t) p];
+        const int d = ctx.firstDrums() ? 0 : ctx.drums;
+        const auto& lt = ctx.proc.laneTone (d, p);
         // what Body, Fat and Space start at when switched on: the lane's own amount, or else its sound's
         nb::CharacterSpec own = nb::sampleCharacter();
-        if (! ctx.proc.padUsesSample (p))
+        if (! ctx.laneUsesSample (p))
         {
-            const int s = (int) ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (p, "sound"))->load();
+            const int s = (int) ctx.lane (p, "sound");
             const auto& sounds = ctx.proc.library().sounds;
             if (s >= 0 && s < (int) sounds.size()) own = sounds[(size_t) s].character;
         }
-        auto lane = [this, p] () -> nb::LaneTone& { return ctx.P().lanes[(size_t) p]; };
+        auto lane = [this, p, d] () -> nb::LaneTone& { return ctx.proc.laneTone (d, p); };
         auto ch = [this] { ctx.changed (false); };
         auto pct = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
         std::vector<LaneFxRow::Item> items;
         {
             LaneFxRow::Item it; it.name = "HOLLOW"; it.on = lt.hollowOn;
-            it.param = ctx.proc.apvts.getParameter (ctx.proc.paramId (p, "hollow"));
-            it.dest = "pad/" + juce::String (p) + "/hollow";
+            if (d == 0)
+            {
+                it.param = dynamic_cast<juce::RangedAudioParameter*> (ctx.proc.apvts.getParameter (ctx.proc.paramId (p, "hollow")));
+                it.dest = "pad/" + juce::String (p) + "/hollow";
+            }
+            else
+            {   // another Drums layer's Hollow is kept in the project, not as Ableton's parameter
+                it.value = ctx.lane (p, "hollow");
+                it.setAmount = [this, p] (float v) { ctx.setLane (p, "hollow", v); };
+            }
             it.setOn = [lane, ch] (bool on) { lane().hollowOn = on; ch(); };
-            it.fmt = [prm = it.param] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (v); };
+            it.fmt = [prm = it.param] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
             it.tip = "Plays the sound inside a hollow, ringing body, as if it were struck inside a tube. The amount is how much of the sound goes in.";
             items.push_back (it);
         }
@@ -535,21 +588,26 @@ private:
     // ---------------------------------------------------------------- a node as it starts: Init (no effect)
     void buildNode (FlowPanel& f, int lane, int step)
     {
-        const auto st = ctx.proc.pattern.get (lane, step);
+        const auto st = ctx.pat().get (lane, step);
         const juce::String sceneName = juce::String::charToString ((juce::juce_wchar) ('A' + ctx.scene()));
         crumb = "SCENE " + sceneName + " > LANE " + juce::String (lane + 1) + " > NODE";
         lcd.set ("NODE > INIT", "SCENE " + sceneName + " | LANE " + juce::String (lane + 1) + " | STEP " + juce::String (step / 16 + 1) + "." + juce::String (step % 16 + 1) + (st.vel == 0 ? " | EMPTY" : " | VELOCITY " + juce::String ((int) st.vel)));
         if (ctx.tab == 2) { f.text ("Send the node to an effect first: its main control is then a destination for the dock's sources.", 46); return; }
-        juce::StringArray items { "Init (no effect)" }; items.addArray (fxMenuNames());
-        f.combo ("SEND NODE TO", items, 0, [this, lane, step] (int sel) { if (sel > 0) sendNode (ctx, lane, step, sel - 1); });
-        f.text ("Init: this node plays its lane's sound as it is. Send it to an effect and that effect is on this one hit only.", 46);
+        if (ctx.firstDrums())
+        {
+            juce::StringArray items { "Init (no effect)" }; items.addArray (fxMenuNames());
+            f.combo ("SEND NODE TO", items, 0, [this, lane, step] (int sel) { if (sel > 0) sendNode (ctx, lane, step, sel - 1); });
+            f.text ("Init: this node plays its lane's sound as it is. Send it to an effect and that effect is on this one hit only.", 46);
+        }
+        else f.text ("Effects on single hits work on the first Drums layer. Here a node is its hit: velocity, nudge and roll.", 46);
         f.section ("THE HIT");
-        auto setStep = [this, lane, step] (std::function<void (nb::Step&)> fn) { auto s2 = ctx.proc.pattern.get (lane, step); fn (s2); ctx.proc.pattern.set (lane, step, s2); };
+        auto setStep = [this, lane, step] (std::function<void (nb::Step&)> fn) { auto s2 = ctx.pat().get (lane, step); fn (s2); ctx.pat().set (lane, step, s2); };
         f.knob ("VELOCITY", 0, 127, (float) st.vel, false, [setStep] (float v) { setStep ([v] (nb::Step& x) { x.vel = (uint8_t) juce::roundToInt (v); }); }, {}, [] (float v) { return juce::roundToInt (v) == 0 ? juce::String ("off") : juce::String (juce::roundToInt (v)); });
         f.knob ("NUDGE", -50, 50, (float) st.nudge, false, [setStep] (float v) { setStep ([v] (nb::Step& x) { x.nudge = (int8_t) juce::roundToInt (v); }); }, {}, [] (float v) { return juce::String (juce::roundToInt (v)) + " %"; });
         f.combo ("ROLL", { "Single hit", "Ratchet x2", "Ratchet x3", "Ratchet x4", "Triplet roll (two steps)" }, st.roll == 0 ? 0 : st.roll - 1,
                  [setStep] (int i) { setStep ([i] (nb::Step& x) { x.roll = (uint8_t) (i == 0 ? 0 : i + 1); if (x.vel == 0) x.vel = 96; }); });
-        f.button ("PLAY THE HIT", [this, lane] { ctx.proc.audition (lane, 0.9f); });
+        f.button ("PLAY THE HIT", [this, lane] { ctx.audition (lane, 0.9f); });
+        if (! ctx.firstDrums()) return;              // effects on single hits belong to the first Drums layer for now
         f.button ("COPY", [this, lane, step] { copyNode (ctx, lane, step); });
         f.button ("PASTE", [this, lane, step] { pasteNode (ctx, lane, step); if (ctx.refreshAll) ctx.refreshAll(); });
     }
@@ -673,7 +731,7 @@ private:
     // the LAYER tab: the layer the selection belongs to - its level, mute and solo, and what plays it
     void buildLayer (FlowPanel& f)
     {
-        static const int fromRoom[] = { nb::kLayerDrums, nb::kLayerMatrix, nb::kLayerGrid, nb::kLayerSampler };
+        const int fromRoom[] = { nb::drumsLayer (ctx.firstDrums() ? 0 : ctx.drums), nb::kLayerMatrix, nb::kLayerGrid, nb::samplerLayer (ctx.sampler) };
         const int k = ctx.layer >= 0 ? ctx.layer : (ctx.room >= 0 && ctx.room < 4 ? fromRoom[ctx.room] : nb::kLayerDrums);
         auto& m = ctx.P().layerMix[(size_t) k];
         f.section ("LAYER | " + juce::String (nb::layerName (k)).toUpperCase());
@@ -682,23 +740,47 @@ private:
         lv.setTooltip ("Everything this layer plays, louder or quieter. The same as the bar on its card.");
         f.button ("MUTE", [this, k] { auto& mm = ctx.P().layerMix[(size_t) k]; mm.mute = ! mm.mute; ctx.changed(); }, true, m.mute);
         f.button ("SOLO", [this, k] { auto& mm = ctx.P().layerMix[(size_t) k]; mm.solo = ! mm.solo; ctx.changed(); }, true, m.solo);
-        // what plays it: the keys the key map gives it, and the MIDI it listens to
+        // what plays it: the keys the key map gives it, and the range of keys, velocities and channel it listens to
+        f.section ("WHAT PLAYS IT");
+        if (k == nb::kLayerMatrix)
+        {
+            f.text ("The sequencer's clock: the Draw view's marks play as the pattern runs. No key plays it, so it has no key range.", 52);
+            return;
+        }
         int lo = 128, hi = -1, zones = 0;
         for (const auto& z : ctx.P().keymap.zones)
         {
-            const int zl = z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit ? nb::kLayerSampler
-                         : z.src == nb::ZoneSource::GridPattern ? nb::kLayerGrid : nb::kLayerDrums;
-            if (zl != k) continue;
+            if (nb::zoneLayer (z) != k) continue;
             lo = std::min (lo, z.loKey); hi = std::max (hi, z.hiKey); ++zones;
         }
-        f.section ("WHAT PLAYS IT");
         juce::String keys = zones == 0 ? juce::String ("No keys yet: the key map gives it none.")
-                                       : "Keys " + noteName (lo) + " to " + noteName (hi) + ", in " + juce::String (zones) + (zones == 1 ? " zone of the key map." : " zones of the key map.");
-        if (k == nb::kLayerDrums) keys << " The sequencer plays its lanes; each lane also has its own key.";
-        if (k == nb::kLayerMatrix) keys = "The sequencer's clock: the Draw view's marks play as the pattern runs.";
+                                       : "The key map gives it " + noteName (lo) + " to " + noteName (hi) + ", in " + juce::String (zones) + (zones == 1 ? " zone." : " zones.");
+        if (k == nb::kLayerDrums) keys << " The sequencer plays its lanes whatever is set below.";
+        if (nb::drumsIndex (k) > 0)
+            keys = "Its 16 lanes are on the 16 keys from its lowest key (from C1 while it listens to every key). Its sequencer plays them whatever is set below.";
         if (k == nb::kLayerGrid) keys << " Its patterns play with the transport, or follow the lanes.";
-        f.text (keys, 52);
-        f.text ("MIDI: every channel. Velocity: 1 to 127.", 28);
+        f.text (keys, 40);
+        // Each pair stays in order: moving one end past the other moves both.
+        auto set = [this, k] (std::function<void (nb::LayerMix&)> fn) { fn (ctx.P().layerMix[(size_t) k]); ctx.changed (false); };
+        auto noteText = [] (float v) { return noteName (juce::roundToInt (v)); };
+        auto& kl = f.knob ("LOWEST KEY", 0.0f, 127.0f, (float) m.keyLo, false,
+                           [set] (float v) { set ([v] (nb::LayerMix& x) { x.keyLo = juce::roundToInt (v); x.keyHi = std::max (x.keyHi, x.keyLo); }); }, {}, noteText);
+        kl.setTooltip ("The lowest key that plays this layer, from Ableton or from NeoBeat's own keys. Keys below it pass it by.");
+        auto& kh = f.knob ("HIGHEST KEY", 0.0f, 127.0f, (float) m.keyHi, false,
+                           [set] (float v) { set ([v] (nb::LayerMix& x) { x.keyHi = juce::roundToInt (v); x.keyLo = std::min (x.keyLo, x.keyHi); }); }, {}, noteText);
+        kh.setTooltip ("The highest key that plays this layer. Two layers can share keys, or split the keyboard between them.");
+        auto velText = [] (float v) { return juce::String (juce::roundToInt (v)); };
+        auto& vl = f.knob ("SOFTEST", 1.0f, 127.0f, (float) m.velLo, false,
+                           [set] (float v) { set ([v] (nb::LayerMix& x) { x.velLo = juce::roundToInt (v); x.velHi = std::max (x.velHi, x.velLo); }); }, {}, velText);
+        vl.setTooltip ("The softest note this layer plays (velocity 1 to 127). Softer notes pass it by: another layer can take them.");
+        auto& vh = f.knob ("HARDEST", 1.0f, 127.0f, (float) m.velHi, false,
+                           [set] (float v) { set ([v] (nb::LayerMix& x) { x.velHi = juce::roundToInt (v); x.velLo = std::min (x.velLo, x.velHi); }); }, {}, velText);
+        vh.setTooltip ("The hardest note this layer plays. Set a soft layer and a hard layer on the same keys to switch sounds by how hard you play.");
+        juce::StringArray chans { "EVERY CHANNEL" };
+        for (int c = 1; c <= 16; ++c) chans.add ("CHANNEL " + juce::String (c));
+        f.combo ("MIDI", chans, juce::jlimit (0, 16, m.channel), [set] (int i) { set ([i] (nb::LayerMix& x) { x.channel = i; }); });
+        f.text (nb::drumsIndex (k) >= 0 ? juce::String ("In Key mode, the keys from C3 up start the sequence only on this channel.")
+                                     : juce::String ("NeoBeat's own keyboard has no channel: it plays every layer whose keys it reaches."), 34);
     }
 
     void buildGrid (FlowPanel& f)
@@ -794,6 +876,12 @@ private:
             default: break;
         }
         if (! idx.isEmpty()) f.combo ("WHICH", idx, z.index, [this, zn] (int s) { if (auto* x = zn()) { x->index = s; ctx.changed(); } });
+        if ((z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) && ctx.P().samplers > 1)
+        {   // which Sampler layer it plays in: that layer's level, mute, solo and ranges are the ones it answers to
+            juce::StringArray ss;
+            for (int s = 0; s < ctx.P().samplers; ++s) ss.add (juce::String (nb::layerName (nb::samplerLayer (s))).toUpperCase());
+            f.combo ("LAYER", ss, juce::jlimit (0, ctx.P().samplers - 1, z.sampler), [this, zn] (int s) { if (auto* x = zn()) { x->sampler = s; ctx.changed(); } });
+        }
         if (z.src == nb::ZoneSource::Sample)
         {
             f.text (z.file.empty() ? juce::String ("No file yet.") : juce::File (z.file).getFileName(), 22);
