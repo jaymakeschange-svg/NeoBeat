@@ -613,6 +613,65 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 19 December 2026 — NeoBeat 3.0, step 5: the Mod room and the levers, built
+
+The design is the user's (the plan doc's levers and Mod room; `PROPOSED-FEATURES.md` step 5 and the 17 December notes:
+*"instead of calling them macros, use another term thats simple and design them so they they feel common sense"*).
+What follows is how it was made and the calls made on the way. Code: `kLevers`, `ModSrc::Lever1`-`Lever8`,
+`LeverTarget`, `Lever` and `defaultLevers()` in `Source/engine/Project.h`; `leverValue`, `copyOfDest` and the new
+destinations (lane Space, the swing, IDM Jack) in `ModSystem.h`; the levers' routes in `RenderService.h` (`swingRoutes`,
+`jackRoutes`, `copyRoutes`); the glide in `Engine.h` (`applyMod`, `stepMod`), `Players.h` and `FxUnits.h`; `padMods`, `applyPadRoutes`, `copyTrigger`
+and the swing and Jack pushes in `Workstation.h`; Ableton's Lever 1-8 in `PluginProcessor.cpp`; `writeLevers` and
+`readLevers` in `ProjectIO.h`; the lever bank in `Source/ui/Frame.cpp` (`LeverBank`), the Mod room's rows in
+`Source/ui/Shell.cpp` (`Dock::buildRows`, `paintRows`), the knob's lit ring and its "Put on a lever" menu in
+`Source/ui/Look.cpp`. Tests: section 8 of `tools/test_chain.cpp`, section 16 of `tools/HostTest.cpp`, snapshots 40-44.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why, and what was measured |
+|---|---|
+| A lever moves things from its middle | The middle moves nothing, up adds, down takes away, as far either way. Ableton's Lever 1-8 start in the middle, so a project that never touches them sounds exactly as before (measured: -400 dB difference with all eight in the middle). |
+| The first eight's depths | Tone, Decay, Drive and Hollow move half their knob's range at the top; Tune a quarter (six semitones up or down); Swing half (from 50% to 75% swing); Jack half of IDM Jack's density, while Jack is held. Space moves its whole range: at half, a lane whose Space is off got too little room to hear (+0.3 dB in the first test); at full it is +0.9 dB late in each beat and +1.8 dB wider. |
+| What a lever reaches | A lever on every lane moves the lanes of every Drums layer. A lane of Drums 2-4 can be put on a lever too (right-click its knob), which reaches only that layer: this is how the extra layers' lanes are automated in Ableton (step 4 left that to the levers). The dock's sources still work on the first layer only. Removing a Drums layer takes its lanes off the levers and moves the later layers' lanes up with them; Undo puts them back. |
+| Tone, Drive, Level and Pan follow a lever while a hit rings; the rest take its value when the hit starts | Tone, Drive, Level and Pan are worked out every 32 samples of a playing voice, so a lever sweeps them live. Decay, Tune, Hollow, Space and Evolve are set when a hit starts, as their knobs are. |
+| Touching a lever does not move it | It lights what it moves and the status line says what that is and where the lever sits ("LEVER 1 \| TONE \| +60 %"). It moves when dragged, by how far it is dragged (150 pixels for the whole range, shift for a quarter of that), not to where the pointer landed, so its short travel still gives fine control. Double-click returns it to the middle. |
+| The levers' names are the project's | Renamed in place by double-clicking the name (a small text box, not a separate window); saved with the project, in undo and in Ableton's state; where the levers sit is saved by Ableton as parameters. A project saved before the levers opens with the eight a new preset starts with. |
+| A knob put on a lever moves half its range at the top | Tune a quarter, as the Tune lever does. How far can be changed in the Mod room: click a lever in its list. |
+| The keyboard strip's colour legend went | The levers took its place at the strip's left end; the layer cards already show each layer's colour. |
+| Eight new colours, one per lever | They mark the lever, its fill, and the ring on every knob it moves while it is touched. |
+| Modulation glides | Each voice still works its modulation out every 32 samples, and now glides to each new value across those 32 samples instead of jumping (the plan's "quicker to respond"): Tone, Drive, Level and Pan on a synthesized hit; Level and Pan on a sample, a prepared hit or a lane's effects. Pitch on a sample still steps every 32 samples: a read speed changing that often does not click, and gliding it would mean choosing a new resampling filter on every sample. A hit starts at its first value. |
+
+### Found and fixed on the way
+
+- **Renaming a lever first opened a separate window**, the only one the keyboard strip opened; the host test's
+  monkey double-clicked a lever's name on seed 5 and its display, which takes no separate windows, ended the test.
+  A lever is now renamed in place, in a small text box over its name.
+
+- **A voice could start at the level the last voice on its slot ended at** when a route moved its Level: the stored
+  level carried over to the next hit until the next 32-sample update. Every voice now starts at full level and takes
+  its first modulated value at once; only later changes glide.
+
+### Measured
+
+| What | Result |
+|---|---|
+| Every lever in the middle | The sound as it was: -400 dB difference |
+| Tone, down / middle / up | Share above the high split -13.1 / -8.7 / -5.3 dB |
+| Decay up | +2.2 dB late in each beat |
+| Space up (lanes with Space off) | +1.8 dB wider, +0.9 dB late in each beat |
+| Swing up | The off-beats move (-4.8 dB difference) at the same level (-0.00 dB) |
+| A lever with nothing on it | Changes nothing |
+| A lever on lane 1's level, pulled down | -2.7 dB for the whole beat |
+| Drums 2: Tone up | Its lanes brighter too (-5.3 against -8.7 dB) |
+| A lever on Drums 2's lanes only | Drums 2 -12.0 dB pulled down; the first layer unchanged |
+| Drive swept up and down four times a second | Plays, every sample finite |
+| State round trip | Names, targets, depths, an emptied lever and the levers' positions come back; an old project gets the eight defaults |
+| All 251 factory presets against step 4 (levers in the middle) | Bit-identical, all 251 |
+| The listening clip (pattern 1, kit 1) | Middle -29.0 dB; Tone sweeping up: above 4 kHz -9.2 dB against -11.3 dB; Decay at the top -26.5 dB, at the bottom -30.5 dB; Space at the top: side -6.6 dB against -8.2 dB; peak 0.71 |
+| A lever on a lane's level flipped between its ends ten times a second | The level swings 24.0 dB and moves at most 13.8% of that from one sample to the next (all of it, before) |
+| CPU, `NeoBeatRender --bench`, two runs (share of one core here; step 4 in brackets) | Idle 3.5% and 3.5% (3.4%). A Drums layer: 8.5% and 8.8% typical (8.6%), the busiest 24.0% and 24.0% (25.1%). Matrixxxer 3.7% and 3.8% (3.8%). Four Drums layers 70% and 77% typical (73%). Layermax 9.4% and 9.3% (7.9%) and the Sampler 4.5% and 3.8% (2.9%) are one case each and moved by about a point between runs; a run with every lever's targets taken off measured Layermax at 10.0% against 8.9% with them on, so the levers themselves cost nothing this machine can measure. Whether the rest of the Layermax difference is real is open; step 6's benchmark will show it again. |
+| Tests | `test_chain` 80 checks (12 new); the seven others pass; the host test 93 checks on seeds 7, 2026, 31337, 5 and 1234 (7 new); pluginval strictness 10 on seeds 1, 2 and 3; snapshots 40-44 |
+
 ## 19 December 2026 — NeoBeat 3.0, step 4: several Drums and Sampler layers, built
 
 The design is the user's (the plan doc's layers; `PROPOSED-FEATURES.md` step 4 and "Asked 18 Dec, step 4"). What

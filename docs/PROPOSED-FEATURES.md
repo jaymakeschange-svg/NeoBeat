@@ -29,8 +29,8 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
-**Where it stands.** Steps 1 to 4 are done ("Step 1, done 18 Dec" to "Step 4, done 19 Dec" below); step 5, the
-levers, is next. The questions from steps 2 and 4 are answered (below). The user asked (18 Dec,
+**Where it stands.** Steps 1 to 5 are done ("Step 1, done 18 Dec" to "Step 5, done 19 Dec" below); step 6, the
+Stereoroom, is next. The questions from steps 2 and 4 are answered (below); step 5 asked none. The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -239,6 +239,34 @@ in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and 
 - *Waits for later steps:* One Shot inserts, Friction and Bounce windows, BANDS, IDM Jack, mod routes and per-lane MIDI
   out on the layers after the first (his list: later); Ableton automation of their lanes (levers, step 5); the
   keyboard strip colours the key map's keys, not the extra Drums layers' lane keys (step 8 reworks the strip).
+
+**Step 5, done 19 Dec** (02:55 to about 07:00). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
+2026 — NeoBeat 3.0, step 5: the Mod room and the levers, built".
+- *Eight levers at the keyboard strip's left end* (the plan), named Tone, Decay, Drive, Hollow, Tune, Space, Swing and
+  Jack in a new preset, each on every lane. Ableton sees Lever 1-8. The middle moves nothing; up adds, down takes away.
+  The first Drums layer's 216 lane parameters stay, so old automation keeps working.
+- *Touching a lever lights what it moves*, in the lever's colour, on every knob it reaches, and the status line says
+  what that is and where the lever sits. It moves by how far it is dragged (shift for fine); double-click returns it
+  to the middle; double-click its name to rename it; right-click for its list, to take something off it.
+- *Right-click any lane knob > Put on a lever* (the plan), and Take off lever. Lane Space can now be moved by a lever
+  or a source too; Swing and IDM Jack's density can be put on a lever.
+- *The levers reach every Drums layer:* a lever on every lane moves the lanes of Drums 2-4 too, and a lane knob of
+  Drums 2-4 can be put on a lever, which reaches only that layer. That is how those lanes are automated in Ableton
+  (step 4 left it to the levers). The dock's sources still work on the first Drums layer only.
+- *The Mod room:* under the selected source's settings, where it goes, each with its depth to drag and X to take it
+  off; beside them the eight levers and what each moves. Click a lever there to set how far it moves each thing.
+- *Quicker to respond:* modulation glides to each new value over 32 samples instead of jumping (the plan); a voice no
+  longer starts at the level the last voice on its slot ended at.
+- *Saved:* lever names and what they move in the project, in undo and in Ableton's state; lever positions as
+  Ableton's parameters. A project from before the levers opens with the eight a new preset starts with. A .NJQ
+  does not hold them yet: its format changes once, in step 7.
+- *Found and fixed:* renaming a lever opened a separate window, which ended the host test on one seed; it is now
+  renamed in place.
+- *Tests:* `test_chain` 80 checks (12 new) and the seven others pass; the host test passes on seeds 7, 2026, 31337, 5
+  and 1234 (93 checks each, 7 new); pluginval at strictness 10 on seeds 1, 2 and 3; all 251 factory renders
+  bit-identical to step 4's (the levers in the middle move nothing); snapshots 40-44.
+- *CPU:* the same as step 4 within this machine's spread (Drums 8.5-8.8% typical); Layermax read 9.3-9.4% against
+  step 4's 7.9%, not from the levers (with their targets off it read 10.0%). Details in `DECISIONS.md`.
 
 **Asked 18 Dec, after step 2 - answered 18 Dec, 22:14.**
 1. Which colour should a new project start with? (Dark was first in Airwindows' list, so it was the default.)
