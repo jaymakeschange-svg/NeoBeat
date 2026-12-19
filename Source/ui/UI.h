@@ -61,6 +61,12 @@ namespace C
 }
 
 juce::String fxName (const nb::CellFx& fx);
+bool leverMoves (const nb::Project& P, int lever, const juce::String& dest);
+bool leverMovesExactly (const nb::Project& P, int lever, const juce::String& dest);
+juce::String leverLine (const nb::Project& P, int lever);
+juce::String leverValueText (float v);
+bool leverOnlyDest (const juce::String& dest);
+juce::String leverTargetText (const juce::String& dest);      // one thing a lever moves, in words: "Tone, on every lane"      // a lane of a Drums layer after the first: only the levers reach it      // "MIDDLE", "+60 %", "-40 %": where a lever sits
 juce::String fxShort (const nb::CellFx& fx);
 juce::String fxFamily (const nb::CellFx& fx);
 nb::CellFx fxFromIndex (int i);   // 0..23 library, 24 Friction Stretch, 25 Bounce Delay
@@ -90,6 +96,8 @@ struct Ctx
     // ---- the Drums layer the Drums room shows (step 4): 0 the first (Ableton's lanes), 1..3 the ones after it.
     // Everything the room and the inspector do to "the lanes" and "the pattern" goes through here.
     int drums = 0;
+    int litLever = -1;      // the lever being touched: its targets light up and the status line says what it moves
+    int modLever = -1;      // a lever picked in the Mod room's list: its rows show what it moves, with how far
     int sampler = 0;         // the Sampler layer last opened: a sample dropped on the keys goes to it
     bool firstDrums() const { return drums <= 0 || drums > (int) proc.project.drums.size(); }
     nb::DrumsCopy* copy() { return firstDrums() ? nullptr : &proc.project.drums[(size_t) drums - 1]; }

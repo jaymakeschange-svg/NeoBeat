@@ -434,6 +434,36 @@ inline void readLaneTones (const juce::XmlElement& ls, std::array<nb::LaneTone, 
 }
 inline void readLanes (const juce::XmlElement& ls, nb::Project& P) { readLaneTones (ls, P.lanes); }
 
+// The levers (step 5): each one's name and what it moves. A project saved before step 5 has none and keeps the
+// default eight. Their positions are Ableton's parameters, saved with the rest of them.
+inline void writeLevers (juce::XmlElement& root, const nb::Project& P)
+{
+    auto* ls = root.createNewChildElement ("LEVERS");
+    for (int l = 0; l < nb::kLevers; ++l)
+    {
+        auto* e = ls->createNewChildElement ("LEVER");
+        e->setAttribute ("index", l); e->setAttribute ("name", juce::String (P.levers[(size_t) l].name));
+        for (const auto& t : P.levers[(size_t) l].targets)
+        {
+            auto* te = e->createNewChildElement ("TARGET");
+            te->setAttribute ("dest", juce::String (t.dest)); te->setAttribute ("depth", (double) t.depth);
+        }
+    }
+}
+inline void readLevers (const juce::XmlElement& ls, nb::Project& P)
+{
+    for (auto* e : ls.getChildWithTagNameIterator ("LEVER"))
+    {
+        const int l = e->getIntAttribute ("index", -1);
+        if (l < 0 || l >= nb::kLevers) continue;
+        auto& lv = P.levers[(size_t) l];
+        lv.name = e->getStringAttribute ("name", "Lever " + juce::String (l + 1)).toStdString();
+        lv.targets.clear();
+        for (auto* te : e->getChildWithTagNameIterator ("TARGET"))
+            lv.targets.push_back ({ te->getStringAttribute ("dest").toStdString(), juce::jlimit (-1.0f, 1.0f, (float) te->getDoubleAttribute ("depth", 0.5)) });
+    }
+}
+
 // The Drums layers after the first and how many Sampler layers there are (step 4). Their scenes are written by
 // the processor beside this (they live in its pattern stores), under each DRUMS element as SCENE children.
 inline void writeDrumsLayers (juce::XmlElement& root, const nb::Project& P)
@@ -540,6 +570,7 @@ inline std::unique_ptr<juce::XmlElement> toXml (const nb::Project& P)
     writeLanes (*root, P);
     writeLayerMix (*root, P);
     writeDrumsLayers (*root, P);
+    writeLevers (*root, P);
     return root;
 }
 
@@ -592,6 +623,7 @@ inline void readInto (const juce::XmlElement& root, nb::Project& P)
     if (auto* ls = root.getChildByName ("LANES")) readLanes (*ls, P);
     if (auto* lm = root.getChildByName ("LAYERMIX")) readLayerMix (*lm, P);
     if (auto* ds = root.getChildByName ("DRUMSLAYERS")) readDrumsLayers (*ds, P);
+    if (auto* lv = root.getChildByName ("LEVERS")) readLevers (*lv, P);
 }
 inline void fromXml (const juce::XmlElement& root, nb::Project& P)
 {

@@ -249,6 +249,8 @@ private:
         int untilHit = 0, overdue = 0; int64_t fed = 0, outPos = 0;
         // output
         float gain = 1.0f, basePan = 0.0f, gL = 1.0f, gR = 1.0f;
+        float toL = 1.0f, toR = 1.0f, dGL = 0.0f, dGR = 0.0f;      // level and pan glide between updates (step 5)
+        int rampLeft = 0;
         int pad = -1, choke = 0, tick = 0, layer = kLayerDrums;
         float fadeGain = 1.0f, fadeStep = 0.0f;
         VoiceMod mod; AlgoState algo; bool algoOn = false;
@@ -276,14 +278,17 @@ private:
         u.algoOn = false;
         if (rq.algo != nullptr && rq.algo->type > 0) { u.algo.start (*rq.algo, sr, rq.pitchHz, rq.algoOffset); u.algoOn = u.algo.on(); }
         u.mod.update (0, sr);
-        applyMod (u);
+        applyMod (u, true);
     }
-    static void applyMod (Unit& u) noexcept
+    // as a sample player does: level and pan glide to each new value over the 32 samples until the next
+    static void applyMod (Unit& u, bool jump) noexcept
     {
         const float pan = std::max (-1.0f, std::min (1.0f, u.basePan + (u.mod.active() ? u.mod.pan : 0.0f)));
         const float g = u.gain * (u.mod.active() ? u.mod.levelMul : 1.0f);
-        u.gL = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
-        u.gR = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
+        u.toL = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
+        u.toR = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
+        if (jump) { u.gL = u.toL; u.gR = u.toR; u.rampLeft = 0; }
+        else { u.dGL = (u.toL - u.gL) / 32.0f; u.dGR = (u.toR - u.gR) / 32.0f; u.rampLeft = 32; }
     }
     void fade (Unit& u, float seconds) noexcept
     {
@@ -431,7 +436,8 @@ private:
         const bool scaled = layers != nullptr && ! layers->unity (u.layer);
         for (int i = 0; i < m; ++i)
         {
-            if (u.tick-- <= 0) { u.tick = 31; if (u.mod.active()) { u.mod.update (32, sr); applyMod (u); } }
+            if (u.tick-- <= 0) { u.tick = 31; if (u.mod.active()) { u.mod.update (32, sr); applyMod (u, false); } }
+            if (u.rampLeft > 0) { if (--u.rampLeft == 0) { u.gL = u.toL; u.gR = u.toR; } else { u.gL += u.dGL; u.gR += u.dGR; } }
             float l = x[i], r = y[i];
             if (u.algoOn) u.algo.process (l, r);
             if (u.fadeStep > 0.0f)

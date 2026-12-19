@@ -83,7 +83,11 @@ public:
                  juce::String (ctx.proc.displayBpm.load(), 1) + " BPM | SWING " + juce::String (juce::roundToInt (ctx.proc.apvts.getRawParameterValue ("swing")->load() * 100)) + "% | " + m);
         auto& r = ctx.proc.renderer();
         const int fx = ctx.proc.workstation().activeUnits();
-        if (ctx.proc.exporting()) status.set ("EXPORTING", juce::String (juce::roundToInt (ctx.proc.exportProgress() * 100.0f)) + " %");
+        if (ctx.litLever >= 0)      // a lever being touched: what it moves (step 5)
+            status.set ("LEVER " + juce::String (ctx.litLever + 1) + " | " + juce::String (ctx.P().levers[(size_t) ctx.litLever].name).toUpperCase()
+                            + " | " + leverValueText (ctx.proc.getParam ("lever" + juce::String (ctx.litLever + 1))),
+                        leverLine (ctx.P(), ctx.litLever).toUpperCase());
+        else if (ctx.proc.exporting()) status.set ("EXPORTING", juce::String (juce::roundToInt (ctx.proc.exportProgress() * 100.0f)) + " %");
         else if (r.busy()) status.set ("PREPARING " + juce::String (r.jobsDone()) + "/" + juce::String (r.jobsTotal()), juce::String (r.currentJob()).toUpperCase());
         else status.set ("LIVE", "VOICES " + juce::String (ctx.proc.workstation().kit().activeVoices() + ctx.proc.workstation().activePlayers()) + " | FX " + juce::String (fx));
         master.syncFromParam();
@@ -237,6 +241,11 @@ public:
         return { 14 + (i % cols) * (w + 8), 110 + (i / cols) * 128, w, 120 };
     }
     juce::Rectangle<int> editorArea() const { return strip() ? juce::Rectangle<int> { 1032, 6, 286, getHeight() - 12 } : juce::Rectangle<int> { 14, 382, std::min (520, getWidth() - 140), 130 }; }
+    // Under the editor (step 5): where the selected source goes, each with its depth, and the eight levers.
+    juce::Rectangle<int> routesArea() const { const int top = editorArea().getBottom() + 16; return { 14, top, (getWidth() - 28) / 2 - 10, getHeight() - top - 10 }; }
+    juce::Rectangle<int> leversArea() const { const auto r = routesArea(); return { r.getRight() + 20, r.getY(), getWidth() - 14 - r.getRight() - 20, r.getHeight() }; }
+    static constexpr int kRowH = 26;
+    int rowsThatFit() const { return std::max (0, (routesArea().getHeight() - 18) / kRowH); }
 
     void refresh() override
     {
@@ -257,8 +266,56 @@ public:
         if (isRand) { rate.setRange (0.0625f, 4.0f, true); rate.setValue (ctx.P().mod.randBeats); scope.setSelected ((int) ctx.P().mod.randScope); }
         if (isEnv) { envA.setValue (ctx.P().mod.envA); envD.setValue (ctx.P().mod.envD); }
         listAll.setToggleState (ctx.listOpen, juce::dontSendNotification);
+        buildRows();
         resized();
         repaint();
+    }
+
+    // One row per route from the selected source: its depth to drag and X to take it off. Rebuilt on refresh,
+    // never while a depth is being dragged (dragging calls changed (false), which refreshes nothing).
+    void buildRows()
+    {
+        depthS.clear(); removeP.clear(); rowRoute.clear();
+        if (strip()) return;
+        if (ctx.modLever >= 0)
+        {   // a lever picked in the list beside: what it moves, each with how far at the top
+            const auto& ts = ctx.P().levers[(size_t) ctx.modLever].targets;
+            const auto col = C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + ctx.modLever));
+            for (size_t i = 0; i < ts.size(); ++i)
+            {
+                rowRoute.push_back (i);
+                auto* sl = depthS.add (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::NoTextBox));
+                sl->setRange (-100.0, 100.0, 1.0); sl->setValue (ts[i].depth * 100.0, juce::dontSendNotification);
+                sl->setDoubleClickReturnValue (true, 50.0);
+                sl->setColour (juce::Slider::trackColourId, col);
+                sl->setTooltip ("How far the lever moves it at the top (as far the other way at the bottom). Left of the middle turns it around. Double-click for 50 %.");
+                const int l = ctx.modLever;
+                sl->onValueChange = [this, l, i, sl] { auto& t = ctx.P().levers[(size_t) l].targets; if (i < t.size()) { t[i].depth = (float) sl->getValue() / 100.0f; ctx.changed (false); repaint(); } };
+                addAndMakeVisible (sl);
+                auto* x = removeP.add (new Pill ("X"));
+                x->setTooltip ("Take it off this lever");
+                x->onClick = [this, l, i] { auto& t = ctx.P().levers[(size_t) l].targets; if (i < t.size()) { t.erase (t.begin() + (long) i); ctx.changed(); } };
+                addAndMakeVisible (x);
+            }
+            return;
+        }
+        const auto& rs = ctx.P().mod.routes;
+        for (size_t i = 0; i < rs.size(); ++i)
+        {
+            if (rs[i].src != ctx.dockSrc) continue;
+            rowRoute.push_back (i);
+            auto* sl = depthS.add (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::NoTextBox));
+            sl->setRange (-100.0, 100.0, 1.0); sl->setValue (rs[i].depth * 100.0, juce::dontSendNotification);
+            sl->setDoubleClickReturnValue (true, 0.0);
+            sl->setColour (juce::Slider::trackColourId, C::mod (rs[i].src));
+            sl->setTooltip ("How far the source moves it. Left of the middle moves it the other way. Double-click for none.");
+            sl->onValueChange = [this, i, sl] { auto& r2 = ctx.P().mod.routes; if (i < r2.size()) { r2[i].depth = (float) sl->getValue() / 100.0f; ctx.changed (false); repaint(); } };
+            addAndMakeVisible (sl);
+            auto* x = removeP.add (new Pill ("X"));
+            x->setTooltip ("Take this source off that knob");
+            x->onClick = [this, i] { auto& r2 = ctx.P().mod.routes; if (i < r2.size()) { r2.erase (r2.begin() + (long) i); ctx.changed(); } };
+            addAndMakeVisible (x);
+        }
     }
 
     void resized() override
@@ -273,6 +330,15 @@ public:
         envA.setBounds (e.withWidth (76).withTrimmedTop (-28));
         envD.setBounds (e.withWidth (76).withX (e.getX() + 80).withTrimmedTop (-28));
         listAll.setBounds (strip() ? juce::Rectangle<int> (getWidth() - 84, getHeight() / 2 - 16, 74, 32) : juce::Rectangle<int> (getWidth() - 110, 382, 96, 32));
+        const auto ra = routesArea();
+        for (int i = 0; i < depthS.size(); ++i)
+        {
+            const int y = ra.getY() + 18 + i * kRowH;
+            const bool fits = i < rowsThatFit();
+            depthS[i]->setBounds (ra.getRight() - 150, y + 2, 112, kRowH - 4);
+            removeP[i]->setBounds (ra.getRight() - 32, y + 2, 30, kRowH - 4);
+            depthS[i]->setVisible (fits); removeP[i]->setVisible (fits);
+        }
     }
 
     void paint (juce::Graphics& g) override
@@ -284,11 +350,11 @@ public:
         else g.drawFittedText ("Drag a source onto a knob in the inspector to move it. Click a source to set it up below; right-click a knob to take a source off it. "
                                "LIST ALL shows every route.", juce::Rectangle<int> (14, 34, getWidth() - 28, 60), juce::Justification::topLeft, 3);
         auto& m = ctx.P().mod;
-        for (int i = 0; i < (int) nb::ModSrc::Count; ++i)
+        for (int i = 0; i < nb::kDockSources; ++i)
         {
             const auto s = (nb::ModSrc) i;
             auto r = tileRect (i).toFloat();
-            const bool sel = s == ctx.dockSrc;
+            const bool sel = s == ctx.dockSrc && ctx.modLever < 0;      // a lever picked below is what the rows show
             paintPearl (g, r, 12.0f, sel);
             if (sel) { g.setColour (C::mod (s)); g.drawRoundedRectangle (r.expanded (1.0f), 13.0f, 2.0f); }
             g.setColour (C::mod (s)); g.fillEllipse (r.getX() + 8, r.getY() + 9, 8, 8);
@@ -365,12 +431,70 @@ public:
             g.setColour (C::dim()); g.setFont (font (11.0f));
             g.drawFittedText ("Restarts on every hit.", editorArea().withTrimmedLeft (166).reduced (6), juce::Justification::centredLeft, 3);
         }
+        if (! strip()) paintRows (g);
     }
 
+    void paintRows (juce::Graphics& g)
+    {
+        const auto ra = routesArea();
+        const auto& rs = ctx.P().mod.routes;
+        const bool lever = ctx.modLever >= 0;
+        const auto& lv = ctx.P().levers[(size_t) std::max (0, ctx.modLever)];
+        paintLabel (g, lever ? "WHERE LEVER " + juce::String (ctx.modLever + 1) + " | " + juce::String (lv.name).toUpperCase() + " GOES | AT THE TOP"
+                             : "WHERE " + juce::String (nb::modSrcName (ctx.dockSrc)).toUpperCase() + " GOES | DEPTH", ra.withHeight (12), juce::Justification::centredLeft, 7.5f);
+        if (rowRoute.empty())
+        {
+            g.setColour (C::dim()); g.setFont (font (11.0f));
+            g.drawFittedText (lever ? "Nothing on it yet. Right-click a knob and choose Put on a lever." : "Nothing yet. Drag its tile onto a knob in the inspector.",
+                              ra.withTrimmedTop (18).withHeight (36), juce::Justification::topLeft, 2);
+        }
+        const int shown = std::min ((int) rowRoute.size(), rowsThatFit());
+        for (int i = 0; i < shown; ++i)
+        {
+            const size_t k = rowRoute[(size_t) i];
+            const auto col = lever ? C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + ctx.modLever)) : C::mod (rs[k].src);
+            const juce::String what = lever ? leverTargetText (lv.targets[k].dest) : destLabel (rs[k].dest);
+            const float depth = lever ? lv.targets[k].depth : rs[k].depth;
+            const int y = ra.getY() + 18 + i * kRowH;
+            g.setColour (col); g.fillEllipse ((float) ra.getX() + 2.0f, (float) y + 9.0f, 7.0f, 7.0f);
+            g.setColour (C::text()); g.setFont (font (11.5f));
+            g.drawFittedText (what, ra.getX() + 14, y, ra.getWidth() - 214, kRowH, juce::Justification::centredLeft, 1, 0.8f);
+            g.setColour (C::dim()); g.setFont (font (10.5f));
+            const int q = juce::roundToInt (depth * 100.0f);
+            g.drawText ((q > 0 ? "+" : "") + juce::String (q) + " %", ra.getRight() - 200, y, 46, kRowH, juce::Justification::centredRight);
+        }
+        if ((int) rowRoute.size() > shown)
+        {
+            g.setColour (C::dim()); g.setFont (font (10.5f));
+            g.drawText (juce::String ((int) rowRoute.size() - shown) + " more in LIST ALL", ra.getX() + 14, ra.getY() + 18 + shown * kRowH, 200, 14, juce::Justification::centredLeft);
+        }
+        // the levers, read-only here: they are played on the keys strip and set up by right-clicking a knob
+        const auto la = leversArea();
+        paintLabel (g, "THE LEVERS | LEFT OF THE KEYS | CLICK ONE TO SET IT UP", la.withHeight (12), juce::Justification::centredLeft, 7.5f);
+        const int lh = leverRowH();
+        for (int l = 0; l < nb::kLevers; ++l)
+        {
+            const int y = la.getY() + 18 + l * lh;
+            if (y + lh > la.getBottom() + 2) break;
+            if (l == ctx.modLever) { g.setColour (C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + l)).withAlpha (0.18f)); g.fillRoundedRectangle (la.getX() - 4.0f, (float) y, la.getWidth() + 4.0f, (float) lh, 4.0f); }
+            g.setColour (C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + l))); g.fillEllipse ((float) la.getX() + 2.0f, (float) y + lh * 0.5f - 3.5f, 7.0f, 7.0f);
+            g.setColour (C::text()); g.setFont (font (10.5f, true));
+            g.drawText (juce::String (l + 1) + " " + juce::String (ctx.P().levers[(size_t) l].name).toUpperCase(), la.getX() + 14, y, 86, lh, juce::Justification::centredLeft, true);
+            g.setColour (C::dim()); g.setFont (font (10.5f));
+            g.drawFittedText (leverLine (ctx.P(), l), la.getX() + 102, y, la.getWidth() - 102, lh, juce::Justification::centredLeft, 1, 0.75f);
+        }
+    }
+
+    int leverRowH() const { return std::max (13, std::min (18, (leversArea().getHeight() - 18) / nb::kLevers)); }
     void mouseDown (const juce::MouseEvent& e) override
     {
-        for (int i = 0; i < (int) nb::ModSrc::Count; ++i)
-            if (tileRect (i).contains (e.getPosition())) { ctx.dockSrc = (nb::ModSrc) i; dragTile = i; refresh(); return; }
+        for (int i = 0; i < nb::kDockSources; ++i)
+            if (tileRect (i).contains (e.getPosition())) { ctx.dockSrc = (nb::ModSrc) i; ctx.modLever = -1; dragTile = i; refresh(); return; }
+        if (! strip() && leversArea().contains (e.getPosition()))
+        {
+            const int l = (e.y - leversArea().getY() - 18) / leverRowH();
+            if (l >= 0 && l < nb::kLevers) { ctx.modLever = ctx.modLever == l ? -1 : l; refresh(); return; }
+        }
         dragTile = -1;
         drawTable (e);
         dragXY (e);
@@ -419,6 +543,9 @@ private:
     Segmented scope;
     juce::Rectangle<int> tableRect, xyRect;
     int dragTile = -1;
+    juce::OwnedArray<juce::Slider> depthS;
+    juce::OwnedArray<Pill> removeP;
+    std::vector<size_t> rowRoute;      // which route (or lever target) each row shows
 };
 
 // ================================================================== route list (LIST ALL)

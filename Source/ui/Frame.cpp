@@ -352,11 +352,175 @@ private:
 // ================================================================== the keyboard strip (bottom)
 // What every key plays, in the colour of the layer it plays: the Drums lanes on their keys, the Sampler's samples,
 // the Layermax patterns and the One Shot cells the key map puts on keys. Press a key to hear it. It folds away.
-class KeyStrip final : public juce::Component, public Part
+// ================================================================== the levers (step 5)
+// Eight levers at the strip's left end, where the wheels sit on a keyboard. Each is Ableton's Lever n; the
+// middle moves nothing, up adds to what the lever is on, down takes away. Touching one lights everything it
+// moves, in its colour, and the status line says what that is. Double-click a name to rename it.
+class LeverBank final : public juce::Component
 {
 public:
-    explicit KeyStrip (Ctx& c) : ctx (c)
+    explicit LeverBank (Ctx& c) : ctx (c)
     {
+        for (int l = 0; l < nb::kLevers; ++l)
+            if (auto* prm = ctx.proc.apvts.getParameter ("lever" + juce::String (l + 1)))
+            {
+                att[(size_t) l] = std::make_unique<juce::ParameterAttachment> (*prm, [this, l] (float v) { value[(size_t) l] = v; repaint(); }, nullptr);
+                att[(size_t) l]->sendInitialUpdate();
+            }
+    }
+    static constexpr int kW = 36;
+    void paint (juce::Graphics& g) override
+    {
+        paintLabel (g, "LEVERS", { 2, 0, 80, 12 }, juce::Justification::centredLeft, 8.0f);
+        for (int l = 0; l < nb::kLevers; ++l)
+        {
+            const auto col = colour (l);
+            const auto tr = track (l).toFloat();
+            g.setColour (juce::Colour (0x26000000)); g.fillRoundedRectangle (tr, 4.0f);
+            const float mid = tr.getCentreY(), y = yOf (l, value[(size_t) l]);
+            // filled from the middle to the lever: what it adds or takes away
+            g.setColour (col.withAlpha (ctx.litLever == l ? 0.95f : 0.7f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (tr.getX() + 3.0f, std::min (mid, y), tr.getWidth() - 6.0f, std::abs (y - mid) + 1.0f), 2.0f);
+            g.setColour (juce::Colour (0x50000000)); g.drawHorizontalLine ((int) mid, tr.getX() + 1.0f, tr.getRight() - 1.0f);
+            const auto knob = juce::Rectangle<float> (tr.getX() - 2.0f, y - 5.0f, tr.getWidth() + 4.0f, 10.0f);
+            paintPearl (g, knob, 4.0f, ctx.litLever == l);
+            g.setColour (col); g.fillRect (knob.reduced (4.0f, 4.0f));
+            // its name under it, and its value above while it is touched
+            // its name under it; its value is in the status line while it is touched
+            g.setColour (ctx.litLever == l ? C::text() : C::dim()); g.setFont (caps (8.5f));
+            g.drawFittedText (juce::String (ctx.P().levers[(size_t) l].name).toUpperCase(), nameArea (l), juce::Justification::centred, 1, 0.8f);
+        }
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int l = leverAt (e.getPosition());
+        if (l < 0) return;
+        if (e.mods.isPopupMenu()) { menu (l); return; }
+        if (nameArea (l).contains (e.getPosition())) return;      // a name: double-click renames
+        // Touching a lever only lights what it moves; it changes when it is dragged, by how far, not to where the
+        // pointer landed, so the short throw still gives fine control (shift for finer still).
+        dragging = l; dragFrom = value[(size_t) l]; moved = false;
+        light (l);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging < 0 || ! att[(size_t) dragging]) return;
+        if (! moved) { if (e.getDistanceFromDragStartY() == 0) return; moved = true; att[(size_t) dragging]->beginGesture(); }
+        const float v = juce::jlimit (0.0f, 1.0f, dragFrom - (float) e.getDistanceFromDragStartY() / (e.mods.isShiftDown() ? 600.0f : 150.0f));
+        att[(size_t) dragging]->setValueAsPartOfGesture (v);
+        if (auto* top = getTopLevelComponent()) top->repaint();     // the status line shows the new value
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dragging >= 0 && moved && att[(size_t) dragging]) att[(size_t) dragging]->endGesture();
+        dragging = -1; moved = false;
+        light (-1);
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const int l = leverAt (e.getPosition());
+        if (l < 0) return;
+        if (nameArea (l).contains (e.getPosition())) { rename (l); return; }
+        if (att[(size_t) l]) att[(size_t) l]->setValueAsCompleteGesture (0.5f);     // back to the middle: moves nothing
+    }
+    void refresh() { repaint(); }
+
+private:
+    juce::Colour colour (int l) const { return C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + l)); }
+    juce::Rectangle<int> column (int l) const { return { l * kW, 14, kW, getHeight() - 14 }; }
+    juce::Rectangle<int> track (int l) const { const auto c = column (l); return { c.getCentreX() - 7, c.getY() + 4, 14, c.getHeight() - 30 }; }
+    juce::Rectangle<int> nameArea (int l) const { const auto c = column (l); return { c.getX() + 1, c.getBottom() - 22, c.getWidth() - 2, 20 }; }
+    float yOf (int l, float v) const { const auto t = track (l).toFloat().reduced (0.0f, 5.0f); return t.getBottom() - v * t.getHeight(); }
+    int leverAt (juce::Point<int> p) const { for (int l = 0; l < nb::kLevers; ++l) if (column (l).contains (p)) return l; return -1; }
+    void light (int l)
+    {
+        ctx.litLever = l;
+        if (auto* top = getTopLevelComponent()) top->repaint();     // the knobs it moves light up, or go back
+        repaint();
+    }
+    // Renamed in place, in a small text box over the lever's name: a separate window would be the only desktop
+    // window the strip opens (and the host test's display cannot take one).
+    void rename (int l)
+    {
+        finishRename (false);
+        renaming = l;
+        nameEd = std::make_unique<juce::TextEditor>();
+        nameEd->setFont (font (11.0f));
+        nameEd->setJustification (juce::Justification::centred);
+        nameEd->setInputRestrictions (14);
+        nameEd->setText (ctx.P().levers[(size_t) l].name, false);
+        const auto c = column (l);
+        nameEd->setBounds (juce::jlimit (0, std::max (0, getWidth() - 96), c.getCentreX() - 48), c.getBottom() - 24, 96, 22);
+        juce::Component::SafePointer<LeverBank> safe (this);
+        auto later = [safe] (bool keep) { juce::MessageManager::callAsync ([safe, keep] { if (safe != nullptr) safe->finishRename (keep); }); };
+        nameEd->onReturnKey = [later] { later (true); };
+        nameEd->onEscapeKey = [later] { later (false); };
+        nameEd->onFocusLost = [later] { later (true); };
+        addAndMakeVisible (*nameEd);
+        nameEd->grabKeyboardFocus();
+        nameEd->selectAll();
+    }
+    void finishRename (bool keep)
+    {
+        if (nameEd == nullptr) return;
+        const int l = renaming;
+        const auto name = nameEd->getText().trim();
+        auto ed = std::move (nameEd);       // gone from the strip before anything below repaints it
+        renaming = -1;
+        if (keep && l >= 0 && name.isNotEmpty() && name.toStdString() != ctx.P().levers[(size_t) l].name)
+        {
+            ctx.P().levers[(size_t) l].name = name.toStdString();
+            ctx.changed(); ctx.commit();
+        }
+        repaint();
+    }
+    void menu (int l)
+    {
+        juce::PopupMenu m;
+        const auto& lv = ctx.P().levers[(size_t) l];
+        m.addSectionHeader ("LEVER " + juce::String (l + 1) + " | " + juce::String (lv.name).toUpperCase());
+        m.addItem (1, "Back to the middle (moves nothing)");
+        m.addItem (2, "Rename");
+        m.addSeparator();
+        if (lv.targets.empty()) m.addItem (-1, "Nothing on it yet: right-click a knob and choose Put on a lever", false);
+        for (size_t i = 0; i < lv.targets.size(); ++i)
+            m.addItem (100 + (int) i, "Take off: " + leverTargetText (lv.targets[i].dest) + " (" + juce::String (juce::roundToInt (lv.targets[i].depth * 100.0f)) + " % at the top)");
+        m.addSeparator();
+        m.addItem (3, "Back to how a new preset starts", true);
+        juce::Component::SafePointer<LeverBank> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options(), [safe, l] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            auto& c = safe->ctx;
+            if (r == 1 && safe->att[(size_t) l]) safe->att[(size_t) l]->setValueAsCompleteGesture (0.5f);
+            if (r == 2) safe->rename (l);
+            if (r == 3) { c.P().levers[(size_t) l] = nb::defaultLevers()[(size_t) l]; c.changed(); c.commit(); }
+            if (r >= 100)
+            {
+                auto& t = c.P().levers[(size_t) l].targets;
+                if (r - 100 < (int) t.size()) { t.erase (t.begin() + (r - 100)); c.changed(); c.commit(); }
+            }
+            safe->repaint();
+        });
+    }
+
+    Ctx& ctx;
+    std::array<std::unique_ptr<juce::ParameterAttachment>, nb::kLevers> att;
+    std::array<float, nb::kLevers> value {};
+    int dragging = -1;
+    float dragFrom = 0.5f;
+    bool moved = false;
+    std::unique_ptr<juce::TextEditor> nameEd;
+    int renaming = -1;
+};
+
+class KeyStrip final : public juce::Component, public Part, public juce::SettableTooltipClient
+{
+public:
+    explicit KeyStrip (Ctx& c) : ctx (c), levers (c)
+    {
+        addAndMakeVisible (levers);
+        setTooltip ("Each key in the colour of the layer it plays. Press one to hear it; lower on the key plays it harder.");
         addAndMakeVisible (fold);
         fold.onClick = [this] { ctx.stripFolded = ! ctx.stripFolded; if (ctx.refreshAll) ctx.refreshAll(); };
         fold.setTooltip ("Fold the keyboard strip away, for a taller room, or bring it back");
@@ -375,31 +539,24 @@ public:
             const auto& m = P.layerMix[(size_t) layer];
             for (int n = std::max ({ 0, z.loKey, m.keyLo }); n <= std::min ({ 127, z.hiKey, m.keyHi }); ++n) if (owner[(size_t) n] < 0) owner[(size_t) n] = layer;
         }
+        levers.refresh();
+        levers.setVisible (! ctx.stripFolded);
         repaint();
     }
     void tick() override
     {
         // a key the strip holds shows as pressed; nothing else to animate
     }
-    void resized() override { fold.setBounds (getWidth() - 96, 8, 84, 24); }
+    void resized() override
+    {
+        fold.setBounds (getWidth() - 96, 8, 84, 24);
+        levers.setBounds (12, 6, LeverBank::kW * nb::kLevers, getHeight() - 10);
+    }
 
     void paint (juce::Graphics& g) override
     {
         paintPlate (g, getLocalBounds().toFloat());
-        paintLabel (g, "KEYS", { 14, 10, 80, 12 }, juce::Justification::centredLeft, 8.0f);
-        if (ctx.stripFolded) return;
-        g.setColour (C::dim()); g.setFont (font (10.0f));
-        const auto layers = shownLayers (ctx.P());
-        const int rows = ((int) layers.size() + 1) / 2, legendTop = getHeight() - 10 - rows * 12;
-        g.drawFittedText ("Each key in the colour of the layer it plays. Press one to hear it.", juce::Rectangle<int> (14, 26, 130, legendTop - 30), juce::Justification::topLeft, 4);
-        for (int i = 0; i < (int) layers.size(); ++i)      // the colours, named
-        {
-            const int k = layers[(size_t) i];
-            const int x = 14 + (i % 2) * 68, y = legendTop + (i / 2) * 12;
-            g.setColour (layerColour (k)); g.fillEllipse ((float) x, (float) y + 2.0f, 7.0f, 7.0f);
-            g.setColour (C::dim()); g.setFont (font (9.5f));
-            g.drawText (nb::layerName (k), x + 10, y - 1, 58, 12, juce::Justification::centredLeft, true);
-        }
+        if (ctx.stripFolded) { paintLabel (g, "KEYS AND LEVERS", { 14, 10, 160, 12 }, juce::Justification::centredLeft, 8.0f); return; }
         const auto area = keysArea();
         // white keys
         for (int n = kLow; n <= kHigh; ++n)
@@ -426,7 +583,9 @@ public:
 
 private:
     static bool isBlack (int n) { const int k = n % 12; return k == 1 || k == 3 || k == 6 || k == 8 || k == 10; }
-    juce::Rectangle<int> keysArea() const { return { 160, 10, getWidth() - 160 - 110, getHeight() - 20 }; }
+    // the keys start after the levers (step 5 put them where the colour legend was: the cards show the colours)
+    static constexpr int kKeysX = 12 + LeverBank::kW * nb::kLevers + 14;
+    juce::Rectangle<int> keysArea() const { return { kKeysX, 10, getWidth() - kKeysX - 110, getHeight() - 20 }; }
     int whiteIndex (int n) const { int w = 0; for (int m = kLow; m < n; ++m) if (! isBlack (m)) ++w; return w; }
     int whiteCount() const { int w = 0; for (int m = kLow; m <= kHigh; ++m) if (! isBlack (m)) ++w; return w; }
     juce::Rectangle<int> keyRect (int n, juce::Rectangle<int> a) const
@@ -456,6 +615,7 @@ private:
     void release() { if (held >= 0) ctx.proc.auditionNoteOff (held); held = -1; repaint(); }
 
     Ctx& ctx;
+    LeverBank levers;
     Pill fold { "FOLD" };
     std::array<int, 128> owner {};
     int held = -1;

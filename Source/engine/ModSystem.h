@@ -17,13 +17,14 @@ namespace nb
 {
 enum class Dest : uint8_t
 {
-    PadTune, PadDecay, PadTone, PadDrive, PadHollow, PadEvolve, PadPan, PadLevel,
-    CellMain, FsParam, BdParam, SeqLevel, SeqPan, SeqPitch, GridLevel, GridPan, GridPitch, Master, Count
+    PadTune, PadDecay, PadTone, PadDrive, PadHollow, PadEvolve, PadPan, PadLevel, PadSpace,
+    CellMain, FsParam, BdParam, SeqLevel, SeqPan, SeqPitch, GridLevel, GridPan, GridPitch, Master,
+    Swing, Jack, Count
 };
 
 inline const std::vector<std::string>& padMacroNames()
 {
-    static const std::vector<std::string> n { "tune", "decay", "tone", "drive", "hollow", "evolve", "pan", "level" };
+    static const std::vector<std::string> n { "tune", "decay", "tone", "drive", "hollow", "evolve", "pan", "level", "space" };
     return n;
 }
 inline const std::vector<std::string>& fsModParams()
@@ -46,6 +47,17 @@ struct ResolvedRoute
     float depth = 0.0f;
 };
 
+// "drums<N>/..." names a lane of Drums layer N (2 to 4): the copy index N - 2, else -1
+inline int copyOfDest (const std::string& d)
+{
+    if (d.rfind ("drums", 0) != 0) return -1;
+    const auto slash = d.find ('/');
+    if (slash == std::string::npos || slash <= 5) return -1;
+    int n = 0;
+    for (size_t i = 5; i < slash; ++i) { if (d[i] < '0' || d[i] > '9') return -1; n = n * 10 + (d[i] - '0'); }
+    return n >= 2 ? n - 2 : -1;
+}
+
 inline bool parseDest (const std::string& s, Dest& dest, int& target, int& param)
 {
     auto split = [] (const std::string& x)
@@ -59,6 +71,8 @@ inline bool parseDest (const std::string& s, Dest& dest, int& target, int& param
     if (p.empty()) return false;
     auto num = [] (const std::string& x, int& out) { if (x == "*") { out = -1; return true; } char* e = nullptr; const long v = std::strtol (x.c_str(), &e, 10); if (e == x.c_str()) return false; out = (int) v; return true; };
     if (p[0] == "master") { dest = Dest::Master; return true; }
+    if (p[0] == "swing") { dest = Dest::Swing; return true; }      // the sequencer's swing (step 5's Swing lever)
+    if (p[0] == "jack") { dest = Dest::Jack; return true; }        // IDM Jack's density (step 5's Jack lever)
     if (p.size() < 2) return false;
     if (p[0] == "seq" || p[0] == "grid")
     {
@@ -87,7 +101,13 @@ inline bool parseDest (const std::string& s, Dest& dest, int& target, int& param
     return false;
 }
 
-inline bool isBipolar (ModSrc s) { return s == ModSrc::Lfo1 || s == ModSrc::Lfo2 || s == ModSrc::Random || s == ModSrc::Key; }
+inline bool isBipolar (ModSrc s) { return s == ModSrc::Lfo1 || s == ModSrc::Lfo2 || s == ModSrc::Random || s == ModSrc::Key || isLever (s); }
+// a lever's value as a source: -1 at the bottom, 0 in the middle, +1 at the top
+inline float leverValue (const ModParams& m, ModSrc s) noexcept
+{
+    const int i = leverOf (s);
+    return i < 0 ? 0.0f : 2.0f * std::max (0.0f, std::min (1.0f, m.levers[(size_t) i])) - 1.0f;
+}
 
 inline float lfoShape (int shape, double phase, const std::array<float, 64>& table) noexcept
 {
@@ -147,7 +167,7 @@ inline float sourceAtHit (ModSrc s, const ModParams& m, const HitContext& h) noe
         case ModSrc::Step: return h.step;
         case ModSrc::XyX: return m.xyX;
         case ModSrc::XyY: return m.xyY;
-        default: return 0.0f;
+        default: return leverValue (m, s);
     }
 }
 
@@ -208,7 +228,7 @@ struct VoiceMod
             case ModSrc::Step: return step;
             case ModSrc::XyX: return m.xyX;
             case ModSrc::XyY: return m.xyY;
-            default: return 0.0f;
+            default: return leverValue (m, s);
         }
     }
 

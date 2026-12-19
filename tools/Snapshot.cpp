@@ -124,6 +124,27 @@ int main (int argc, char** argv)
         { "39_layer_ranges", [&] {
             auto& m = P.layerMix[(size_t) nb::kLayerDrums2]; m.keyLo = 60; m.keyHi = 96; m.channel = 2; proc->projectChanged();
             ctx.drums = 1; ctx.layer = nb::kLayerDrums2; ctx.room = 0; ctx.select ({ ui::Sel::Pad, 4 }, 3); } },
+        // step 5: the levers. Tone pushed up and touched: the knobs it moves light in its colour, the status says what
+        { "40_lever_tone", [&] {
+            proc->setParam ("lever1", 0.8f); proc->setParam ("lever6", 0.3f);
+            ctx.drums = 0; ctx.layer = 0; ctx.room = 0; ctx.litLever = 0; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        { "41_lever_space", [&] { ctx.litLever = 5; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
+        // the Mod room: LFO 1's targets with their depths under its settings, and the levers listed beside them
+        { "42_room_mod_routes", [&] {
+            ctx.litLever = -1;
+            P.mod.routes.push_back ({ nb::ModSrc::Lfo1, "pad/5/decay", -0.35f });
+            P.mod.routes.push_back ({ nb::ModSrc::Lfo1, "pad/*/drive", 0.2f });
+            proc->projectChanged();
+            ctx.layer = -1; ctx.room = 6; ctx.dockSrc = nb::ModSrc::Lfo1; ctx.select ({ ui::Sel::Pad, 2 }, 2); } },
+        // Tone picked in the Mod room's lever list: what it moves, with how far, Drums 2's kick lane put on it too
+        { "43_room_mod_lever", [&] {
+            P.levers[0].targets.push_back ({ "drums2/pad/0/tone", -0.4f });
+            proc->projectChanged();
+            ctx.modLever = 0; ctx.select ({ ui::Sel::Pad, 2 }, 2); } },
+        // Drums 2's lane 1 with Tone touched: the knob a lever was put on lights, and so does every lane's Tone
+        { "44_lever_drums2", [&] {
+            ctx.modLever = -1; ctx.litLever = 0;
+            ctx.drums = 1; ctx.layer = nb::kLayerDrums2; ctx.room = 0; ctx.select ({ ui::Sel::Pad, 0 }, 0); } },
     };
     for (auto& s : shots)
     {

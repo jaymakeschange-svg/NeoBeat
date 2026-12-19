@@ -6,9 +6,11 @@
 #include "../Source/engine/Workstation.h"
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -185,6 +187,26 @@ static Out play (Workstation& w, const RenderInputs& in, double seconds, const s
         // MIDI given for the first block arrives there (offsets within it)
         const bool first = pos == 0 && ! midiFirst.empty();
         w.process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, first ? midiFirst.data() : nullptr, first ? (int) midiFirst.size() : 0, mo, nullptr);
+        ppq += in.bpm / 60.0 * n / SR;
+    }
+    return o;
+}
+// play with the levers where `at` puts them (lever, seconds) -> 0..1, block by block
+static Out playLevers (Workstation& w, const RenderInputs& in, double seconds, std::function<float (int, double)> at)
+{
+    Out o; const int total = (int) (seconds * SR);
+    o.l.assign ((size_t) total, 0.0f); o.r.assign ((size_t) total, 0.0f);
+    std::vector<MidiOut> mo; mo.reserve (256);
+    BlockParams bp; bp.swing = in.swing;
+    double ppq = 0.0;
+    for (int pos = 0; pos < total; pos += BLOCK)
+    {
+        const int n = std::min (BLOCK, total - pos);
+        for (int l = 0; l < kLevers; ++l) bp.levers[(size_t) l] = at (l, pos / SR);
+        Transport tr; tr.bpm = in.bpm; tr.hostPlaying = true; tr.hostPpq = ppq; tr.hostHasPpq = true;
+        mo.clear();
+        for (int p = 0; p < kNumPads; ++p) w.kit().pads[(size_t) p] = in.pads[(size_t) p];
+        w.process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, nullptr, 0, mo, nullptr);
         ppq += in.bpm / 60.0 * n / SR;
     }
     return o;
@@ -762,6 +784,120 @@ int main (int argc, char** argv)
         const Out keyHeld = run (m5, true, 2.0, 1, { { 0, 0, 60, 0.9f, 1 } });
         CHECK (peakOf (keyIdle) < 1.0e-6 && std::fabs (db (rmsOf (keyHeld)) - db (rmsOf (copyAlone))) < 1.0,
                fmt ("in Key mode it waits for a key; holding C3 runs its sequence (%.2f dB, %.2f dB in Host mode)", db (rmsOf (keyHeld)), db (rmsOf (copyAlone))));
+    }
+
+    std::printf ("8. the levers (step 5)\n");
+    {
+        auto w0 = std::make_unique<Workstation>(); w0->prepare (SR, BLOCK);
+        RenderInputs base = baseInputs (*w0, 0);
+        w0.reset();
+        base.project.chain = neutralChain();
+        CHECK (base.project.levers[0].name == "Tone" && base.project.levers[7].name == "Jack" && base.project.levers[5].targets[0].dest == "pad/*/space",
+               "a new preset's eight levers: Tone, Decay, Drive, Hollow, Tune, Space, Swing, Jack, each on every lane");
+        auto run = [&] (const RenderInputs& in, std::function<float (int, double)> at, double secs = 2.0)
+        {
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            return playLevers (*w, in, secs, at);
+        };
+        auto middle = [] (int, double) { return 0.5f; };
+        const Out ref = playFresh (base, 2.0), mid = run (base, middle);
+        CHECK (residualDb (ref, mid) < -200.0, fmt ("every lever in the middle: the sound as it was (%.1f dB)", residualDb (ref, mid)));
+        // Tone up: brighter (more above 4 kHz, against the whole); down: darker
+        auto bright = [] (const Out& o)
+        {
+            double hi = 0.0, all = 0.0, lp = 0.0;
+            for (float x : o.l) { lp += 0.25 * ((double) x - lp); const double h = x - lp; hi += h * h; all += (double) x * x; }
+            return 10.0 * std::log10 (std::max (1.0e-30, hi) / std::max (1.0e-30, all));
+        };
+        const Out up = run (base, [] (int l, double) { return l == 0 ? 1.0f : 0.5f; }), down = run (base, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; });
+        CHECK (bright (up) > bright (mid) + 1.0 && bright (down) < bright (mid) - 1.0,
+               fmt ("Tone up brightens every lane, down darkens it: high share %.1f / %.1f / %.1f dB", bright (down), bright (mid), bright (up)));
+        // Decay up: longer; measured as the level in the second half of each beat
+        auto tailOf = [] (const Out& o)
+        {
+            const int beat = (int) (SR * 60.0 / 120.0);
+            double t = 0.0;
+            for (size_t i = 0; i < o.l.size(); ++i) if ((int) (i % (size_t) beat) > beat / 2) t += (double) o.l[i] * o.l[i];
+            return 10.0 * std::log10 (std::max (1.0e-30, t));
+        };
+        const Out longer = run (base, [] (int l, double) { return l == 1 ? 1.0f : 0.5f; });
+        CHECK (tailOf (longer) > tailOf (mid) + 1.0, fmt ("Decay up: the hits ring longer (late in each beat %+.1f dB)", tailOf (longer) - tailOf (mid)));
+        // Space up adds room to lanes whose Space is off: the room spreads the hits, so the side grows
+        auto sideShare = [] (const Out& o)
+        {
+            double sd = 0.0, all = 0.0;
+            for (size_t i = 0; i < o.l.size(); ++i) { const double m = 0.5 * (o.l[i] + o.r[i]), d = 0.5 * (o.l[i] - o.r[i]); sd += d * d; all += m * m + d * d; }
+            return 10.0 * std::log10 (std::max (1.0e-30, sd) / std::max (1.0e-30, all));
+        };
+        const Out roomy = run (base, [] (int l, double) { return l == 5 ? 1.0f : 0.5f; });
+        CHECK (sideShare (roomy) > sideShare (mid) + 1.0 && tailOf (roomy) > tailOf (mid),
+               fmt ("Space up: room on every lane, Space switched off or not (side %+.1f dB, late in each beat %+.1f dB)", sideShare (roomy) - sideShare (mid), tailOf (roomy) - tailOf (mid)));
+        // a lever moved while playing glides: the voices' tone, drive, pan and level glide over 32 samples
+        const Out swept = run (base, [] (int l, double t) { return l == 2 ? (float) std::fmod (t * 4.0, 1.0) : 0.5f; });
+        double worstJump = 0.0;
+        for (size_t i = 2; i < swept.l.size(); ++i)
+            worstJump = std::max (worstJump, std::fabs ((double) swept.l[i] - 2.0 * swept.l[i - 1] + swept.l[i - 2]));
+        CHECK (peakOf (swept) > 0.01 && std::isfinite (worstJump), fmt ("Drive swept up and down four times a second: plays, finite (second difference at most %.3f)", worstJump));
+        // a lever on lane 1's level flipped between its ends ten times a second, lane 1 holding one long sine: its level
+        // follows, and each change is spread over 32 samples (it jumped in one before step 5). The level is read as the
+        // ratio to the same hit with the lever in the middle, where that is loud enough to read.
+        RenderInputs lv = base;
+        lv.project.levers[0].targets = { { "pad/0/level", 0.5f } };
+        lv.pads[0] = sampleLane (sineSample (440.0, SR, 2.5f));
+        for (auto& sc : lv.scenes) { sc = Pattern(); sc.length = 16; }
+        lv.scenes[0].steps[0][0].vel = 100;
+        const Out flipped = run (lv, [] (int l, double t) { return l == 0 ? ((int) (t * 10.0) % 2 == 0 ? 1.0f : 0.0f) : 0.5f; });
+        const Out lvMid = run (lv, middle);
+        double gLo = 1.0e9, gHi = 0.0, worstStep = 0.0, gPrev = -1.0;
+        const double floorAt = 0.05 * peakOf (lvMid);
+        for (size_t i = 0; i < flipped.l.size(); ++i)
+        {
+            const double g = std::fabs (lvMid.l[i]) >= floorAt ? flipped.l[i] / lvMid.l[i] : -1.0;
+            if (g <= 0.0) { gPrev = -1.0; continue; }
+            gLo = std::min (gLo, g); gHi = std::max (gHi, g);
+            if (gPrev > 0.0) worstStep = std::max (worstStep, std::fabs (std::log (g / gPrev)));
+            gPrev = g;
+        }
+        const double swing = gHi > 0.0 ? std::log (gHi / gLo) : 0.0;
+        // in one jump a step would be the whole swing; a straight glide over 32 samples moves at most about 14% of it
+        // in one sample (its first step from the quiet end, the gain going up in equal steps)
+        CHECK (swing > 1.0 && worstStep < 0.25 * swing,
+               fmt ("a lever on a lane's level flipped ten times a second: the level swings %.1f dB and moves at most %.1f%% of that from one sample to the next",
+                    20.0 * swing / std::log (10.0), 100.0 * worstStep / std::max (swing, 1.0e-9)));
+        // Swing up: the off-beats move later; the sound changes and keeps its hits
+        const Out swung = run (base, [] (int l, double) { return l == 6 ? 1.0f : 0.5f; });
+        CHECK (residualDb (swung, mid) > -40.0 && std::fabs (db (rmsOf (swung)) - db (rmsOf (mid))) < 1.0,
+               fmt ("Swing up moves the off-beats (%.1f dB apart) and keeps the level (%+.2f dB)", residualDb (swung, mid), db (rmsOf (swung)) - db (rmsOf (mid))));
+        // a lever with nothing on it changes nothing; one put on a lane's level moves only that lane
+        RenderInputs none = base; none.project.levers[0].targets.clear();
+        const Out noTarget = run (none, [] (int l, double) { return l == 0 ? 1.0f : 0.5f; });
+        CHECK (residualDb (noTarget, mid) < -200.0, "a lever with nothing on it changes nothing");
+        RenderInputs one = base; one.project.levers[0].targets = { { "pad/0/level", 0.5f } };
+        const Out kickDown = run (one, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; });
+        CHECK (db (rmsOf (kickDown)) < db (rmsOf (mid)) - 0.5, fmt ("put on lane 1's level and pulled down: quieter (%+.1f dB)", db (rmsOf (kickDown)) - db (rmsOf (mid))));
+        // the other Drums layers: a lever on every lane reaches theirs; one put on a lane of theirs reaches only that layer
+        auto runCopy = [&] (const RenderInputs& in, std::function<float (int, double)> at)
+        {
+            auto w = std::make_unique<Workstation>(); w->prepare (SR, BLOCK);
+            load (*w, in);
+            w->ensureCopy (0);
+            auto d = std::make_unique<DrumsLiveState>();
+            auto& c = d->copies[0];
+            c.on = true; c.pads = in.pads; c.lanes = in.project.lanes;
+            for (int sc = 0; sc < kNumScenes; ++sc) w->setCopyScene (0, sc, in.scenes[(size_t) sc]);
+            w->publishDrums (std::move (d));
+            return playLevers (*w, in, 2.0, at);
+        };
+        RenderInputs alone = base; alone.project.layerMix[kLayerDrums].mute = true;      // Drums 2 alone
+        const Out cMid = runCopy (alone, middle), cUp = runCopy (alone, [] (int l, double) { return l == 0 ? 1.0f : 0.5f; });
+        CHECK (bright (cUp) > bright (cMid) + 1.0, fmt ("Tone up brightens Drums 2's lanes too: high share %.1f against %.1f dB", bright (cUp), bright (cMid)));
+        RenderInputs on2 = alone; on2.project.levers[0].targets = { { "drums2/pad/*/level", 0.5f } };
+        const Out c2Down = runCopy (on2, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; });
+        RenderInputs on2first = base; on2first.project.levers[0].targets = on2.project.levers[0].targets;
+        const Out firstOnly = run (on2first, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; });
+        CHECK (db (rmsOf (c2Down)) < db (rmsOf (cMid)) - 0.5 && residualDb (firstOnly, mid) < -200.0,
+               fmt ("a lever put on Drums 2's lanes moves only them: Drums 2 %+.1f dB, the first layer unchanged", db (rmsOf (c2Down)) - db (rmsOf (cMid))));
     }
 
     const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();

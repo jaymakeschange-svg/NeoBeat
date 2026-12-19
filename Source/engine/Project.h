@@ -264,11 +264,19 @@ struct GridState
 };
 
 // ------------------------------------------------------------------ modulation
-enum class ModSrc : uint8_t { Lfo1, Lfo2, Env1, Random, Velocity, Key, Height, Step, XyX, XyY, Count };
+// Step 5 adds the eight levers as sources: each is a host parameter (Ableton sees Lever 1-8) whose value moves
+// whatever is put on it. They sit after the dock's sources, so routes saved before keep their numbers.
+constexpr int kLevers = 8;
+enum class ModSrc : uint8_t { Lfo1, Lfo2, Env1, Random, Velocity, Key, Height, Step, XyX, XyY,
+                              Lever1, Lever2, Lever3, Lever4, Lever5, Lever6, Lever7, Lever8, Count };
+constexpr int kDockSources = (int) ModSrc::Lever1;     // the dock's tiles: the sources before the levers
+inline bool isLever (ModSrc s) noexcept { return (int) s >= (int) ModSrc::Lever1 && (int) s < (int) ModSrc::Count; }
+inline int leverOf (ModSrc s) noexcept { return isLever (s) ? (int) s - (int) ModSrc::Lever1 : -1; }
 enum class Scope : uint8_t { Kit, Pad, Cell };
 inline const char* modSrcName (ModSrc s)
 {
-    static const char* n[] = { "LFO 1", "LFO 2", "ENV 1", "RANDOM", "VELOCITY", "KEY POSITION", "NODE HEIGHT", "STEP", "XY X", "XY Y" };
+    static const char* n[] = { "LFO 1", "LFO 2", "ENV 1", "RANDOM", "VELOCITY", "KEY POSITION", "NODE HEIGHT", "STEP", "XY X", "XY Y",
+                               "LEVER 1", "LEVER 2", "LEVER 3", "LEVER 4", "LEVER 5", "LEVER 6", "LEVER 7", "LEVER 8" };
     return n[(size_t) std::min ((int) s, (int) ModSrc::Count - 1)];
 }
 
@@ -314,8 +322,12 @@ struct ModParams
     float envA = 0.004f, envD = 0.35f;  // ENV 1 (restarts on every hit)
     float randBeats = 0.25f; Scope randScope = Scope::Kit;
     float xyX = 0.5f, xyY = 0.5f;
+    // the levers' positions, 0..1; the middle moves nothing. On the audio thread they come from Ableton's
+    // Lever 1-8 every block.
+    std::array<float, kLevers> levers {};
     ModParams()
     {
+        levers.fill (0.5f);
         for (int i = 0; i < 64; ++i)
         {
             const float t = (float) i / 64.0f;
@@ -360,6 +372,35 @@ struct LaneTone
             && space == o.space && transientOn == o.transientOn && transient == o.transient && place == o.place;
     }
 };
+
+// ------------------------------------------------------------------ the levers (step 5)
+// A lever moves each of its targets by its position: down from the middle takes away, up adds, the middle leaves
+// every setting as it is. A target is a modulation destination ("pad/*/tone": the tone of every lane) and how far
+// the lever takes it at the top (depth: a share of that setting's range, as a route's depth is).
+struct LeverTarget
+{
+    std::string dest;
+    float depth = 0.5f;
+    bool operator== (const LeverTarget& o) const { return dest == o.dest && depth == o.depth; }
+};
+struct Lever
+{
+    std::string name;
+    std::vector<LeverTarget> targets;
+    bool operator== (const Lever& o) const { return name == o.name && targets == o.targets; }
+};
+// What a new preset starts with (the plan): each moves that setting on every lane at once.
+inline std::array<Lever, kLevers> defaultLevers()
+{
+    return { Lever { "Tone",   { { "pad/*/tone",   0.5f } } },
+             Lever { "Decay",  { { "pad/*/decay",  0.5f } } },
+             Lever { "Drive",  { { "pad/*/drive",  0.5f } } },
+             Lever { "Hollow", { { "pad/*/hollow", 0.5f } } },
+             Lever { "Tune",   { { "pad/*/tune",   0.25f } } },
+             Lever { "Space",  { { "pad/*/space",  1.0f } } },     // the top: full Space on every lane
+             Lever { "Swing",  { { "swing",        0.5f } } },
+             Lever { "Jack",   { { "jack",         0.5f } } } };
+}
 
 // One lane of a Drums layer after the first (step 4). The first Drums layer keeps its lanes as Ableton's
 // parameters; the others keep them here, the same knobs, saved with the project.
@@ -407,6 +448,7 @@ struct Project
     std::array<LaneTone, kNumPads> lanes {};
     std::array<LayerMix, kNumLayers> layerMix {};       // each layer's level, mute and solo (the layer panel)
     std::vector<DrumsCopy> drums;                       // the Drums layers after the first: 0 to 3 (step 4)
+    std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)
 };
 // Whether a preset holds this layer: the first of each kind always; Drums 2-4 and Sampler 2-4 once added.

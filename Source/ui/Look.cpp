@@ -22,8 +22,10 @@ juce::Colour C::fxColour (const nb::CellFx& fx) { return family (fxFamily (fx));
 
 juce::Colour C::mod (nb::ModSrc s)
 {
-    static const juce::uint32 c[] = { 0xff14907f, 0xffc63c86, 0xffc9620e, 0xff5d52c9, 0xff2f6fc4, 0xff8a5a00, 0xff5f7010, 0xff2f7a46, 0xffb8322a, 0xff9a3d3d };
-    return juce::Colour (c[(size_t) juce::jlimit (0, 9, (int) s)]);
+    // the dock's ten sources, then the eight levers (step 5): warm metals, apart from the dock's colours
+    static const juce::uint32 c[] = { 0xff14907f, 0xffc63c86, 0xffc9620e, 0xff5d52c9, 0xff2f6fc4, 0xff8a5a00, 0xff5f7010, 0xff2f7a46, 0xffb8322a, 0xff9a3d3d,
+                                      0xffd98c2b, 0xff3a8fb0, 0xffc0502f, 0xff7a6fd0, 0xff4c9a5a, 0xffb0739a, 0xffa08a2a, 0xff2f8f9a };
+    return juce::Colour (c[(size_t) juce::jlimit (0, (int) nb::ModSrc::Count - 1, (int) s)]);
 }
 
 
@@ -163,6 +165,13 @@ void Knob::paint (juce::Graphics& g)
             if (ring >= 3) break;
         }
     if (dropHover) { g.setColour (C::mod (ctx.dockSrc).withAlpha (0.7f)); g.drawEllipse (area.reduced (1.0f), 2.0f); }
+    // a lever being touched lights everything it moves, in its colour (step 5)
+    if (ctx.litLever >= 0 && dest.isNotEmpty() && leverMoves (ctx.P(), ctx.litLever, dest))
+    {
+        const auto col = C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + ctx.litLever));
+        g.setColour (col.withAlpha (0.25f)); g.fillEllipse (area.reduced (2.0f));
+        g.setColour (col); g.drawEllipse (area.reduced (1.0f), 2.5f);
+    }
     // knurled edge
     const int ticks = 36;
     for (int i = 0; i < ticks; ++i)
@@ -196,27 +205,51 @@ void Knob::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu() && dest.isNotEmpty())
     {
         juce::PopupMenu m;
-        m.addSectionHeader ("Modulating " + destLabel (dest));
-        auto& routes = ctx.P().mod.routes;
-        int n = 0;
-        for (size_t i = 0; i < routes.size(); ++i)
-            if (juce::String (routes[i].dest) == dest)
-            {
-                m.addItem (1000 + (int) i, juce::String ("Remove ") + nb::modSrcName (routes[i].src) + "  (" + juce::String (juce::roundToInt (routes[i].depth * 100)) + " %)");
-                ++n;
-            }
-        if (n == 0) m.addItem (-1, "Nothing yet: drag a source from the dock onto this knob", false, false);
-        m.addSeparator();
-        juce::PopupMenu add;
-        for (int s = 0; s < (int) nb::ModSrc::Count; ++s) add.addItem (2000 + s, nb::modSrcName ((nb::ModSrc) s));
-        m.addSubMenu ("Add a source", add);
+        const bool leversOnly = leverOnlyDest (dest);
+        m.addSectionHeader ((leversOnly ? "Levers on " : "Modulating ") + destLabel (dest));
+        if (leversOnly)
+            m.addItem (-1, "On this layer only the levers reach the lanes; the dock's sources work on the first Drums layer", false, false);
+        else
+        {
+            auto& routes = ctx.P().mod.routes;
+            int n = 0;
+            for (size_t i = 0; i < routes.size(); ++i)
+                if (juce::String (routes[i].dest) == dest)
+                {
+                    m.addItem (1000 + (int) i, juce::String ("Remove ") + nb::modSrcName (routes[i].src) + "  (" + juce::String (juce::roundToInt (routes[i].depth * 100)) + " %)");
+                    ++n;
+                }
+            if (n == 0) m.addItem (-1, "Nothing yet: drag a source from the dock onto this knob", false, false);
+            m.addSeparator();
+            juce::PopupMenu add;
+            for (int s = 0; s < nb::kDockSources; ++s) add.addItem (2000 + s, nb::modSrcName ((nb::ModSrc) s));
+            m.addSubMenu ("Add a source", add);
+        }
+        // the levers (step 5): put this knob on one, or take it off one it is on
+        juce::PopupMenu put;
+        for (int l = 0; l < nb::kLevers; ++l)
+            put.addItem (3000 + l, "Lever " + juce::String (l + 1) + ": " + juce::String (ctx.P().levers[(size_t) l].name), ! leverMovesExactly (ctx.P(), l, dest));
+        m.addSubMenu ("Put on a lever", put);
+        for (int l = 0; l < nb::kLevers; ++l)
+            if (leverMovesExactly (ctx.P(), l, dest)) m.addItem (4000 + l, "Take off lever " + juce::String (l + 1) + " (" + juce::String (ctx.P().levers[(size_t) l].name) + ")");
         // the knob may be rebuilt away while the menu is open: only the copies below are used
         m.showMenuAsync (juce::PopupMenu::Options(), [&c = ctx, d = dest] (int r)
         {
             if (r <= 0) return;   // dismissed (also what an editor closing with the menu open sends)
             auto& rs = c.P().mod.routes;
             if (r >= 1000 && r < 2000 && r - 1000 < (int) rs.size()) { rs.erase (rs.begin() + (r - 1000)); c.changed(); }
-            else if (r >= 2000) addRoute (c, (nb::ModSrc) (r - 2000), d);
+            else if (r >= 2000 && r < 3000) addRoute (c, (nb::ModSrc) (r - 2000), d);
+            else if (r >= 3000 && r < 3000 + nb::kLevers)
+            {   // half the knob's range at the top; Tune a quarter (six semitones), as the Tune lever starts
+                c.P().levers[(size_t) (r - 3000)].targets.push_back ({ d.toStdString(), d.endsWith ("/tune") ? 0.25f : 0.5f });
+                c.changed();
+            }
+            else if (r >= 4000 && r < 4000 + nb::kLevers)
+            {
+                auto& t = c.P().levers[(size_t) (r - 4000)].targets;
+                t.erase (std::remove_if (t.begin(), t.end(), [&] (const nb::LeverTarget& x) { return juce::String (x.dest) == d; }), t.end());
+                c.changed();
+            }
         });
         return;
     }
@@ -249,12 +282,12 @@ void Knob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetail
     if (param != nullptr && ! gesture) param->endChangeGesture();
     if (onDragEnd) onDragEnd();
 }
-bool Knob::isInterestedInDragSource (const SourceDetails& d) { return dest.isNotEmpty() && d.description.toString().startsWith ("mod:"); }
+bool Knob::isInterestedInDragSource (const SourceDetails& d) { return dest.isNotEmpty() && ! leverOnlyDest (dest) && d.description.toString().startsWith ("mod:"); }
 void Knob::itemDropped (const SourceDetails& d)
 {
     dropHover = false;
     const int s = d.description.toString().fromFirstOccurrenceOf ("mod:", false, false).getIntValue();
-    addRoute (ctx, (nb::ModSrc) juce::jlimit (0, (int) nb::ModSrc::Count - 1, s), dest);
+    addRoute (ctx, (nb::ModSrc) juce::jlimit (0, nb::kDockSources - 1, s), dest);
 }
 
 void LcdBox::paint (juce::Graphics& g)
@@ -279,10 +312,73 @@ void addRoute (Ctx& ctx, nb::ModSrc src, const juce::String& dest, float depth)
     ctx.changed();
 }
 
+// whether lever l moves the knob with this destination: the same destination, or "pad/*/x" for a lane's x
+bool leverMoves (const nb::Project& P, int l, const juce::String& dest)
+{
+    if (l < 0 || l >= nb::kLevers) return false;
+    for (const auto& t : P.levers[(size_t) l].targets)
+    {
+        const juce::String d (t.dest);
+        if (d == dest) return true;
+        // a lever on every lane moves this lane, on any Drums layer
+        auto parts = juce::StringArray::fromTokens (dest, "/", "");
+        if (parts.size() == 3 && parts[0] == "pad" && d == "pad/*/" + parts[2]) return true;
+        if (parts.size() == 4 && parts[1] == "pad" && (d == "pad/*/" + parts[3] || d == parts[0] + "/pad/*/" + parts[3])) return true;
+    }
+    return false;
+}
+bool leverMovesExactly (const nb::Project& P, int l, const juce::String& dest)
+{
+    if (l < 0 || l >= nb::kLevers) return false;
+    for (const auto& t : P.levers[(size_t) l].targets) if (juce::String (t.dest) == dest) return true;
+    return false;
+}
+bool leverOnlyDest (const juce::String& dest) { return nb::copyOfDest (dest.toStdString()) >= 0; }
+
+// what a lever moves, in a line: "Tone, on every lane", "lane 3's level and 2 more"
+juce::String leverLine (const nb::Project& P, int l)
+{
+    if (l < 0 || l >= nb::kLevers) return {};
+    const auto& ts = P.levers[(size_t) l].targets;
+    if (ts.empty()) return "Nothing yet: right-click a knob and choose Put on a lever";
+    auto one = [] (const juce::String& d) { return leverTargetText (d); };
+    juce::String s = one (ts[0].dest);
+    if (ts.size() == 2) { const auto b = one (ts[1].dest); s << " and " << b.substring (0, 1).toLowerCase() << b.substring (1); }
+    if (ts.size() > 2) s << " and " << juce::String ((int) ts.size() - 1) << " more";
+    return s;
+}
+
+juce::String leverTargetText (const juce::String& d)
+{
+    auto p = juce::StringArray::fromTokens (d, "/", "");
+    if (p.size() == 3 && p[0] == "pad")
+    {
+        const auto what = p[2].substring (0, 1).toUpperCase() + p[2].substring (1);
+        return p[1] == "*" ? what + ", on every lane" : what + " of lane " + juce::String (p[1].getIntValue() + 1);
+    }
+    if (p.size() == 4 && p[1] == "pad" && p[0].startsWith ("drums"))
+    {
+        const auto what = p[3].substring (0, 1).toUpperCase() + p[3].substring (1);
+        const auto layer = "Drums " + p[0].substring (5);
+        return p[2] == "*" ? what + ", on every lane of " + layer : what + " of " + layer + " lane " + juce::String (p[2].getIntValue() + 1);
+    }
+    if (d == "swing") return "The swing";
+    if (d == "jack") return "IDM Jack's density, while Jack is held";
+    return destLabel (d);
+}
+
+juce::String leverValueText (float v)
+{
+    const int d = juce::roundToInt ((v - 0.5f) * 200.0f);
+    return d == 0 ? juce::String ("MIDDLE") : (d > 0 ? "+" : "") + juce::String (d) + " %";
+}
+
 juce::String destLabel (const juce::String& dest)
 {
     auto p = juce::StringArray::fromTokens (dest, "/", "");
     if (p.isEmpty()) return dest;
+    if (p.size() == 4 && p[0].startsWith ("drums") && p[1] == "pad")
+        return "Drums " + p[0].substring (5) + (p[2] == "*" ? juce::String (" all lanes") : " lane " + juce::String (p[2].getIntValue() + 1)) + " " + p[3];
     if (p[0] == "pad" && p.size() == 3) return (p[1] == "*" ? juce::String ("All lanes") : "Lane " + juce::String (p[1].getIntValue() + 1)) + " " + p[2];
     if (p[0] == "cell" && p.size() == 3) return "Node " + juce::String (p[1].getIntValue() + 1) + " main";
     if (p[0] == "fs" && p.size() == 3) return "Friction " + juce::String (p[1].getIntValue() + 1) + " " + p[2];
@@ -290,6 +386,8 @@ juce::String destLabel (const juce::String& dest)
     if (p[0] == "seq" && p.size() == 2) return "Sequencer view " + p[1];
     if (p[0] == "grid" && p.size() == 2) return "Layermax " + p[1];
     if (p[0] == "master") return "Master";
+    if (p[0] == "swing") return "Swing";
+    if (p[0] == "jack") return "IDM Jack density";
     return dest;
 }
 

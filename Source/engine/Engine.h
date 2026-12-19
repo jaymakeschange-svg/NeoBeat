@@ -53,6 +53,7 @@ struct PadSettings
     float width = 1.0f;            // stereo: 0 mono, 1 as the sound is, 2 wide (the widening cancels in mono)
     float bands = 0.0f;            // BANDS send, 0..1: how much of this lane goes through the spectral delay
     bool patchRoom = false;        // a voice patch's own room (on with the lane's Space switch)
+    float spaceOffset = 0.0f;      // a lever's (or route's) push on Space for this hit: up adds room even where Space is off
     bool transientOn = false;      // the lane's transient designer (Airwindows Point on the lane's own sum)
     float transient = 0.0f;        // -1 softens attacks, 0 leaves them, +1 lifts them
 };
@@ -243,7 +244,7 @@ public:
         const float toneRatio = std::exp2 (1.2f * ps.tone);
         bodyAmt = ps.character ? clampf (ps.body >= 0.0f ? ps.body : cs.body, 0.0f, 1.0f) : 0.0f;
         fatAmt = ps.character ? clampf (ps.fat >= 0.0f ? ps.fat : cs.fat, 0.0f, 1.0f) : 0.0f;
-        spaceAmt = ps.character ? clampf (ps.space >= 0.0f ? ps.space : cs.space, 0.0f, 1.0f) : 0.0f;
+        spaceAmt = ps.character ? clampf ((ps.space >= 0.0f ? ps.space : cs.space) + ps.spaceOffset, 0.0f, 1.0f) : 0.0f;
         if (placeIndex >= 0) spaceAmt = 0.0f;     // the MaterialLab place replaces the short room
         if (placeIndex >= 0)
         {
@@ -316,21 +317,43 @@ public:
         algoOn = false;
         if (algoSpec != nullptr && algoSpec->type > 0) { algo.start (*algoSpec, sr, pitch * tuneRatio, algoOffset); algoOn = algo.on(); }
         modTick = 0;
-        if (mod.active()) { mod.t = 0.0; mod.update (0, sr); applyMod(); }
+        // no glide left over from the voice's last sound, and full level unless this hit's modulation says
+        // otherwise (before step 5 a voice kept the level its last modulated hit ended on)
+        modLevel = 1.0f; rampLeft = 0;
+        if (mod.active()) { mod.t = 0.0; mod.update (0, sr); applyMod (true); }
         active = true;
     }
 
-    void applyMod() noexcept
+    // The modulated tone, drive, pan and level. Every 32 samples the voice works out where they should be and
+    // glides there over the next 32 (step 5); before, it jumped, which a fast LFO or a moving lever made audible as
+    // a fine zipper. jump: the voice's first values, taken as they are.
+    void applyMod (bool jump = false) noexcept
     {
         const float tone = clampf (baseTone + mod.tone, -1.0f, 1.0f);
-        tiltLow = ls::dbToGain (-9.0f * tone);
-        tiltHigh = ls::dbToGain (9.0f * tone);
+        const float tL = ls::dbToGain (-9.0f * tone), tH = ls::dbToGain (9.0f * tone);
         const float dr = clampf (baseDrive + mod.drive, 0.0f, 1.0f);
-        driveAmount = 1.0f + 15.0f * dr * dr; driveOn = dr > 1.0e-3f; driveMakeup = 1.0f / std::pow (driveAmount, 0.6f);
+        const float dA = 1.0f + 15.0f * dr * dr, dM = 1.0f / std::pow (dA, 0.6f);
         const float pan = clampf (basePan + mod.pan, -1.0f, 1.0f);
-        panL = pan > 0.0f ? 1.0f - pan : 1.0f;
-        panR = pan < 0.0f ? 1.0f + pan : 1.0f;
-        modLevel = mod.levelMul;
+        const float pL = pan > 0.0f ? 1.0f - pan : 1.0f, pR = pan < 0.0f ? 1.0f + pan : 1.0f;
+        driveWanted = dr > 1.0e-3f;
+        if (jump)
+        {
+            tiltLow = tL; tiltHigh = tH; driveAmount = dA; driveMakeup = dM; panL = pL; panR = pR; modLevel = mod.levelMul;
+            driveOn = driveWanted; rampLeft = 0;
+            return;
+        }
+        constexpr float k = 1.0f / 32.0f;
+        dTiltLow = (tL - tiltLow) * k; dTiltHigh = (tH - tiltHigh) * k;
+        dDriveAmount = (dA - driveAmount) * k; dDriveMakeup = (dM - driveMakeup) * k;
+        dPanL = (pL - panL) * k; dPanR = (pR - panR) * k; dModLevel = (mod.levelMul - modLevel) * k;
+        driveOn = driveOn || driveWanted;          // a drive going away stays on until it has glided to nothing
+        rampLeft = 32;
+    }
+    void stepMod() noexcept
+    {
+        tiltLow += dTiltLow; tiltHigh += dTiltHigh; driveAmount += dDriveAmount; driveMakeup += dDriveMakeup;
+        panL += dPanL; panR += dPanR; modLevel += dModLevel;
+        if (--rampLeft == 0 && ! driveWanted) driveOn = false;
     }
 
     void choke() noexcept { choking = true; }
@@ -396,6 +419,7 @@ public:
             any = tailLeft-- > 0;
         }
         l *= trim; r *= trim;
+        if (rampLeft > 0) stepMod();
         lowL += tiltCoef * (l - lowL);
         lowR += tiltCoef * (r - lowR);
         l = lowL * tiltLow + (l - lowL) * tiltHigh;
@@ -459,6 +483,10 @@ private:
     bool algoOn = false;
     int modTick = 0;
     float baseTone = 0.0f, baseDrive = 0.0f, basePan = 0.0f, modLevel = 1.0f;
+    // the glide to the modulation's latest values (applyMod)
+    float dTiltLow = 0.0f, dTiltHigh = 0.0f, dDriveAmount = 0.0f, dDriveMakeup = 0.0f, dPanL = 0.0f, dPanR = 0.0f, dModLevel = 0.0f;
+    int rampLeft = 0;
+    bool driveWanted = false;
     HitSource dry, feed;
     HollowChain chain;
     float sr = 48000.0f, dryGain = 1.0f, wetGain = 0.0f, trim = 1.0f, hollowTrim = 1.0f;

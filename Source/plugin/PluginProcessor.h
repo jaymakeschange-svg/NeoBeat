@@ -299,6 +299,7 @@ private:
     void writeCopyScenes (juce::XmlElement& root);
     void readCopyScenes (const juce::XmlElement& root);
     std::map<std::string, float> copySampleRms;     // measured once per file: publishDrums runs on every knob move
+    std::array<std::atomic<float>*, nb::kLevers> leverParams {};
     void shiftLayerMix (int from, int to, int count);
     std::vector<nb::MidiIn> midiIn;
     std::vector<nb::MidiOut> midiOut;

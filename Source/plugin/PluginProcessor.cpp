@@ -35,6 +35,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout NeoBeatProcessor::createLayo
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "bands_all", 1 }, "Bands All", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; })));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "scene", 1 }, "Scene", StringArray { "A", "B", "C", "D" }, 0));
+    // The eight levers (step 5): Ableton sees Lever 1-8 whatever layers a preset holds, so they can be
+    // automated. The middle moves nothing; the names are the preset's (shown in NeoBeat, not to Ableton).
+    for (int l = 0; l < nb::kLevers; ++l)
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "lever" + String (l + 1), 1 }, "Lever " + String (l + 1),
+                                                           NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.5f,
+                                                           AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+                                                           { const int d = roundToInt ((v - 0.5f) * 200.0f); return d == 0 ? String ("middle") : (d > 0 ? "+" : "") + String (d) + "%"; })));
 
     StringArray soundNames;
     for (const auto& s : lib.sounds) soundNames.add (s.name);
@@ -77,6 +84,7 @@ NeoBeatProcessor::NeoBeatProcessor()
     formats.registerBasicFormats();
     masterParam = apvts.getRawParameterValue ("master");
     swingParam = apvts.getRawParameterValue ("swing");
+    for (int l = 0; l < nb::kLevers; ++l) leverParams[(size_t) l] = apvts.getRawParameterValue ("lever" + juce::String (l + 1));
     tempoParam = apvts.getRawParameterValue ("tempo");
     modeParam = apvts.getRawParameterValue ("mode");
     runParam = apvts.getRawParameterValue ("run");
@@ -430,6 +438,7 @@ void NeoBeatProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     ws->jackHold.store (jackParam->load() > 0.5f, std::memory_order_relaxed);
     ws->bandsAll.store (bandsAllParam->load(), std::memory_order_relaxed);
     bp.swing = swingParam->load();
+    for (int l = 0; l < nb::kLevers; ++l) bp.levers[(size_t) l] = leverParams[(size_t) l]->load();
     bp.tapPad = selectedPad.load();
     bp.scene = juce::jlimit (0, nb::kNumScenes - 1, (int) std::lround (sceneParam->load()));
     for (int p = 0; p < kPads; ++p) bp.mute[(size_t) p] = padParams[(size_t) p].mute->load() > 0.5f;
@@ -807,6 +816,21 @@ void NeoBeatProcessor::removeDrumsLayer (int drums)
     project.layerMix[(size_t) nb::drumsLayer (n)] = nb::LayerMix();
     project.drums.erase (project.drums.begin() + (drums - 1));
     for (size_t i = 0; i < project.drums.size(); ++i) project.drums[i].name = "Drums " + std::to_string (i + 2);
+    // a lever put on a lane of the removed layer comes off; one on a later layer follows it up
+    const int removed = drums + 1;      // its number as shown: Drums 2 to 4
+    for (auto& lv : project.levers)
+    {
+        auto& ts = lv.targets;
+        for (size_t i = 0; i < ts.size(); )
+        {
+            const int c = nb::copyOfDest (ts[i].dest);
+            if (c < 0) { ++i; continue; }
+            const int num = c + 2;
+            if (num == removed) { ts.erase (ts.begin() + (long) i); continue; }
+            if (num > removed) ts[i].dest = "drums" + std::to_string (num - 1) + ts[i].dest.substr (ts[i].dest.find ('/'));
+            ++i;
+        }
+    }
     projectChanged();
 }
 
@@ -997,6 +1021,7 @@ juce::String sectionLabel (const juce::String& name)
     if (name == "tone") return "tone";
     if (name == "layers") return "layers";
     if (name == "drums") return "Drums layers";
+    if (name == "levers") return "levers";
     return "Layermax";
 }
 }
@@ -1042,6 +1067,7 @@ NeoBeatProcessor::Sections NeoBeatProcessor::captureSections()
     child ("tone", [&] (juce::XmlElement& r) { io::writeChain (r, project); io::writeLanes (r, project); });
     child ("layers", [&] (juce::XmlElement& r) { io::writeLayerMix (r, project); });
     child ("drums", [&] (juce::XmlElement& r) { io::writeDrumsLayers (r, project); writeCopyScenes (r); });
+    child ("levers", [&] (juce::XmlElement& r) { io::writeLevers (r, project); });
     child ("song", [&] (juce::XmlElement& r) { io::writeSong (*r.createNewChildElement ("SONG"), project.song); });
     child ("layermax", [&] (juce::XmlElement& r) { io::writeGrid (*r.createNewChildElement ("GRID"), project.grid, false); });
     for (int i = 0; i < (int) project.grid.patterns.size(); ++i)

@@ -333,6 +333,9 @@ private:
     // A lane of a Drums layer after the first (step 4): the same sound knobs and lane effects, kept in the
     // project rather than as Ableton's parameters. Its inserts, windows, BANDS and modulation stay with the
     // first Drums layer for now (the user's list, 18 Dec).
+    // a lane knob of the Drums layer shown, when it is not the first: only a lever can be put on it
+    juce::String copyDest (int p, const juce::String& macro) const { return "drums" + juce::String (ctx.drums + 1) + "/pad/" + juce::String (p) + "/" + macro; }
+
     void buildCopyPad (FlowPanel& f, int p)
     {
         crumb = juce::String (nb::layerName (nb::drumsLayer (ctx.drums))).toUpperCase() + " > LANE " + juce::String (p + 1);
@@ -359,6 +362,7 @@ private:
             k.toText = [prm] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (v); };
             if (id == "decay") k.setRange (0.25f, 4.0f, true);
             k.setValue (ctx.lane (p, id.toRawUTF8()));
+            if (id != "width") k.setDest (copyDest (p, id));     // a lever can be put on it (the levers reach every Drums layer)
         }
         laneEffects (f, p);
         f.combo ("CHOKE", { "NONE", "GROUP 1", "GROUP 2", "GROUP 3", "GROUP 4" }, (int) ctx.lane (p, "choke"), [this, p] (int i) { ctx.setLane (p, "choke", (float) i); });
@@ -471,7 +475,7 @@ private:
                 f.knob ("AMOUNT", 0, 1, a.amount, false, [this, p] (float v) { ctx.P().mod.algos[(size_t) p].amount = v; ctx.changed (false); });
                 f.knob ("MIX", 0, 1, a.mix, false, [this, p] (float v) { ctx.P().mod.algos[(size_t) p].mix = v; ctx.changed (false); });
                 f.knob ("BY SOURCE", -1, 1, a.srcDepth, false, [this, p] (float v) { ctx.P().mod.algos[(size_t) p].srcDepth = v; ctx.changed (false); });
-                juce::StringArray srcs; for (int s = 0; s < (int) nb::ModSrc::Count; ++s) srcs.add (nb::modSrcName ((nb::ModSrc) s));
+                juce::StringArray srcs; for (int s = 0; s < nb::kDockSources; ++s) srcs.add (nb::modSrcName ((nb::ModSrc) s));
                 f.combo ("SOURCE", srcs, (int) a.src, [this, p] (int s) { ctx.P().mod.algos[(size_t) p].src = (nb::ModSrc) s; ctx.changed (false); });
             }
             juce::StringArray pres { "Presets..." };
@@ -509,6 +513,7 @@ private:
             {   // another Drums layer's Hollow is kept in the project, not as Ableton's parameter
                 it.value = ctx.lane (p, "hollow");
                 it.setAmount = [this, p] (float v) { ctx.setLane (p, "hollow", v); };
+                it.dest = copyDest (p, "hollow");
             }
             it.setOn = [lane, ch] (bool on) { lane().hollowOn = on; ch(); };
             it.fmt = [prm = it.param] (float v) { return prm != nullptr ? prm->getText (prm->convertTo0to1 (v), 8) + (prm->getLabel().isEmpty() ? "" : " " + prm->getLabel()) : juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
@@ -529,6 +534,7 @@ private:
                    "Pushes the sound into soft clipping just after it starts, so it sounds thicker and louder.");
         character ("SPACE", lt.spaceOn, lt.space, own.space, &nb::LaneTone::space, &nb::LaneTone::spaceOn,
                    "A short room around the sound. A built-in sound that has a room of its own plays it only while this is on.");
+        items.back().dest = d == 0 ? "pad/" + juce::String (p) + "/space" : copyDest (p, "space");     // so a lever (or a source) can move it
         {
             LaneFxRow::Item it; it.name = "TRANSIENT"; it.on = lt.transientOn; it.lo = -1.0f; it.hi = 1.0f; it.value = lt.transient;
             it.setOn = [lane, ch] (bool v) { lane().transientOn = v; ch(); };

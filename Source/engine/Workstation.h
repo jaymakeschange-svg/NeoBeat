@@ -33,6 +33,8 @@ struct BlockParams
     int mode = 0;          // 0 host, 1 key, 2 pads
     bool run = false;      // standalone: run the sequencer without a host transport
     float swing = 0.62f;
+    // Lever 1-8, 0..1 (step 5), set by the processor every block; the middle, which moves nothing, until then
+    std::array<float, kLevers> levers = [] { std::array<float, kLevers> a {}; a.fill (0.5f); return a; }();
     std::array<bool, kNumPads> mute {};
     int tapPad = 0;
     int scene = 0;         // the scene to play when the chain is off (a change waits for the bar)
@@ -254,12 +256,30 @@ public:
         const double ppqPerSample = bpm / 60.0 / sr;
         const double ppq1 = ppq0 + ppqPerSample * n;
         playing = seqOn; blockPpq = ppq0;
+        liveMod.levers = bp.levers;                         // Ableton's Lever 1-8, this block
         computeFrame (frame, liveMod, ppq0, bpm);
+        // the levers on the swing (step 5): a quarter of the swing's range at full depth
+        if (rt != nullptr && ! rt->swingRoutes.empty())
+        {
+            float off = 0.0f;
+            for (const auto& r : rt->swingRoutes) off += r.depth * frame.v[(size_t) r.src];
+            swing = std::max (0.5f, std::min (0.75f, swing + 0.25f * off));
+        }
 
         // ---- IDM Jack: settings, held or let go, and how hard its offsets apply this block
         {
             nsr::JackSettings js;
-            if (jackSettings.read (js)) jack.setSettings (js);
+            if (jackSettings.read (js)) { jackBase = js; jackOffset = 1.0e9f; }
+            // the levers on IDM Jack (step 5) move its density: how often a step bursts
+            float off = 0.0f;
+            if (rt != nullptr) for (const auto& r : rt->jackRoutes) off += r.depth * frame.v[(size_t) r.src];
+            if (off != jackOffset)
+            {
+                auto j2 = jackBase;
+                j2.density = std::max (0.0f, std::min (1.0f, jackBase.density + off));
+                jack.setSettings (j2);
+                jackOffset = off;
+            }
             const bool want = jackHold.load (std::memory_order_relaxed);
             if (want && ! jack.isHeld())
             {
@@ -742,7 +762,7 @@ private:
                 copiesNoteOn (e.a, e.vel, e.b, e.c);
                 break;
             case Ev::CopyHit:
-                if (e.c >= 0 && e.c < kMaxDrums - 1 && copyOn[(size_t) e.c]) copies[(size_t) e.c].engine->trigger (e.a, e.vel, e.semis);
+                if (e.c >= 0 && e.c < kMaxDrums - 1 && copyOn[(size_t) e.c]) copyTrigger (e.c, e.a, e.vel, e.semis);
                 break;
             case Ev::NoteOff: noteOff (e.a); break;
             case Ev::PadDirect: hitPad (e.a, e.vel, 0.0f, 0.0f, 0.0f, false, 0, 0, kPadNoteBase + e.a, -1, blockPpq, 0, -1); break;
@@ -786,7 +806,7 @@ private:
             }
             const int lane = note - base;
             if (lane < 0 || lane >= kNumPads) continue;
-            copies[(size_t) c].engine->trigger (lane, vel);
+            copyTrigger (c, lane, vel, 0.0f);
         }
     }
 
@@ -925,7 +945,12 @@ private:
         vm.velocity = hc.velocity; vm.key = std::max (-1.0f, std::min (1.0f, (hc.key - 60) / 24.0f)); vm.height = hc.height; vm.step = hc.step;
         vm.rnd = hashUnit (hc.seed * 2246822519u + 3u);
         if (cur == nullptr) return;
-        for (const auto& r : cur->padRoutes[(size_t) pad])
+        applyPadRoutes (cur->padRoutes[(size_t) pad], hc, ps, vm, tuneOffset);
+        if (vm.numLanes == 0) vm.state = nullptr;
+    }
+    void applyPadRoutes (const std::vector<ResolvedRoute>& routes, const HitContext& hc, PadSettings& ps, VoiceMod& vm, float& tuneOffset) noexcept
+    {
+        for (const auto& r : routes)
         {
             const float x = sourceAtHit (r.src, liveMod, hc) * r.depth;
             switch (r.dest)
@@ -938,10 +963,25 @@ private:
                 case Dest::PadDrive: if (vm.numLanes < 8) vm.lanes[(size_t) vm.numLanes++] = { r.src, VDest::Drive, r.depth }; break;
                 case Dest::PadPan: if (vm.numLanes < 8) vm.lanes[(size_t) vm.numLanes++] = { r.src, VDest::Pan, r.depth }; break;
                 case Dest::PadLevel: if (vm.numLanes < 8) vm.lanes[(size_t) vm.numLanes++] = { r.src, VDest::Level, r.depth }; break;
+                case Dest::PadSpace: ps.spaceOffset += x; break;
                 default: break;
             }
         }
-        if (vm.numLanes == 0) vm.state = nullptr;
+    }
+
+    // A hit on another Drums layer, with what the levers put on its lanes (step 5: the levers are how those lanes
+    // are moved and automated; the other sources stay on the first layer for now). A lane no lever reaches plays as
+    // it did before.
+    void copyTrigger (int c, int lane, float vel, float semis) noexcept
+    {
+        auto& eng = *copies[(size_t) c].engine;
+        if (cur == nullptr || lane < 0 || lane >= kNumPads || cur->copyRoutes[(size_t) c][(size_t) lane].empty()) { eng.trigger (lane, vel, semis); return; }
+        PadSettings ps = eng.pads[(size_t) lane];
+        VoiceMod vm; vm.state = &liveMod; vm.frame = &frame; vm.velocity = vel;
+        HitContext hc; hc.velocity = vel;
+        float tune = 0.0f;
+        applyPadRoutes (cur->copyRoutes[(size_t) c][(size_t) lane], hc, ps, vm, tune);
+        eng.triggerWith (lane, ps, vel, semis + tune, vm.numLanes > 0 ? &vm : nullptr, nullptr, 0.0f);
     }
 
     // ---------------------------------------------------------------- live effects
@@ -1362,6 +1402,8 @@ private:
     const LiveState* live = nullptr;
     MidiSettings midiCfg;
     ModState liveMod;      // only the ModParams part is used on the audio thread
+    nsr::JackSettings jackBase;      // IDM Jack as its panel sets it, before the levers move its density
+    float jackOffset = 1.0e9f;       // the levers' push last applied (a value no lever gives: apply at the start)
     ModFrame frame;
     float sr = 48000.0f, swing = 0.62f, transposeSemis = 0.0f;
     double bpm = 120.0, internalPpq = 0.0, keyPpq = 0.0, blockPpq = 0.0, gridKeyPpq = 0.0;

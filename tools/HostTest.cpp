@@ -1,6 +1,7 @@
 // NeoBeat 2.0 — a stress host: the whole plugin (processor and editor) driven like a DAW would,
 // with random edits everywhere, MIDI, transport jumps, sample-rate and block-size changes, state
 // round trips and the editor opened, used and closed while it plays. Usage: NeoBeatHostTest [seconds]
+#include <functional>
 #include <typeinfo>
 #include "../Source/neobeat/shared/rooms/PresetBar.h"
 #include <cstdlib>
@@ -688,6 +689,80 @@ int main (int argc, char** argv)
         CHECK (p8->project.drums.size() == 3 && p8->project.drums[1].kit == 1, "and Undo brings it back");
         h8.run (1.0, true);
         CHECK (! h8.bad, "it plays on after the removal and the undo");
+    }
+    std::printf ("16. the levers (step 5)\n");
+    {
+        auto p9 = std::make_unique<NeoBeatProcessor>();
+        int found = 0; bool middle = true;
+        for (int l = 0; l < nb::kLevers; ++l)
+            if (auto* prm = p9->apvts.getParameter ("lever" + juce::String (l + 1)))
+            {
+                ++found;
+                middle = middle && std::abs (prm->getDefaultValue() - 0.5f) < 1.0e-6f && prm->getName (32) == "Lever " + juce::String (l + 1)
+                                && prm->getText (0.5f, 16).equalsIgnoreCase ("middle");
+            }
+        std::printf ("     %d lever parameters; lever 1 at the top reads \"%s\"\n", found, p9->apvts.getParameter ("lever1")->getText (1.0f, 16).toRawUTF8());
+        CHECK (found == nb::kLevers && middle, "Ableton sees Lever 1 to 8, each starting in the middle, where it moves nothing");
+        const auto defaults = nb::defaultLevers();
+        bool named = true;
+        for (int l = 0; l < nb::kLevers; ++l) named = named && p9->project.levers[(size_t) l].name == defaults[(size_t) l].name && ! p9->project.levers[(size_t) l].targets.empty();
+        CHECK (named && p9->project.levers[0].name == "Tone" && p9->project.levers[7].name == "Jack", "a new NeoBeat's levers are Tone, Decay, Drive, Hollow, Tune, Space, Swing and Jack, each on something");
+        // a lever renamed, one target added and one taken off, and the levers moved: all of it comes back
+        p9->project.levers[2].name = "Grit";
+        p9->project.levers[2].targets.push_back ({ "pad/4/level", -0.6f });
+        p9->project.levers[6].targets.clear();
+        p9->setParam ("lever1", 0.9f); p9->setParam ("lever3", 0.1f);
+        p9->projectChanged();
+        juce::MemoryBlock st; p9->getStateInformation (st);
+        auto p10 = std::make_unique<NeoBeatProcessor>();
+        p10->setStateInformation (st.getData(), (int) st.getSize());
+        bool back = true;
+        for (int l = 0; l < nb::kLevers; ++l)
+        {
+            const auto& a = p9->project.levers[(size_t) l]; const auto& b = p10->project.levers[(size_t) l];
+            back = back && a.name == b.name && a.targets.size() == b.targets.size();
+            for (size_t t = 0; back && t < a.targets.size(); ++t) back = a.targets[t].dest == b.targets[t].dest && std::abs (a.targets[t].depth - b.targets[t].depth) < 1.0e-5f;
+        }
+        CHECK (back, "a lever's name and what it moves come back from a saved state, a lever left empty included");
+        CHECK (std::abs (p10->getParam ("lever1") - 0.9f) < 1.0e-4f && std::abs (p10->getParam ("lever3") - 0.1f) < 1.0e-4f, "and so do where the levers sit");
+        // a project saved before the levers existed opens with the new preset's eight
+        auto xml = juce::AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize());
+        std::function<void (juce::XmlElement&)> strip = [&strip] (juce::XmlElement& e)
+        {
+            e.deleteAllChildElementsWithTagName ("LEVERS");
+            for (auto* c : e.getChildIterator()) strip (*c);
+        };
+        strip (*xml);
+        juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        auto p11 = std::make_unique<NeoBeatProcessor>();
+        p11->project.levers[0].name = "Leftover";
+        p11->setStateInformation (old.getData(), (int) old.getSize());
+        bool asNew = true;
+        for (int l = 0; l < nb::kLevers; ++l) asNew = asNew && p11->project.levers[(size_t) l].name == defaults[(size_t) l].name && p11->project.levers[(size_t) l].targets.size() == defaults[(size_t) l].targets.size();
+        CHECK (asNew, "a project saved before the levers opens with the eight a new preset starts with");
+        // a lever on a lane of Drums 3 follows it up when Drums 2 is removed; one on Drums 2 comes off; Undo brings both back
+        auto p12 = std::make_unique<NeoBeatProcessor>();
+        p12->addDrumsLayer(); p12->addDrumsLayer();
+        p12->project.levers[3].targets.push_back ({ "drums3/pad/2/tone", 0.3f });
+        p12->project.levers[3].targets.push_back ({ "drums2/pad/1/decay", 0.4f });
+        const auto before = p12->project.levers[3].targets;
+        p12->projectChanged();
+        p12->undoCommit (0);
+        p12->removeDrumsLayer (1);
+        const auto& after = p12->project.levers[3].targets;
+        const bool followed = after.size() == before.size() - 1 && after.back().dest == "drums2/pad/2/tone";
+        p12->undo (0);
+        bool undone = p12->project.levers[3].targets.size() == before.size();
+        for (size_t i = 0; undone && i < before.size(); ++i) undone = p12->project.levers[3].targets[i].dest == before[i].dest;
+        CHECK (followed && undone, "removing Drums 2: a lever on Drums 3's lane follows it to Drums 2, one on the removed layer comes off, and Undo brings both back");
+        // all eight pushed to the ends while it plays, with random MIDI
+        Host h10 (*p10); h10.prepare (48000.0, 512); h10.playing = true;
+        for (int l = 0; l < nb::kLevers; ++l) p10->setParam ("lever" + juce::String (l + 1), l % 2 == 0 ? 1.0f : 0.0f);
+        h10.run (2.0, true);
+        for (int l = 0; l < nb::kLevers; ++l) p10->setParam ("lever" + juce::String (l + 1), l % 2 == 0 ? 0.0f : 1.0f);
+        h10.run (2.0, true);
+        char line[160]; std::snprintf (line, sizeof line, "it plays with every lever at one end and then the other: every sample finite and under full scale (peak %.2f)", h10.maxAbs);
+        CHECK (! h10.bad, line);
     }
     tmp.deleteRecursively();
 

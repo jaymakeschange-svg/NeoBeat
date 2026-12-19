@@ -54,7 +54,7 @@ public:
         tick = 0;
         mod.t = 0.0;
         mod.update (0, sr);
-        applyMod();
+        applyMod (true);
         active = true;
     }
 
@@ -71,7 +71,8 @@ public:
         const bool sends = band.to (pad);
         for (int i = 0; i < n; ++i)
         {
-            if (tick-- <= 0) { tick = 31; if (mod.active()) { mod.update (32, sr); applyMod(); } }
+            if (tick-- <= 0) { tick = 31; if (mod.active()) { mod.update (32, sr); applyMod (false); } }
+            if (rampLeft > 0) { if (--rampLeft == 0) { gL = toL; gR = toR; } else { gL += dGL; gR += dGR; } }
             const int i0 = (int) pos;
             if (i0 >= len - 1) { finish(); return; }
             float l, r;
@@ -101,12 +102,17 @@ public:
 
 private:
     void finish() noexcept { active = false; rendered.reset(); sample.reset(); }
-    void applyMod() noexcept
+    // Level and pan glide to each new value over the 32 samples until the next (step 5: they jumped, which a fast
+    // source or a lever moved quickly made audible as steps); a hit starts at its first value. Pitch still steps:
+    // the read speed changing every 32 samples does not click.
+    void applyMod (bool jump) noexcept
     {
         const float pan = std::max (-1.0f, std::min (1.0f, basePan + (mod.active() ? mod.pan : 0.0f)));
         const float g = gain * (mod.active() ? mod.levelMul : 1.0f);
-        gL = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
-        gR = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
+        toL = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
+        toR = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
+        if (jump) { gL = toL; gR = toR; rampLeft = 0; }
+        else { dGL = (toL - gL) / 32.0f; dGR = (toR - gR) / 32.0f; rampLeft = 32; }
         inc = baseInc * (mod.active() ? std::exp2 (mod.pitch / 12.0) : 1.0);
         sincTable = SincReader::get().tableFor (inc);
     }
@@ -115,6 +121,8 @@ private:
     const float* L = nullptr; const float* R = nullptr;
     int len = 0, tick = 0;
     float sr = 48000.0f, srcRate = 48000.0f, gain = 1.0f, basePan = 0.0f, gL = 1.0f, gR = 1.0f;
+    float toL = 1.0f, toR = 1.0f, dGL = 0.0f, dGR = 0.0f;
+    int rampLeft = 0;
     float chokeGain = 1.0f, chokeStep = 0.01f, fade = 1.0f, fadeStep = 1.0f;
     bool choking = false, algoOn = false;
     double pos = 0.0, inc = 1.0, baseInc = 1.0;

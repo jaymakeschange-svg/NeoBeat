@@ -66,6 +66,10 @@ struct RtState
     ModState mod;
     std::array<std::vector<ResolvedRoute>, kNumPads> padRoutes;
     std::vector<ResolvedRoute> seqRoutes, gridRoutes, masterRoutes;
+    std::vector<ResolvedRoute> swingRoutes, jackRoutes;     // the levers on the swing and on IDM Jack (step 5)
+    // What the levers move on the other Drums layers' lanes: a lever on every lane reaches theirs too, and one put on
+    // a lane of theirs ("drums<N>/pad/<lane>/<macro>") reaches only that lane. Other sources stay on the first layer.
+    std::array<std::array<std::vector<ResolvedRoute>, kNumPads>, kMaxDrums - 1> copyRoutes;
     float glue = 0.4f;
 };
 
@@ -488,19 +492,33 @@ private:
             if (lv->zoneFx[zi].on() && z.src == ZoneSource::Pad && z.index >= 0 && z.index < kNumPads) needDry[(size_t) z.index] = true;
         }
 
-        // ---- routes
-        for (const auto& r : P.mod.routes)
+        // ---- routes, and what the levers move (a lever's target is a route from that lever)
+        auto resolve = [&S] (ModSrc src, const std::string& dest, float depth)
         {
-            ResolvedRoute rr; rr.src = r.src; rr.depth = r.depth;
-            if (! parseDest (r.dest, rr.dest, rr.target, rr.param)) continue;
-            if ((int) rr.dest <= (int) Dest::PadLevel)
+            ResolvedRoute rr; rr.src = src; rr.depth = depth;
+            const int copy = isLever (src) ? copyOfDest (dest) : -1;
+            if (copy >= 0)
+            {   // a lane of another Drums layer: only a lever can be put there
+                if (copy < kMaxDrums - 1 && parseDest (dest.substr (dest.find ('/') + 1), rr.dest, rr.target, rr.param) && (int) rr.dest <= (int) Dest::PadSpace)
+                    for (int p = 0; p < kNumPads; ++p) if (rr.target < 0 || rr.target == p) S.copyRoutes[(size_t) copy][(size_t) p].push_back (rr);
+                return;
+            }
+            if (! parseDest (dest, rr.dest, rr.target, rr.param)) return;
+            if ((int) rr.dest <= (int) Dest::PadSpace)
             {
                 for (int p = 0; p < kNumPads; ++p) if (rr.target < 0 || rr.target == p) S.padRoutes[(size_t) p].push_back (rr);
+                if (isLever (src) && rr.target < 0)      // a lever on every lane: every Drums layer's lanes
+                    for (auto& c : S.copyRoutes) for (auto& v : c) v.push_back (rr);
             }
             else if (rr.dest == Dest::SeqLevel || rr.dest == Dest::SeqPan || rr.dest == Dest::SeqPitch) S.seqRoutes.push_back (rr);
             else if (rr.dest == Dest::GridLevel || rr.dest == Dest::GridPan || rr.dest == Dest::GridPitch) S.gridRoutes.push_back (rr);
             else if (rr.dest == Dest::Master) S.masterRoutes.push_back (rr);
-        }
+            else if (rr.dest == Dest::Swing) S.swingRoutes.push_back (rr);
+            else if (rr.dest == Dest::Jack) S.jackRoutes.push_back (rr);
+        };
+        for (const auto& r : P.mod.routes) resolve (r.src, r.dest, r.depth);
+        for (int l = 0; l < kLevers; ++l)
+            for (const auto& t : P.levers[(size_t) l].targets) resolve ((ModSrc) ((int) ModSrc::Lever1 + l), t.dest, t.depth);
         auto renderMods = [&] (Dest d, int target, const HitContext& hc, int param = -1)
         {
             float sum = 0.0f;
