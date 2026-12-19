@@ -59,11 +59,11 @@ user's listening between steps and about 20 minutes per Windows build):
    its last size (today the editor always opens at 1440 x 900).
 4. **Done 19 Dec.** *More layers of a kind, 2-4.* Several Drums layers; key range, velocity range and MIDI channel per layer; the
    layer limit set from a CPU benchmark (eight proposed).
-5. *Mod room and levers, 1.5-3.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
+5. **Done 19 Dec.** *Mod room and levers, 1.5-3.* The dock rebuilt as the Mod room, better to use and quicker to respond: today each
    voice applies modulation every 32 samples and `applyMod()` (`Source/engine/Engine.h`) jumps to each new value with
    no smoothing. Eight levers at the keyboard strip's left end, each named for what it moves; Ableton sees Lever 1-8;
    today's host parameters (8 global + 13 per lane x 16 = 216) stay, for the first Drums layer.
-6. *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/neobeat/shared/StereoRoom.h`.
+6. **Done 19 Dec.** *Stereoroom, 1-2.5.* Its own whole-preset room; the engine is `Source/neobeat/shared/StereoRoom.h`.
 7. *Presets, 2-3.5.* One-click Save with numbering and tags; the browser (filters, sort, ratings 1-5, Similar, Lock);
    hover audition that cannot outrun NeoBeat; default folders; the small pattern window. The .NJQ format gets its
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
@@ -241,7 +241,7 @@ in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and 
   out on the layers after the first (his list: later); Ableton automation of their lanes (levers, step 5); the
   keyboard strip colours the key map's keys, not the extra Drums layers' lane keys (step 8 reworks the strip).
 
-**Step 6, done 19 Dec** (08:52 to about 11:30). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
+**Step 6, done 19 Dec** (08:52 to 10:32). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 6: the Stereoroom, built".
 - *Its own room for the whole preset* (your choice, 18 Dec): STEREO under the rooms in the layer panel.
 - *One stage, every lane of every layer on it* (the plan): each lane of each Drums layer is a node, and Matrixxxer,
@@ -261,7 +261,7 @@ in `DECISIONS.md`, "19 December 2026 — NeoBeat 3.0, step 4: several Drums and 
 - *CPU:* all 64 lanes of four Drums layers on the stage and travelling, the room on, cost less than this machine's
   spread between runs (77.5% against 79.4% without). Layermax read 8.7%: step 5's 9.3% was the spread.
 
-**Step 5, done 19 Dec** (02:55 to about 07:00). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
+**Step 5, done 19 Dec** (04:15 to 07:00). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 5: the Mod room and the levers, built".
 - *Eight levers at the keyboard strip's left end* (the plan), named Tone, Decay, Drive, Hollow, Tune, Space, Swing and
   Jack in a new preset, each on every lane. Ableton sees Lever 1-8. The middle moves nothing; up adds, down takes away.
