@@ -146,8 +146,11 @@ target_link_libraries (test_jack PRIVATE Threads::Threads)
 target_link_libraries (test_chain PRIVATE Threads::Threads)
 # The workstation test is one long main() with dozens of project copies in it, and MSVC gives each block its
 # own stack space: 8 MB for its main thread (the engine's own threads keep Windows' 1 MB, as in the plugin).
+# The sound-engine test is the same kind: its main() needs about 1.2 MB laid out that way (gcc with
+# -fstack-reuse=none), past Windows' 1 MB, and it stopped before its first line on the Windows runner.
 if (MSVC)
     target_link_options (test_workstation PRIVATE /STACK:8388608)
+    target_link_options (test_chain PRIVATE /STACK:8388608)
 endif()
 target_include_directories (test_fx PRIVATE Source)
 target_link_libraries (test_fx PRIVATE Threads::Threads)
