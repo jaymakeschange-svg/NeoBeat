@@ -613,6 +613,30 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 22 December 2026 — NeoBeat 3.1 after the first tries: every key, at once, and an empty start
+
+What the user asked for once NeoBeat 3.1 was in Ableton, and how each was made. Code: `Workstation.h` (`KeyRun`,
+`armRun`, `gridRun`, `scheduleGrid`), `Project.h` (`gridKeys`, `inUse`), `PluginProcessor.cpp` (`startEmpty`),
+`ProjectIO.h`, `Inspector.cpp`, `Frame.cpp`. Tests: section 19 of `tools/HostTest.cpp`.
+
+| Asked | Made |
+|---|---|
+| 19 Dec, evening: *"The plan was for Key mode to allow any sequence to play from whatever key I want, not just from c3"*, then *"no, key mode auto maps across the entire range, not just from c3 up"* | KEY mode maps every key the layer hears; C3 plays the sequence as written, C1 two octaves down. A key map zone "A Drums sequence" narrows it to that zone's keys, with the zone's root as written. |
+| 19 Dec, evening: *"there's a slight delay when pressing the key"* | A sequence starts at once by default; the wait for the next bar (or beat) stays as a choice. |
+| 19 Dec: *"I want the plugin to start fresh everytime"*; 22 Dec: *"100% clean and empty, only with the tab of the function I choose from the startup, or whatever architecture a preset has"* | A new NeoBeat holds nothing from its very first block, before any window opens: no layer, no pattern, nothing sounding, even inserted while Ableton plays. The layer panel shows only what was chosen or what the preset holds. Saved while still empty, it reopens empty on its start screen. |
+| 22 Dec: *"Always save as a numbered file"* | As it was: no "Save over" item. |
+| 22 Dec, latch: a different key moves the pitch and keeps playing, only the same key stops it: *"Yes"* | Made so, for Drums sequences and for Layermax patterns. |
+| 22 Dec, Layermax patterns on keys get hold or latch, a start and a group: *"Yes"* | One set of these for the Layermax layer, shown on a key map zone "A Layermax pattern". |
+
+**What had to change to do it.** A Layermax pattern played from a key used to run only while the main sequence ran, on
+the main sequence's position, and could skip its first column. It now has a clock of its own, as a Drums layer's keys
+have: from its first column, with Ableton stopped or playing, whether or not the main sequence runs, and each stops the
+other when they share a group.
+
+**Measured.** Host test, 145 checks a run. A Layermax pattern on E1 with Ableton stopped: silent before the key, 0.145 at
+its peak in the 85 ms after it. A new NeoBeat inserted while Ableton plays: no hits in three seconds, the loudest sample
+at -145 dB (the dither).
+
 ## 19 December 2026 — NeoBeat 3.1, steps 7 and 8: presets and sequence keys, built as one
 
 **Asked (the user, 19 Dec, 11:06):** *"combine steps 7 and 8, then give me a working windows version to test before
@@ -657,7 +681,7 @@ window in `Source/ui/KitRoom.cpp`; the sequence keys in `Source/engine/Project.h
 | Per Drums layer | Each Drums layer in KEY mode has its own: HELD or LATCH, NEXT BAR, NEXT BEAT or AT ONCE, TRANSPOSE, and a GROUP (none, 1-4). They show in the lane box when KEY is on, and on the keyboard strip a right-click on a key opens them for the layer that key starts. Saved with the project and in presets; an older project gets the defaults, which play as KEY mode did. |
 | The next bar | The next multiple of four beats in Ableton's song position (4/4, as scene changes already wait). The sequence starts from its step 1 on that bar, on the sample, and stays in time with Ableton. Before this, a key joined the pattern wherever Ableton's position had it. |
 | Ableton stopped | No bar to wait for: it starts at once, from the key's own sample, on NeoBeat's clock. |
-| Latch | Any key press while it plays or waits stops it; Ableton stopping stops it too (fix N2's proposal). Held: lifting the last key stops it; if Ableton stops while a key is down it plays on from where it was. |
+| Latch | *Changed 22 Dec: another key moves the pitch and it plays on; only the same key stops it (above).* Any key press while it plays or waits stops it; Ableton stopping stops it too (fix N2's proposal). Held: lifting the last key stops it; if Ableton stops while a key is down it plays on from where it was. |
 | Groups | A layer that starts stops the others in its group, even if their key is still down. |
 | The first Drums layer's key range | It now listens only within its Layer tab key range, as the other Drums layers already did, so C3 can start Drums 1 and D3 Drums 2. Its default range is every key, so nothing changes until it is set. |
 | Shown on the keyboard | Keys that start a sequence show that Drums layer's colour; the editor's own keyboard now starts sequences as a MIDI key does. |
@@ -931,6 +955,6 @@ keyboard strip, the FX, Mod and Mix rooms), the top bar and layout in `Source/ui
 | IDM Jack's third axis (micro-timing 1–100 ms) — confirmed? | 26 Nov | It came from research, not from the brief |
 | The five calls in "Claude's calls in this build" (27 Nov): seed per switch-on with LOCK, self-randomise not moving the knobs, ON as a host parameter, one lane list for Jack and ROLL, burst hits advancing the per-hit seed | 27 Nov | Nothing - built that way for the test; any can change |
 | NeoBeat's flat `Source/shared/` vs the other two trees' nested `Source/neobeat/shared/rooms/` | 26 Nov | **Closed 18 Dec:** the shared code lives on the `shared` branch and NeoBeat uses `Source/neobeat/` like the other two (`house-rules.md`, "The shared code") |
-| Save over the preset that is loaded: one-click SAVE always makes a new numbered file; is a "Save over <name>" item in SAVE's right-click menu wanted? | 19 Dec (steps 7 and 8) | Nothing: SAVE works without it |
-| Latch: any key press stops a latched sequence. Should a different key instead move it to that key's pitch and keep playing, with only the same key stopping it? | 19 Dec | Nothing: it works as fix N2 proposed |
-| Layermax pattern zones in the key map: give them HELD/LATCH, the start and groups too (they play while held now)? | 19 Dec | Nothing |
+| Save over the preset that is loaded: one-click SAVE always makes a new numbered file; is a "Save over <name>" item in SAVE's right-click menu wanted? | 19 Dec (steps 7 and 8) | **Closed 22 Dec:** *"Always save as a numbered file"*; no such item |
+| Latch: any key press stops a latched sequence. Should a different key instead move it to that key's pitch and keep playing, with only the same key stopping it? | 19 Dec | **Closed 22 Dec:** yes, a different key moves the pitch; built |
+| Layermax pattern zones in the key map: give them HELD/LATCH, the start and groups too (they play while held now)? | 19 Dec | **Closed 22 Dec:** yes; built |

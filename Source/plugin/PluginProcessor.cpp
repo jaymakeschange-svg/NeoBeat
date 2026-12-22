@@ -108,9 +108,20 @@ NeoBeatProcessor::NeoBeatProcessor()
     registerPadTargets();
     jackNextPass();
     bandsApply();
+    // A new NeoBeat starts empty (the user, 22 Dec): no layer and no sequence from its first block, so nothing plays
+    // before a function or a preset is chosen. A set reopening, or a default preset, fills it.
+    if (startEmpty)
+    {
+        project.inUse = 0;
+        for (int s = 0; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = 32; pattern.loadScene (s, empty); }
+        presetName = "New";
+        freshDone = true;
+    }
     publishLive();
     startTimer (30);
 }
+
+bool NeoBeatProcessor::startEmpty = true;
 
 // ------------------------------------------------------------------------- the global randomiser
 //
@@ -1009,9 +1020,12 @@ void NeoBeatProcessor::publishDrums()
         }
     }
     d->first = project.keys;
+    d->grid = project.gridKeys;
     for (const auto& z : project.keymap.zones)
         if (z.src == nb::ZoneSource::Sequence && d->numSeqZones < (int) d->seqZones.size())
             d->seqZones[(size_t) d->numSeqZones++] = { z.index, z.loKey, z.hiKey, z.root };
+        else if (z.src == nb::ZoneSource::GridPattern && d->numGridZones < (int) d->gridZones.size())
+            d->gridZones[(size_t) d->numGridZones++] = { z.index, z.loKey, z.hiKey, z.loVel, z.hiVel };
     ws->publishDrums (std::move (d));
 }
 
@@ -2150,8 +2164,8 @@ void NeoBeatProcessor::setStateInformation (const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     stateRestored.store (true);
-    showStart.store (false);              // a project reopens where it was left, not on the start screen
     applyState (*xml, Apply::Host);
+    showStart.store (project.inUse == 0);  // a project reopens where it was left; one still empty, on the start screen
 }
 
 // how: Host - a set reopening (editor size and all); Preset - a preset loaded by hand (the host hears the new

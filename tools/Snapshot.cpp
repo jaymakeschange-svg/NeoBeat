@@ -18,6 +18,7 @@ static void pump (NeoBeatProcessor& proc, int ms)
 
 int main (int argc, char** argv)
 {
+    NeoBeatProcessor::startEmpty = false;     // the tools build their own states from the old defaults
     juce::ScopedJuceInitialiser_GUI init;
     const juce::File outDir (juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "shots"));
     outDir.createDirectory();

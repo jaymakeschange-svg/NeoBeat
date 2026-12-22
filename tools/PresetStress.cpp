@@ -101,6 +101,7 @@ void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (
 
 int main (int argc, char** argv)
 {
+    NeoBeatProcessor::startEmpty = false;     // the tools build their own states from the old defaults
     // settings, presets and what the learner knows go to a folder of their own, as in the host test
     const auto sharedDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_stress_shared");
     sharedDir.deleteRecursively(); sharedDir.createDirectory();

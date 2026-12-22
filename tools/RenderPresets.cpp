@@ -348,6 +348,7 @@ bool writeWav24 (const juce::File& f, const juce::AudioBuffer<float>& b)
 
 int main (int argc, char** argv)
 {
+    NeoBeatProcessor::startEmpty = false;     // the tools build their own states from the old defaults
     // Settings, user presets and what the learner knows go to a folder of their own, empty at the
     // start: a default sequence chosen in someone's settings would otherwise change every render.
     const auto sharedDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_render_shared");

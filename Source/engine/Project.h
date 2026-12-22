@@ -540,6 +540,7 @@ struct Project
     // on the start screen): bit 1 Drums, 2 Layermax, 4 Matrixxxer, 8 Sampler. A layer not in it is not shown and
     // not heard. Projects from before have all four.
     int inUse = 15;
+    SeqKeys gridKeys;                                   // how a key map zone starts a Layermax pattern (transpose unused)
     std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
     StereoSettings stereo;                              // the Stereoroom (step 6)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)

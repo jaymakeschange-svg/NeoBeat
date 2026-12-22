@@ -876,7 +876,7 @@ private:
             if (d <= 0) ctx.proc.setParam ("mode", 1.0f);
             else if (d <= (int) ctx.P().drums.size()) ctx.P().drums[(size_t) d - 1].mode = 1;
         };
-        f.combo ("PLAYS", { "A lane", "A sample file", "A whole kit (across the keys)", "A node and its effect", "A Layermax pattern (while held)", "A Drums sequence (from these keys)" }, (int) z.src,
+        f.combo ("PLAYS", { "A lane", "A sample file", "A whole kit (across the keys)", "A node and its effect", "A Layermax pattern", "A Drums sequence (from these keys)" }, (int) z.src,
                  [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->src = (nb::ZoneSource) s; x->index = 0; if (x->src == nb::ZoneSource::Sequence) keyMode (0); ctx.changed(); } });
         juce::StringArray idx;
         switch (z.src)
@@ -889,6 +889,13 @@ private:
             default: break;
         }
         if (! idx.isEmpty()) f.combo ("WHICH", idx, z.index, [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->index = s; if (x->src == nb::ZoneSource::Sequence) keyMode (s); ctx.changed(); } });
+        if (z.src == nb::ZoneSource::GridPattern)
+        {   // one setting for every Layermax pattern zone (step 8, the user's answer of 22 Dec)
+            auto& gk = ctx.P().gridKeys;
+            f.combo ("HOLD", { "Held: plays while the key is down", "Latch: the same key again stops it" }, gk.hold, [this] (int s) { ctx.P().gridKeys.hold = s; ctx.changed (false); });
+            f.combo ("START", { "On the next bar", "On the next beat", "At once" }, gk.start, [this] (int s) { ctx.P().gridKeys.start = s; ctx.changed (false); });
+            f.combo ("GROUP", { "No group", "Group 1", "Group 2", "Group 3", "Group 4" }, gk.group, [this] (int s) { ctx.P().gridKeys.group = s; ctx.changed (false); });
+        }
         if (z.src == nb::ZoneSource::Sequence)
             f.text ("A key in this zone starts that Drums layer's sequence (the layer is in KEY mode). The zone's root key plays it as written; the others move its pitch, unless TRANSPOSE is off in the Drums room. Held or latch, where it starts and its group are set there too.", 66);
         if ((z.src == nb::ZoneSource::Sample || z.src == nb::ZoneSource::Kit) && ctx.P().samplers > 1)

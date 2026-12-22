@@ -6,7 +6,7 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 19 December 2026 (the NeoBeat build: steps 7 and 8 done together as NeoBeat 3.1, a plugin beside the installed NeoBeat; the handoff at the top says where it stands). Earlier on 18 December: (the NeoBeat build: step 2, the sound engine, done). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+Last updated 22 December 2026 (NeoBeat 3.1 after the first tries: every key, at once, an empty start; step 9 approved; a new interface, glass, being drawn). Earlier, 19 December: (the NeoBeat build: steps 7 and 8 done together as NeoBeat 3.1, a plugin beside the installed NeoBeat; the handoff at the top says where it stands). Earlier on 18 December: (the NeoBeat build: step 2, the sound engine, done). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
 decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
 browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
 dense-noise layer, the house and techno presets).
@@ -31,9 +31,11 @@ words for each decision.
 
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that
-build to be **NeoBeat 3.1**, installed beside his working NeoBeat; the build branch now makes NeoBeat 3.1. Step 9,
-Preset Design, is next, after he has tried 3.1 (ask before using `D:\01TxtSamplerSounds\Learner`). The questions
-from steps 2 and 4 are answered (below); steps 5 and 6 asked none; steps 7 and 8 asked three (below, and in the chat). The user asked (18 Dec,
+build to be **NeoBeat 3.1**, installed beside his working NeoBeat; the build branch now makes NeoBeat 3.1. He tried it
+on 19 and 22 Dec; what he asked to change is built ("After the first tries" below). Step 9, Preset Design, is next and
+approved (22 Dec): `D:\01TxtSamplerSounds\Learner` may be used, and the ten best save themselves. In tandem a new
+interface is being drawn ("The interface: glass" below): step 9's own screens wait for it. Every question from steps 2
+to 8 is answered. The user asked (18 Dec,
 16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
 commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
 (the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
@@ -72,7 +74,7 @@ user's listening between steps and about 20 minutes per Windows build):
 8. **Done 19 Dec.** *Sequences on keys, 1-1.5.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
    off), and keys can be grouped; held by default: lifting the key stops the sequence (latch stays an option).
 9. *Preset Design, 3-5.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
-   Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, never saved by themselves; 14 vibes,
+   Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, and saved by themselves (22 Dec; it was: never); 14 vibes,
    any two combined; each vibe suggests a tempo, or the user's own, or Ableton's; Flux switches between order and chaos
    (in the chain, from a key or from a lever). New patterns needed: Jungle breakbeats, Flux's 7-beat accent cycle. The
    code goes in the shared folder; Batchcut does not get it now.
@@ -261,13 +263,37 @@ one".
   at 4 ms a row plays none of them; 40 rows tried in a row tell Ableton nothing and leave no undo steps.
 - *The pattern window* in the Drums room's top left, with the same rules; the kit menu is gone (the stock kits are in
   the preset window).
-- *Sequence keys* (fix N2): in KEY mode a key from C3 starts the Drums layer's sequence, held by default (latch an
+- *Sequence keys* (fix N2; changed since, see "After the first tries"): in KEY mode a key from C3 starts the Drums layer's sequence, held by default (latch an
   option), on Ableton's next bar by default (next beat or at once as options), transposed by the key (can be turned
   off), and in a group if set (starting one stops the others). Set in the lane box when KEY is on, or by right-clicking
   a key on the keyboard strip.
 - *Tests:* the eight test programs pass; the host test passes on seeds 7, 2026, 31337, 5 and 1234 (136 checks each,
   37 new); pluginval at strictness 10 on seeds 1, 2 and 3; snapshots 46 to 49. All 251 factory renders are
   bit-identical to step 6's.
+
+**After the first tries, 19 to 22 Dec.** The user's words and how each was made are in `DECISIONS.md`, "22 December 2026
+— NeoBeat 3.1 after the first tries: every key, at once, and an empty start".
+- *Keys:* KEY mode covers every key, not only C3 and up; a key map zone can start a Drums sequence from its own keys.
+- *No delay:* a sequence starts at once; the next bar and the next beat stay as choices.
+- *Latch:* a different key moves the pitch and it plays on; the same key stops it.
+- *Layermax patterns on keys:* hold or latch, a start and a group, on a clock of their own.
+- *A new NeoBeat is empty:* no layer, no pattern, no sound until a function or a preset is chosen.
+- *SAVE:* always a new numbered file; no "Save over".
+
+**The interface: glass, asked 22 Dec** (10:12 to 10:34). In tandem with the build, for NeoBeat only, and *"not a redesign of
+the whole plugin, but rather the wrapper, although some things might be moved to make it work"*. In the user's words:
+- What is wrong now: *"it looks rather plasticly and cheap, I want something glassy, high end, transparent, spacey, and
+  minimal. An interface that still looks good after many times opening."*
+- *"Responsive ui that moves with liquid sleekness, waveforms shown as moving and sequenced according to real time
+  playing."*
+- *"I like Cradle's design language, not the slate machines as they are too busy graphically for me."*
+- *"Can you make it so that it looks like the synth is a physical glass transparent box with circutry underneath like
+  these examples"* (a frosted clear block with its parts inside; a frosted faceplate over a circuit board; a clear
+  Machinedrum; a clear organ with lit edges).
+
+The drawings are on one canvas, *NeoBeat glass interface* (https://claude.ai/artifact/HKBHyWzoyBNAH9XTE47wRo): the Drums
+room, which plays, and the empty start. The box is a 3D model, rendered; the controls, the text, the waveforms and the
+lights lie over the render. Nothing in the plugin changes until he has approved a drawing.
 
 **Step 6, done 19 Dec** (08:52 to 10:32). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 6: the Stereoroom, built".
@@ -515,7 +541,8 @@ several layers of a kind moved to phase 2, straight after the frame (presets 3, 
 - Window: *"I don't want a plugin that size. It should start the same aize as neobeat and be resizable."* - it starts
   at today's 1440 x 900 and resizes as now (720 x 450 to 2160 x 1350, fixed 16:10); no fit-to-screen. Proposed: a saved
   project reopens at the size it was left at (today the editor always opens at 1440 x 900).
-- Preset Design: the ten best are marked and first in the row only, never saved by themselves. The Neumann vibe is
+- Preset Design: the ten best are marked and first in the row only, never saved by themselves (*changed 22 Dec: they
+  save themselves*). The Neumann vibe is
   **Flux** and *"allow it to switch yes"* - it switches between order and chaos (in the chain, from a key or from a
   lever). All fourteen vibes stay and two can be combined. Tempo: each vibe suggests one; the user can set their own or
   follow Ableton. Batchcut: *"save the code for it, but dont implement it now"* - Preset Design's code goes in the

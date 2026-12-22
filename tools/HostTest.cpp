@@ -133,6 +133,7 @@ static void randomEdit (NeoBeatProcessor& p, juce::Random& r)
 
 int main (int argc, char** argv)
 {
+    NeoBeatProcessor::startEmpty = false;     // the tools build their own states from the old defaults
     // the tests keep their settings, presets and what the learner knows away from the real ones
     const auto sharedDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_hosttest_shared");
     sharedDir.deleteRecursively(); sharedDir.createDirectory();
@@ -1070,11 +1071,13 @@ int main (int argc, char** argv)
         auto p = std::make_unique<NeoBeatProcessor>();
         Host h (*p); h.prepare (48000.0, 512);
         const double perBlock = h.bpm / 60.0 * h.block / h.sr;
+        float peak = 0.0f;                            // the loudest sample since it was last put back to 0
         auto step = [&] (std::initializer_list<std::pair<int, bool>> notes = {}, int at = 0)
         {
             juce::AudioBuffer<float> buf (2, h.block); juce::MidiBuffer m;
             for (const auto& [note, on] : notes) m.addEvent (on ? juce::MidiMessage::noteOn (1, note, (juce::uint8) 100) : juce::MidiMessage::noteOff (1, note), at);
             p->processBlock (buf, m);
+            peak = std::max (peak, buf.getMagnitude (0, h.block));
             if (h.playing) h.ppq += perBlock;
         };
         auto runTo = [&] (double ppq) { int guard = 0; while (h.ppq + perBlock <= ppq && guard++ < 100000) step(); };
@@ -1123,8 +1126,16 @@ int main (int argc, char** argv)
         step ({ { 60, true } }); step ({ { 60, false } });
         step();
         CHECK (latched && p->playStep.load() < 0, "latch: a press starts it, it keeps playing with no key down, the next press stops it");
+        // latch: another key moves the pitch and it plays on in time; that key again stops it (the user, 22 Dec)
         step ({ { 60, true } }); step ({ { 60, false } });
-        runTo (26.0);
+        runTo (25.0);
+        const int stepBefore = p->playStep.load();
+        step ({ { 65, true } }); step ({ { 65, false } });
+        const bool moved = p->workstation().keySemitones (0) == 5 && p->playStep.load() >= stepBefore && stepBefore >= 0;
+        step ({ { 65, true } }); step ({ { 65, false } });
+        CHECK (moved && p->playStep.load() < 0, "latch: another key moves it 5 semitones and it plays on in time; the same key again stops it");
+        step ({ { 60, true } }); step ({ { 60, false } });
+        runTo (30.0);
         const bool againOn = p->playStep.load() >= 0;
         h.playing = false; step(); step();
         CHECK (againOn && p->playStep.load() < 0, "latch: Ableton stopping stops it too");
@@ -1163,6 +1174,44 @@ int main (int argc, char** argv)
             step ({ { 36, false } }); step();
             CHECK (any, "no zone: every key starts it, C1 two octaves below C3");
         }
+        // Layermax patterns on keys (the user, 22 Dec): with Ableton stopped, held, latched, another key, and a group
+        {
+            auto& P = p->project; auto& ws = p->workstation();
+            for (int g = 0; g < 2; ++g) P.grid.patterns[(size_t) g].cells[0] = nb::GridPattern::pack (220, 128, 128, nb::GridPattern::kOn);
+            const auto zonesBefore = P.keymap.zones;
+            for (int g = 0; g < 2; ++g) { nb::Zone z; z.src = nb::ZoneSource::GridPattern; z.index = g; z.loKey = z.hiKey = z.root = 40 + g; P.keymap.zones.push_back (z); }
+            P.layerMix[(size_t) nb::kLayerDrums].keyLo = 60;      // KEY mode takes every key: here the low ones are Layermax's
+            P.gridKeys = {}; p->projectChanged();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+            for (int k = 0; k < 400; ++k) step();             // four seconds: what sounded before has died away
+            peak = 0.0f; for (int k = 0; k < 10; ++k) step();
+            const float before = peak;
+            const bool quiet = ws.gridCol.load() < 0;
+            peak = 0.0f; step ({ { 40, true } });
+            const bool on = ws.gridCol.load() == 0;
+            for (int k = 0; k < 7; ++k) step();
+            const float first = peak;
+            for (int k = 0; k < 23; ++k) step();
+            const bool runs = ws.gridCol.load() > 0;
+            step ({ { 40, false } }); step();
+            CHECK (quiet && on && runs && ws.gridCol.load() < 0, "a Layermax pattern on E1, Ableton stopped: the key starts it at once from its first column, it runs, lifting stops it");
+            CHECK (first > before + 0.01f, ("and its first column sounds: peak " + juce::String (first, 3) + " in the first 85 ms, " + juce::String (before, 3) + " before the key").toRawUTF8());
+            P.gridKeys.hold = 1; P.gridKeys.group = 2; P.keys.group = 2; p->projectChanged();
+            step ({ { 40, true } }); step ({ { 40, false } });
+            for (int k = 0; k < 20; ++k) step();
+            const int colBefore = ws.gridCol.load();
+            step ({ { 41, true } }); step ({ { 41, false } });
+            const bool on2 = colBefore > 0 && ws.gridCol.load() >= colBefore;
+            step ({ { 60, true } }); step();
+            const bool drumsTook = p->playStep.load() >= 0 && ws.gridCol.load() < 0;
+            step ({ { 40, true } }); step ({ { 40, false } }); step();
+            const bool gridTook = ws.gridCol.load() >= 0 && p->playStep.load() < 0;
+            step ({ { 60, false } }); step ({ { 40, true } }); step ({ { 40, false } }); step();
+            CHECK (on2 && drumsTook && gridTook && ws.gridCol.load() < 0,
+                   "latched: another key moves to its pattern in time; in one group with Drums each stops the other; the same key again stops it");
+            P.keymap.zones = zonesBefore; P.gridKeys = {}; P.keys.group = 0; P.layerMix[(size_t) nb::kLayerDrums].keyLo = 0; p->projectChanged();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        }
         // groups: Drums 1 on C3 and Drums 2 on D3, both in group 1; starting one stops the other
         const int d = p->addDrumsLayer();
         if (d > 0)
@@ -1196,12 +1245,27 @@ int main (int argc, char** argv)
         CHECK (! h.bad, "every sample finite after the sequence keys");
         // a new NeoBeat opening on its start screen starts fresh: no layer, no sequence, until one is chosen
         {
+            NeoBeatProcessor::startEmpty = true;
             auto fresh = std::make_unique<NeoBeatProcessor>();
+            NeoBeatProcessor::startEmpty = false;
             fresh->prepareToPlay (48000.0, 512);
+            const bool nothingFirst = fresh->project.inUse == 0;     // before any window opens
             auto ed = std::unique_ptr<juce::AudioProcessorEditor> (fresh->createEditor());
             nb::Pattern pat; fresh->snapshotPattern (pat);
             int hits = 0; for (int t = 0; t < nb::kNumPads; ++t) for (int st = 0; st < pat.length; ++st) hits += pat.steps[(size_t) t][(size_t) st].vel > 0 ? 1 : 0;
-            const bool empty = fresh->project.inUse == 0 && hits == 0 && shownLayersEmpty (fresh->project);
+            const bool empty = nothingFirst && fresh->project.inUse == 0 && hits == 0 && shownLayersEmpty (fresh->project);
+            {
+                juce::MemoryBlock st0; fresh->getStateInformation (st0);
+                auto again = std::make_unique<NeoBeatProcessor>();
+                again->setStateInformation (st0.getData(), (int) st0.getSize());
+                CHECK (again->project.inUse == 0 && again->showStart.load(), "saved while still empty, it reopens empty, on its start screen");
+            }
+            {   // Ableton already playing when it is inserted: silence until something is chosen
+                Host hf (*fresh); hf.prepare (48000.0, 512); hf.playing = true; hf.run (3.0, false);      // no keys from outside
+                uint32_t any = 0; for (int t = 0; t < nb::kNumPads; ++t) any += fresh->hitCountOf (0, t);
+                const float dB = juce::Decibels::gainToDecibels (hf.maxAbs, -400.0f);
+                CHECK (any == 0 && dB < -140.0f, ("inserted while Ableton plays, it plays nothing: " + juce::String ((int) any) + " hits, the loudest sample at " + juce::String (dB, 0) + " dB").toRawUTF8());
+            }
             fresh->loadPreset (3);
             CHECK (empty && (fresh->project.inUse & 1) != 0 && nb::layerExists (fresh->project, nb::kLayerDrums) && ! nb::layerExists (fresh->project, nb::kLayerGrid),
                    "a new NeoBeat on its start screen: no layer and no hits; a pattern chosen brings the Drums layer alone");

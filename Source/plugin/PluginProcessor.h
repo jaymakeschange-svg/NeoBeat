@@ -349,6 +349,7 @@ private:
     bool freshDone = false;
 public:
     void startFresh();                          // a new NeoBeat on its start screen: no layer, no sequence (editor's thread)
+    static bool startEmpty;                     // a new NeoBeat starts with no layer (the test tools turn it off)
 private:
     bool startupDone = false;
 
