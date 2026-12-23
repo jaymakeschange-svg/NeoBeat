@@ -109,7 +109,7 @@ bool tabFxMenu (Ctx& ctx, int tab, int base, int result)
     auto& T = ctx.P().tabFx[(size_t) tab];
     if (id == kOpenId)
     {
-        ctx.chainTab = tab; ctx.chainRow = ctx.chainSlot = 0; ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = ctx.toneOpen = false;
+        ctx.shutWindows(); ctx.chainTab = tab; ctx.chainRow = ctx.chainSlot = 0;
         if (ctx.refreshAll) ctx.refreshAll();
         return true;
     }

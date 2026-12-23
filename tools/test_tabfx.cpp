@@ -12,9 +12,7 @@
 #include <random>
 #include <string>
 #include <thread>
-#if defined(__SSE2__) || defined(_M_X64)
- #include <xmmintrin.h>
-#endif
+#include "../Source/neobeat/dsp/NoTinyNumbers.h"
 
 using namespace nb;
 static int failures = 0;
@@ -139,9 +137,7 @@ static ChainSettings bare() { ChainSettings c; c.colourAmount = 0.0f; c.compOn =
 int main (int argc, char** argv)
 {
     if (argc > 1) outDir = argv[1];
-#if defined(__SSE2__) || defined(_M_X64)
-    _mm_setcsr (_mm_getcsr() | 0x8040);          // as a host's audio thread runs the plugin: no denormals
-#endif
+    const nb::NoTinyNumbers noTiny;              // as a host's audio thread runs the plugin: no denormals
     const auto t0 = std::chrono::steady_clock::now();
 
     std::printf ("\n1. every effect by itself\n");

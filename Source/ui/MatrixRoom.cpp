@@ -523,6 +523,7 @@ public:
         for (auto* b : { &prev, &next, &save, &init, &onOff, &play }) addAndMakeVisible (b);
         prev.onClick = [this] { step (-1); };
         next.onClick = [this] { step (1); };
+        if (nb::kTester) { prev.setVisible (false); next.setVisible (false); }        // nothing to step through: INIT, and what you saved, are in the list
         save.onClick = [this] { saveUser(); };
         init.onClick = [this] { pick (1); };
         onOff.setClickingTogglesState (true);
@@ -545,7 +546,7 @@ public:
     }
 
     juce::String section() const { const int v = ctx.P().matrix.view; return v == 0 ? "Sequencer" : v == 1 ? "OneShot" : "Sample"; }
-    std::vector<std::string> factoryNames() const { const int v = ctx.P().matrix.view; return v == 0 ? nb::seqNames() : v == 1 ? nb::oneShotNames() : nb::sampleNames(); }
+    std::vector<std::string> factoryNames() const { const int v = ctx.P().matrix.view; if (nb::kTester) return { "INIT" }; return v == 0 ? nb::seqNames() : v == 1 ? nb::oneShotNames() : nb::sampleNames(); }
 
     void pick (int id)
     {

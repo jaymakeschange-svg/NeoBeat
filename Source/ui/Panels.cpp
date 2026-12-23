@@ -110,10 +110,10 @@ public:
     }
     void mouseDown (const juce::MouseEvent&) override { grab = value; }
     void mouseDrag (const juce::MouseEvent& e) override { change (grab - e.getDistanceFromDragStartY() / 5); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { change (value + (w.deltaY > 0 ? 1 : -1)); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { change (value + wheel (w)); }
 private:
     void change (int v) { v = juce::jlimit (minV, maxV, v); if (v != value) { value = v; repaint(); if (onChange) onChange (v); } }
-    int minV, maxV, value = 0, grab = 0;
+    int minV, maxV, value = 0, grab = 0; nsr::WheelSteps wheel;
 };
 
 // a file you can drag out of NeoBeat (into the host's timeline, or a folder)
@@ -183,7 +183,7 @@ public:
     juce::File folder() const
     {
         const auto st = shared::Settings::load();
-        return st.exportFolder.isNotEmpty() ? juce::File (st.exportFolder) : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Marbelite").getChildFile ("Exports");
+        return st.exportFolder.isNotEmpty() ? juce::File (st.exportFolder) : shared::ownWork().getChildFile ("Exports");
     }
     void refresh() override
     {
@@ -391,15 +391,15 @@ public:
                           "and puts them on the lanes in place of the stock sounds, each brought to the stock sounds' loudness.", { 20, 82, getWidth() - 40, 56 });
             paintText (g, "Every sound gets a place: the 16 that fit the lanes best go there, and all of them (up to 64) become Layermax's rows.", { 20, 204, 300, 70 }, 11.5f, C::dim());
             paintText (g, "Only clean single hits are considered (not clipped, clear of their noise, a usable length), no two alike, and what you rated highly before counts.", { 340, 204, 300, 70 }, 11.5f, C::dim());
-            paintText (g, "One undo step in the sequencer's room takes it all back.", { 20, 290, 600, 20 }, 11.5f, C::dim());
+            paintText (g, "One Undo in the Drums room takes it all back.", { 20, 290, 600, 20 }, 11.5f, C::dim());
             return;
         }
         paintText (g, report.found == 0 ? juce::String ("No audio files in that folder.")
                       : juce::String (report.found) + " files found, " + juce::String (report.lanes) + " lanes filled" + (report.rows > 0 ? ", " + juce::String (report.rows) + " Layermax rows" : juce::String())
-                        + (wasMusical ? " (the most musical)." : " (all).") + "  Undo in the sequencer's room takes it back.", { 20, 82, getWidth() - 40, 36 });
+                        + (wasMusical ? " (the most musical)." : " (all).") + "  Undo in the Drums room takes it back.", { 20, 82, getWidth() - 40, 36 });
         g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain))); g.setColour (C::text());
         for (int i = 0; i < report.lines.size() && i < 16; ++i) g.drawText (report.lines[i], 20, 128 + i * 22, getWidth() - 40, 20, juce::Justification::centredLeft, true);
-        paintText (g, "Not the lane you would have chosen? Drop that file on the pad you want: NeoBeat learns from where you put sounds, and from the stars in the inspector.", { 20, 490, getWidth() - 40, 40 }, 11.5f, C::dim());
+        paintText (g, "Not the lane you would have chosen? Drop that file on the lane you want: NeoBeat learns from where you put sounds, and from your rating (right-click a lane).", { 20, 490, getWidth() - 40, 40 }, 11.5f, C::dim());
     }
 private:
     Ctx& ctx;

@@ -13,12 +13,9 @@ class SaveButton final : public juce::TextButton
 {
 public:
     SaveButton() : juce::TextButton ("SAVE") {}
-    std::function<void()> onRightClick;
-    void clicked (const juce::ModifierKeys& m) override
-    {
-        if (m.isPopupMenu()) { if (onRightClick) onRightClick(); }
-        else juce::TextButton::clicked (m);
-    }
+    // Not JUCE's own onClick: that is called for a right-click as well, after this. (Each look at the menu saved the preset once more.)
+    std::function<void()> onSave, onRightClick;
+    void clicked (const juce::ModifierKeys& m) override { if (auto& f = m.isPopupMenu() ? onRightClick : onSave) f(); }
 };
 
 DragText::DragText (Ctx& c) : ctx (c) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
@@ -54,8 +51,8 @@ void DragText::mouseDoubleClick (const juce::MouseEvent&)
 }
 void DragText::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
-    if (! set || ! canDrag()) return;
-    if (param != nullptr && ! held) param->beginChangeGesture(); set (juce::jlimit (lo, hi, get() + w.deltaY * (hi - lo) * 0.05f)); if (param != nullptr && ! held) param->endChangeGesture(); tick();
+    const float up = nsr::wheelUp (w); if (! set || ! canDrag() || up == 0.0f) return;
+    if (param != nullptr && ! held) param->beginChangeGesture(); set (juce::jlimit (lo, hi, get() + up * (hi - lo) * 0.05f)); if (param != nullptr && ! held) param->endChangeGesture(); tick();
 }
 
 class Header final : public juce::Component, public Part
@@ -100,7 +97,7 @@ public:
         save.getProperties().set ("strong", true);
         home.onClick = [this] { ctx.home = true; if (ctx.refreshAll) ctx.refreshAll(); };
         home.setTooltip ("Back to the start screen: pick a function, or a preset");
-        save.onClick = [this] { saveNow(); };
+        save.onSave = [this] { saveNow(); };
         save.onRightClick = [this] { saveMenu(); };
         save.setTooltip ("Save the preset as it is, every layer and its sounds, under the next free name. Then type a name and #tags beside it if you like. "
                          "Right-click: save a layer alone, the kit for Batchcut, open a file, import, export, MIDI out");
@@ -134,7 +131,7 @@ public:
             addChildComponent (e);
             e->setFont (glass::sans (14.0f)); e->setIndents (12, 5);
             e->onReturnKey = [this] { renameSaved(); };
-            e->onEscapeKey = [this] { savedUntil = 0; };
+            e->onEscapeKey = [this] { savedUntil = 0; unfocusAllComponents(); };
             e->onTextChange = [this] { savedUntil = juce::Time::getMillisecondCounter() + 8000; };
         }
         nameEd.setTooltip ("The name it was saved under. Type another and press Return to rename the file");
@@ -198,8 +195,11 @@ public:
     {
         const auto n = shownName(); if (n != title.name) { title.name = n; title.repaint(); }
         for (auto* d : { &tempo, &swing, &master }) d->tick();
-        // the name and tags strip stays while it is being typed in
+        // the name and tags strip stays while it is being typed in, and goes as soon as that is over: Return, Escape or a click anywhere
+        // else. (It lies over Home, Undo and Save, and stayed there for up to eight seconds.)
         const bool editing = nameEd.hasKeyboardFocus (false) || tagsEd.hasKeyboardFocus (false);
+        if (wasEditing && ! editing) savedUntil = 0;
+        wasEditing = editing;
         const bool strip = savedFile != juce::File() && (editing || juce::Time::getMillisecondCounter() < savedUntil), lever = ctx.litLever >= 0;
         const juce::String t = lever ? juce::String (ctx.P().levers[(size_t) ctx.litLever].name) + "  " + leverValueText (ctx.proc.getParam ("lever" + juce::String (ctx.litLever + 1))) : juce::String();
         if (strip != nameEd.isVisible() || t != touched)
@@ -218,13 +218,13 @@ public:
         if (on != play.on) { play.on = on; play.repaint(); }
         const bool cu = ctx.proc.canUndo (ctx.room), cr = ctx.proc.canRedo (ctx.room);
         undo.setEnabled (cu); redo.setEnabled (cr);
-        undo.setTooltip (cu ? "Undo: " + ctx.proc.undoLabel (ctx.room) + "  (Ctrl+Z). Each room keeps its own history." : juce::String ("Nothing to undo in this room"));
-        redo.setTooltip (cr ? "Redo: " + ctx.proc.redoLabel (ctx.room) + "  (Ctrl+Shift+Z)" : juce::String ("Nothing to redo in this room"));
+        undo.setTooltip (cu ? "Undo: " + ctx.proc.undoLabel (ctx.room) + "  (" + juce::String (kCtrl) + "+Z). Each room keeps its own history." : juce::String ("Nothing to undo in this room"));
+        redo.setTooltip (cr ? "Redo: " + ctx.proc.redoLabel (ctx.room) + "  (" + juce::String (kCtrl) + "+Shift+Z)" : juce::String ("Nothing to redo in this room"));
     }
 
 private:
     static constexpr int kRight = 712;
-    void openTone (bool open) { ctx.toneOpen = open; if (open) { ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = false; ctx.chainTab = -1; } if (ctx.refreshAll) ctx.refreshAll(); }
+    void openTone (bool open) { if (open) ctx.shutWindows(); ctx.toneOpen = open; if (ctx.refreshAll) ctx.refreshAll(); }
     // what the console calls the preset: the name it was saved or opened under, else the stock pattern's
     juce::String shownName() const
     {
@@ -304,8 +304,7 @@ private:
         if (! ctx.proc.editPresetInfo (savedFile, info, err)) { ctx.noticesShown.removeString ("save"); ctx.notify ("save", "COULD NOT RENAME", err); return; }
         savedInfo = info; savedInfo.name = savedFile.getFileNameWithoutExtension();
         nameEd.setText (savedInfo.name, false);
-        savedUntil = juce::Time::getMillisecondCounter() + 1500;     // done: the status line comes back shortly
-        unfocusAllComponents();
+        savedUntil = 0; unfocusAllComponents();                      // done: the new name stands at the top
     }
 
     void saveAs()
@@ -380,7 +379,7 @@ private:
                     if (safe->ctx.refreshAll) safe->ctx.refreshAll();
                 });
             }
-            if (r == 4 || r == 5) { ctx.overlay = r == 4 ? 1 : 2; if (ctx.refreshAll) ctx.refreshAll(); }
+            if (r == 4 || r == 5) { ctx.shutWindows(); ctx.overlay = r == 4 ? 1 : 2; if (ctx.refreshAll) ctx.refreshAll(); }
             if (r == 6)
             {
                 h.chooser = std::make_unique<juce::FileChooser> ("The folder your presets and .NJQ kits live in (Batchcut saves there too)", st2.presets());
@@ -407,6 +406,7 @@ private:
     juce::File savedFile;
     NeoBeatProcessor::PresetInfo savedInfo;
     juce::uint32 savedUntil = 0;
+    bool wasEditing = false;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -799,7 +799,7 @@ public:
         if (rs.empty())
         {
             g.setColour (C::dim()); g.setFont (font (14.0f));
-            g.drawText ("No routes yet. Drag a source from the dock onto any knob.", getLocalBounds().withTrimmedTop (60).withHeight (40), juce::Justification::centred);
+            g.drawText ("No routes yet. Drag a source onto any knob.", getLocalBounds().withTrimmedTop (60).withHeight (40), juce::Justification::centred);
         }
         for (size_t i = 0; i < rs.size(); ++i)
         {
@@ -863,7 +863,7 @@ Shell::Shell (NeoBeatProcessor& p) : ctx (p)
     if (auto* part = dynamic_cast<Part*> (skins.get())) parts.push_back (part);
     addChildComponent (*start);                               // over everything but the overlays
     if (auto* part = dynamic_cast<Part*> (start.get())) parts.push_back (part);
-    design = makeDesignRoom (ctx);
+    design = nb::kPresetDesign ? makeDesignRoom (ctx) : std::make_unique<juce::Component>();
     addChildComponent (*design);                              // over the start screen
     if (auto* part = dynamic_cast<Part*> (design.get())) parts.push_back (part);
     // what each part's lettering lies on: the glass over the board, or the display's own colour
@@ -1073,6 +1073,16 @@ bool Shell::keyPressed (const juce::KeyPress& k)
         return true;
     }
     if (k.getModifiers().isCommandDown() && code == 'y') { ctx.proc.redo (ctx.room); refresh(); return true; }
+    if (k.isKeyCode (juce::KeyPress::escapeKey)) return closeTop();
+    return false;
+}
+bool Shell::closeTop()
+{
+    if (ctx.skins) { ctx.skins = false; refresh(); return true; }
+    for (auto* w : { overlays[4].get(), overlays[3].get(), overlays[2].get(), overlays[1].get(), overlays[0].get(), design.get(), start.get(), routeList.get(), chainsWindow.get(), toneWindow.get(), bandsWindow.get(), bdWindow.get(), fsWindow.get() })
+        if (w != nullptr && w->isVisible())
+            for (auto* c : w->getChildren())
+                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->isVisible() && juce::StringArray ({ "CLOSE", "CANCEL", "NOT NOW", "OK", "CONTINUE", "BACK" }).contains (b->getButtonText(), true)) { b->triggerClick(); return true; }
     return false;
 }
 
@@ -1118,8 +1128,10 @@ void Shell::refresh()
     if (ctx.chainTab >= 0 && ctx.chainTab != nb::kTabWhole && ! nb::layerExists (ctx.P(), ctx.chainTab)) ctx.chainTab = -1;      // its layer was taken away
     chainsWindow->setVisible (ctx.chainTab >= 0);
     routeList->setVisible (ctx.listOpen);
+    const bool opens = ! dim->isVisible();
     dim->setVisible (ctx.fsOpen || ctx.bdOpen || ctx.bandsOpen || ctx.toneOpen || ctx.chainTab >= 0 || ctx.listOpen || ctx.browsing || ctx.overlay > 0 || ctx.noticeText.isNotEmpty());
     if (dim->isVisible()) dim->toFront (false);
+    if (opens && dim->isVisible() && isShowing() && ! hasKeyboardFocus (true)) grabKeyboardFocus();          // (opened from a menu, which leaves the keys with nobody: Escape would not reach it)
     if (ctx.fsOpen) fsWindow->toFront (false);
     if (ctx.bdOpen) bdWindow->toFront (false);
     if (ctx.bandsOpen) bandsWindow->toFront (false);

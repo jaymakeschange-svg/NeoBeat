@@ -19,6 +19,13 @@
 
 namespace ui
 {
+// what this kind of computer calls its keys and places
+#if JUCE_MAC
+constexpr const char* kCtrl = "Cmd"; constexpr const char* kShowFile = "Show in Finder"; constexpr const char* kToBin = "Move to the Trash"; constexpr const char* kBin = "the Trash";
+#else
+constexpr const char* kCtrl = "Ctrl"; constexpr const char* kShowFile = "Show in folder"; constexpr const char* kToBin = "Delete (to the bin)"; constexpr const char* kBin = "the bin";
+#endif
+
 class LaneShapes;
 
 // The window's parts, in its own 1440 x 900. The board, the chips, the lamps and the keys in the picture of the box are
@@ -227,6 +234,8 @@ struct Ctx
     int fsSlot = 0, bdSlot = 0;
     bool fsOpen = false, bdOpen = false, listOpen = false, bandsOpen = false, toneOpen = false;
     int chainTab = -1, chainRow = 0, chainSlot = 0;      // the effect chains window: which tab's (a layer, or nb::kTabWhole; -1 shut), and the effect chosen in it
+    // one window at a time: what is open goes away before another comes
+    void shutWindows() { fsOpen = bdOpen = bandsOpen = toneOpen = false; chainTab = -1; if (overlay == 1 || overlay == 2) overlay = 0; }
     // which effect the two windows show: one of their own slots, or one that sits somewhere else
     struct WinHome { enum Kind { Slot, Cell, Insert, Zone } kind = Slot; int index = 0; };      // (an insert: lane * kNumInserts + its place)
     WinHome winHome;
@@ -361,6 +370,7 @@ private:
     juce::SharedResourcePointer<glass::House> house;      // before anything that draws
     std::unique_ptr<LaneShapes> shapes;
     bool keyPressed (const juce::KeyPress&) override;
+    bool closeTop();                                      // Escape: the window on top goes away, as a click on its own way out does it
     void mouseUp (const juce::MouseEvent&) override;      // (every child's: the end of a gesture is an undo step)
     std::unique_ptr<juce::Component> header, layers, names, inspector, strip, start, design, routeList, fsWindow, bdWindow, bandsWindow, toneWindow, chainsWindow, browser, skins, dim;
     std::array<std::unique_ptr<juce::Component>, 9> rooms;

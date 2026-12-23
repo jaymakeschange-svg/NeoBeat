@@ -94,9 +94,9 @@ public:
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { for (const auto& t : project.tabFx) if (t.used()) return 12.0; return 2.0; }      // effects on a tab ring on
-    int getNumPrograms() override { return nb::numPatterns(); }
-    int getCurrentProgram() override { return currentPreset.load(); }
-    void setCurrentProgram (int index) override { loadPreset (index); }
+    int getNumPrograms() override { return (int) nb::patternsHere().size(); }
+    int getCurrentProgram() override { return std::max (0, nb::patternPlace (currentPreset.load())); }
+    void setCurrentProgram (int index) override { if (index >= 0 && index < getNumPrograms()) loadPreset (nb::patternsHere()[(size_t) index]); }
     const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -142,6 +142,13 @@ public:
     std::shared_ptr<const nb::SampleData> loadFile (const juce::File& f);
     int addGridSounds (const juce::Array<juce::File>& sounds, int row);        // from this row down, one to a row; how many could be read
     void rowBackToLane (int row);                                              // that row plays its lane's sound again
+    // The sound files a folder is searched for, and that a window for choosing one shows. A Mac reads what an iPhone or its own
+    // Voice Memos records as well.
+   #if JUCE_MAC
+    static constexpr const char* kSoundFiles = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a;*.caf";
+   #else
+    static constexpr const char* kSoundFiles = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3";
+   #endif
     static juce::Array<juce::File> soundsIn (const juce::StringArray& dropped);      // the sound files among them, those of a folder in order
     int loadGridFolder (const juce::File& folder);   // returns how many samples
     nb::RenderService& renderer() noexcept { return ws->render(); }
@@ -163,6 +170,7 @@ public:
     bool canUndo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].undo.empty(); }
     bool canRedo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].redo.empty(); }
     juce::String undoLabel (int room) const { return canUndo (room) ? history[(size_t) room].undo.back().label : juce::String(); }
+    int undoDepth (int room) const { return room >= 0 && room < kRooms ? (int) history[(size_t) room].undo.size() : 0; }
     juce::String redoLabel (int room) const { return canRedo (room) ? history[(size_t) room].redo.back().label : juce::String(); }
     void undo (int room);
     void redo (int room);

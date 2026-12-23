@@ -5,3 +5,6 @@ out/
 .vs/
 CMakeUserPresets.json
 __pycache__/
+
+# the manual's pictures: tools/manual/make.sh takes them again
+docs/manual/pictures/

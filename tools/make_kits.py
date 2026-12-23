@@ -26,6 +26,9 @@ KITS = [
     ('Rust', ['kick_dirty', 'kick_driven', 'snare_deep', 'snare_wire', 'hat_iron', 'hat_open', 'hat_tick', 'block_high', 'deep_drum', 'clank_junk', 'anvil', 'clank_fall', 'horn', 'brake_stab', 'clank_ring', 'train_door']),
     ('Glass and Rubber', ['kick_round', 'kick_latex', 'snare_whip', 'snare_shutter_bright', 'hat_closed', 'hat_ring', 'hat_shaker', 'bonk', 'block', 'clank_rise', 'clank_bell', 'bubble', 'latex', 'spring_stab', 'bell_glass', 'tail_shimmer']),
     ('Small Room', ['kick_short', 'kick_round', 'snare_tight', 'snare_breath', 'hat_tick', ('hat_closed', 0, 1.6), 'hat_dark', 'rim', 'bonk', 'clank_tight', 'pipe_short', 'block', 'block_high', 'latex_chirp', 'ding', 'bubble']),
+    # the one kit of the tester's edition (Source/engine/Edition.h): for every place the sound with the least hiss, room and tail,
+    # and none with something before its hit
+    ('Clean Kit', ['kick_round', 'kick_tight', 'snare_wire', 'clap', 'hat_closed', ('hat_open', 0, 0.7), 'hat_tick', 'rim', 'thud', 'clank_tight', 'pipe_short', 'drop_high', 'block_high', 'spring_stab', 'ding', 'metal_tail']),
 ]
 
 if __name__ == '__main__':

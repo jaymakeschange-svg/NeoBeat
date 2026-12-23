@@ -48,7 +48,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NeoBeatProcessor::createLayo
 
     StringArray soundNames;
     for (const auto& s : lib.sounds) soundNames.add (s.name);
-    const auto& kit = nb::kits()[(size_t) nb::kFirstKit];
+    const auto& kit = nb::kits()[(size_t) nb::kStartKit];
     for (int p = 0; p < kPads; ++p)
     {
         const auto& kp = kit.pads[(size_t) p];
@@ -112,7 +112,7 @@ NeoBeatProcessor::NeoBeatProcessor()
     for (int s = 1; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = nb::presets()[0].pattern.length; pattern.loadScene (s, empty); }
     hollowSwitchesFromKnobs();          // the default kit keeps the Hollow it was saved with, and its sounds their rooms
     for (int p = 0; p < kPads; ++p) spaceWithSound (project.lanes[(size_t) p], whole (getParam (paramId (p, "sound"))), -1);
-    currentKit.store (nb::kFirstKit);
+    currentKit.store (nb::kStartKit);
     setLatencySamples (1);              // the peak control's look-ahead at 44.1 and 48 kHz, for hosts that ask before prepareToPlay
     midiIn.reserve (1024);
     midiOut.reserve (2048);
@@ -125,7 +125,7 @@ NeoBeatProcessor::NeoBeatProcessor()
     {
         project.inUse = 0;
         for (int s = 0; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = 32; pattern.loadScene (s, empty); }
-        presetName = "New";
+        presetName = "New"; currentPreset.store (-1);            // no pattern of NeoBeat's own either: it said "Swingbeat Classic" over an empty scene
         freshDone = true;
     }
     publishLive();
@@ -313,8 +313,8 @@ PresetDesigner& NeoBeatProcessor::designer()
 
 const juce::String NeoBeatProcessor::getProgramName (int index)
 {
-    if (index < 0 || index >= nb::numPatterns()) return {};
-    return nb::patternPreset (index).name;
+    const auto& here = nb::patternsHere();
+    return index < 0 || index >= (int) here.size() ? juce::String() : juce::String (nb::patternPreset (here[(size_t) index]).name);
 }
 
 void NeoBeatProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
@@ -767,7 +767,7 @@ std::shared_ptr<const nb::SampleData> NeoBeatProcessor::loadFile (const juce::Fi
 int NeoBeatProcessor::loadGridFolder (const juce::File& folder)
 {
     if (! folder.isDirectory()) return 0;
-    auto found = folder.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    auto found = folder.findChildFiles (juce::File::findFiles, false, kSoundFiles);
     found.sort();
     std::vector<std::string> paths;
     for (const auto& f : found)
@@ -818,7 +818,7 @@ juce::Array<juce::File> NeoBeatProcessor::soundsIn (const juce::StringArray& dro
     {
         const juce::File f (d);
         if (! f.isDirectory()) { all.add (f); continue; }
-        auto in = f.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"); in.sort(); all.addArray (in);
+        auto in = f.findChildFiles (juce::File::findFiles, false, kSoundFiles); in.sort(); all.addArray (in);
     }
     return all;
 }
@@ -1026,7 +1026,7 @@ int NeoBeatProcessor::addDrumsLayer()
     nb::Pattern empty; empty.length = 32;
     for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) d - 1].loadScene (s, empty);
     copyPatterns[(size_t) d - 1].edit.store (0);
-    loadKitInto (d, nb::kFirstKit);
+    loadKitInto (d, nb::kStartKit);
     return d;
 }
 
@@ -2004,7 +2004,13 @@ bool NeoBeatProcessor::editPresetInfo (juce::File& file, const PresetInfo& info,
     }
     kit->name = target.getFileNameWithoutExtension();
     if (! njq::save (target, *kit, error)) return false;
-    if (target != file) { file.deleteFile(); moveRating (file.getFileName(), target.getFileName()); }
+    if (target != file)
+    {   // whatever knew it by its old name learns the new one: the last eight opened, the sequence a new NeoBeat starts with, its stars
+        const auto list = userRoot().getChildFile ("recent.txt");
+        if (auto lines = juce::StringArray::fromLines (list.loadFileAsString()); lines.indexOf (file.getFullPathName()) >= 0) { lines.set (lines.indexOf (file.getFullPathName()), target.getFullPathName()); list.replaceWithText (lines.joinIntoString ("\n")); }
+        if (auto st = shared::Settings::load(); st.startupNjq == file.getFullPathName()) { st.startupNjq = target.getFullPathName(); st.save(); }
+        file.deleteFile(); moveRating (file.getFileName(), target.getFileName());
+    }
     if (currentNjq == file.getFullPathName()) { currentNjq = target.getFullPathName(); presetName = kit->name; }
     file = target;
     return true;
@@ -2109,7 +2115,7 @@ NeoBeatProcessor::ImportReport NeoBeatProcessor::importFolder (const juce::File&
 {
     ImportReport rep;
     if (! folder.isDirectory()) return rep;
-    auto found = folder.findChildFiles (juce::File::findFiles, true, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    auto found = folder.findChildFiles (juce::File::findFiles, true, kSoundFiles);
     found.sort();
     rep.found = found.size();
     struct Item { juce::File file; std::shared_ptr<const nb::SampleData> data; };
@@ -2294,7 +2300,7 @@ bool NeoBeatProcessor::startExport (const ExportOptions& o)
 
 juce::File NeoBeatProcessor::userRoot()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Marbelite").getChildFile ("NeoBeat").getChildFile ("Presets");
+    return shared::programData().getChildFile ("Marbelite").getChildFile ("NeoBeat").getChildFile ("Presets");
 }
 
 juce::StringArray NeoBeatProcessor::userPresets (const juce::String& section) const
@@ -2469,7 +2475,7 @@ std::unique_ptr<juce::XmlElement> NeoBeatProcessor::stateXml()
     auto* meta = xml->createNewChildElement ("META");
     meta->setAttribute ("preset", currentPreset.load());
     meta->setAttribute ("kit", currentKit.load());
-    meta->setAttribute ("version", "3.1.1");
+    meta->setAttribute ("version", nb::kVersion);
     meta->setAttribute ("njq", currentNjq);
     meta->setAttribute ("editorScale", (double) editorScale.load());
     auto* smp = xml->createNewChildElement ("SAMPLES");
@@ -2598,7 +2604,7 @@ void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t 
     }
     if (auto* meta = xml->getChildByName ("META"))
     {
-        currentPreset.store (juce::jlimit (0, nb::numPatterns() - 1, meta->getIntAttribute ("preset", 0)));
+        currentPreset.store (juce::jlimit (-1, nb::numPatterns() - 1, meta->getIntAttribute ("preset", 0)));
         currentKit.store (juce::jlimit (0, (int) nb::kits().size() - 1, meta->getIntAttribute ("kit", 0)));
         if (how == Apply::Host)
         {
@@ -2679,13 +2685,13 @@ void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t 
     if (how == Apply::Host) apvts.replaceState (juce::ValueTree::fromXml (*xml));
     else
         for (auto* pe : xml->getChildWithTagNameIterator ("PARAM"))
-            if (const auto id = pe->getStringAttribute ("id"); id != "jack")
+            if (const auto id = pe->getStringAttribute ("id"); id != "jack" && id != "run")      // (a preset saved while it played doesn't start by itself, and none stops what is playing)
                 if (auto* prm = apvts.getParameter (id)) setQuietly (id, (float) io::numberIn (*pe, "value", prm->convertFrom0to1 (prm->getDefaultValue())), how);
     if (! hasLaneSwitches) hollowSwitchesFromKnobs();     // saved before the switches: its Hollow plays as it did
     // IDM Jack is held through a host parameter, and host parameters are saved with the session, so
     // a session saved mid-seizure would open seizing. It opens let go; automation, if there is any,
-    // takes it from there.
-    if (how == Apply::Host) { if (auto* jp = apvts.getParameter ("jack")) jp->setValueNotifyingHost (0.0f); }
+    // takes it from there. The same for NeoBeat's own play: a set, or the program, opens silent.
+    if (how == Apply::Host) for (auto* held : { "jack", "run" }) if (auto* prm = apvts.getParameter (held)) prm->setValueNotifyingHost (0.0f);
     for (int pad = 0; pad < kPads; ++pad) setLaneSound (pad, smpCopy != nullptr ? smpCopy->getStringAttribute ("p" + juce::String (pad)) : juce::String());
     projectChanged();
     if (how == Apply::Host)

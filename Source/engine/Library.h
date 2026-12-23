@@ -11,8 +11,13 @@
 // a general hollow recipe tuned to its pitch (everything else).
 #pragma once
 
-#include "PatchData.h"
-#include "ForgeData.h"
+#include "Edition.h"
+#if NEOBEAT_TESTER
+ #include "TesterData.h"
+#else
+ #include "PatchData.h"
+ #include "ForgeData.h"
+#endif
 #include "Sources.h"
 #include "Calibration.h"
 #include <algorithm>
@@ -56,6 +61,7 @@ struct SoundDef
     // the forge: which settings, and the old sound that strikes it (-1: none)
     int forge = -1, strike = -1;
     bool hasRoom = false;      // it was made standing in a room of its own: on the lane's Space knob, half way is as it was made
+    bool here = true;          // this edition has it (Edition.h); if not, it keeps its place in the list and is silent
 };
 
 class Library
@@ -133,6 +139,8 @@ public:
             for (const auto& c : kCalibration)
                 if (s.id == c.id) { s.trimDb = c.trimDb; s.hollowTrimDb = c.hollowTrimDb; s.levelRms = c.levelRms; s.peakRef = c.peakRef; }
         for (auto& s : sounds) s.character = characterFor (s.id);
+        // the tester's edition: the older sounds are only what its own are struck with
+        if (kTester) for (int i = 0; i < (int) sounds.size(); ++i) if (i < firstForge || ! sounds[(size_t) i].here) { sounds[(size_t) i].here = false; sounds[(size_t) i].name = kNotHere; }
     }
 
     // MaterialLab (by Marbelite): the seven learned impacts with their variations, and the
@@ -247,7 +255,7 @@ public:
                 line.push_back (parent);
             }
             ForgeSpec spec; std::string from, like; for (size_t k = line.size(); k-- > 0;) parseForgeText (line[k], spec, from, like);
-            SoundDef d; d.id = std::string ("forge/") + t.id; d.name = t.name; d.group = t.group; d.kind = HitSource::Kind::Forge;
+            SoundDef d; d.id = std::string ("forge/") + t.id; d.name = t.name; d.group = t.group; d.kind = HitSource::Kind::Forge; d.here = t.text[0] != 0;
             d.forge = (int) forges.size(); d.strike = from.empty() || from == "none" ? -1 : find (from); if (d.strike < 0) spec.own = spec.strike = 0.0f;
             d.pitchHz = spec.noteHz; while (d.pitchHz > 800.0f) d.pitchHz *= 0.5f; while (d.pitchHz < 40.0f) d.pitchHz *= 2.0f;
             d.preroll = spec.leadMs * 0.001f; d.hasRoom = spec.air > 0.0f; d.hollow = mlHollow (d.pitchHz); d.hollow.length = clampf (spec.length, 0.4f, 3.0f);
@@ -314,9 +322,9 @@ public:
 private:
     void addPatch (const std::string& id, const std::string& name, const std::string& group, int index)
     {
-        if (index < 0) return;
         SoundDef s;
         s.id = id; s.name = name; s.group = group; s.kind = HitSource::Kind::Patch; s.patchIndex = index;
+        if (index < 0) { s.here = false; sounds.push_back (s); return; }        // (it keeps its place: a set names a sound by its number)
         const auto& p = patches[(size_t) index];
         s.pitchHz = patchPitch (p);
         auto& h = s.hollow;

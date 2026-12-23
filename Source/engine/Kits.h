@@ -4,6 +4,7 @@
 //   8 rim/bonk  9 thud  10 clank  11 junk  12 drop  13 horn  14 stab  15 bell  16 fx
 #pragma once
 
+#include "Edition.h"
 #include "Engine.h"
 #include <cstdlib>
 #include <string>
@@ -27,6 +28,8 @@ struct Kit
 // The four older kits come first: a saved set keeps its kit by its place in the list. A new preset starts with the first of the
 // others, and the menus show those first.
 constexpr int kFirstKit = 4;
+constexpr int kCleanKit = 16;                                       // the one the tester's edition has (Edition.h)
+constexpr int kStartKit = kTester ? kCleanKit : kFirstKit;
 
 inline const std::vector<Kit>& kits()
 {
@@ -305,6 +308,23 @@ inline const std::vector<Kit>& kits()
             { "forge/latex_chirp", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.1f, -4.0f },
             { "forge/ding", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.25f, -4.5f },
             { "forge/bubble", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.25f, -3.0f } } } },
+        { "Clean Kit", { {
+            { "forge/kick_round", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.0f, 4.0f },
+            { "forge/kick_tight", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.0f, 2.5f },
+            { "forge/snare_wire", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.0f, 2.0f },
+            { "forge/clap", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.1f, 0.5f },
+            { "forge/hat_closed", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.15f, -6.0f, 1 },
+            { "forge/hat_open", 0.0f, 0.7f, 0.0f, 0.0f, -1, 0.5f, 0.15f, -6.5f, 1 },
+            { "forge/hat_tick", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.25f, -5.5f },
+            { "forge/rim", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.2f, -1.5f },
+            { "forge/thud", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.0f, 0.5f },
+            { "forge/clank_tight", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.2f, -3.0f },
+            { "forge/pipe_short", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.3f, -3.5f },
+            { "forge/drop_high", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.3f, -3.5f },
+            { "forge/block_high", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.1f, -4.5f },
+            { "forge/spring_stab", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.1f, -6.5f },
+            { "forge/ding", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, 0.25f, -4.5f },
+            { "forge/metal_tail", 0.0f, 1.0f, 0.0f, 0.0f, -1, 0.5f, -0.25f, -4.0f } } } },
         // (to here)
     };
     return k;
@@ -325,5 +345,11 @@ inline void applyKit (Engine& e, const Kit& kit)
         if (e.lib().sounds[(size_t) ps.sound].hasRoom) ps.space = -1.0f;        // the room it was made in
         if (const char* c = std::getenv ("NB_CHAR")) ps.character = std::atoi (c) != 0;
     }
+}
+// the kits that are here, by their numbers in the whole list
+inline const std::vector<int>& kitsHere()
+{
+    static const std::vector<int> list = [] { std::vector<int> l; if (kTester) l = { kCleanKit }; else for (int i = 0; i < (int) kits().size(); ++i) l.push_back (i); return l; }();
+    return list;
 }
 } // namespace nb

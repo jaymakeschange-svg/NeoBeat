@@ -1,5 +1,17 @@
 cmake_minimum_required (VERSION 3.22)
-project (NeoBeat VERSION 3.1.1 LANGUAGES C CXX)
+# On a Mac: one plug-in for Apple's own chips and for Intel, from macOS 11 on (other systems pay no heed to these two)
+set (CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "The oldest macOS it runs on")
+set (CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "The kinds of Mac it runs on")
+project (NeoBeat VERSION 3.1.2 LANGUAGES C CXX)
+if (APPLE)
+    enable_language (OBJC OBJCXX)
+endif()
+
+# The tester's edition: one kit, five patterns of every genre, no other presets (Source/engine/Edition.h)
+option (NEOBEAT_TESTER "The edition that goes to a tester" OFF)
+if (NEOBEAT_TESTER)
+    add_compile_definitions (NEOBEAT_TESTER=1)
+endif()
 
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +30,10 @@ add_custom_target (check_shared ALL
 if (MSVC)
     add_compile_options (/utf-8 /Z7)                # /Z7: debug info in the objects (no shared PDB while compiling in parallel)
     add_link_options (/DEBUG /OPT:REF /OPT:ICF)     # a PDB beside each binary, for readable crash stacks; the code is unchanged
+else()
+    # a * b + c is worked out in two steps everywhere, as on Windows. On Apple's chips it would be one step in some places and two
+    # in others, as the compiler sees fit, and the two kinds of Mac would not play the same.
+    add_compile_options (-ffp-contract=off)
 endif()
 
 # ThreadSanitizer for the Linux test tools, in a build folder of its own (-DNEOBEAT_TSAN=ON): every
@@ -49,12 +65,16 @@ add_library (neobeat_tabfx STATIC Source/engine/TabFx.cpp)
 target_include_directories (neobeat_tabfx PRIVATE Source)
 set_target_properties (neobeat_tabfx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+set (NEOBEAT_FORMATS VST3 Standalone)
+if (APPLE)
+    list (APPEND NEOBEAT_FORMATS AU)       # Logic and GarageBand take nothing else
+endif()
 juce_add_plugin (NeoBeat
     COMPANY_NAME "Marbelite"
     BUNDLE_ID "com.marbelite.neobeat31"
     PLUGIN_MANUFACTURER_CODE Mrbl
     PLUGIN_CODE Nb31
-    FORMATS VST3 Standalone
+    FORMATS ${NEOBEAT_FORMATS}
     PRODUCT_NAME "NeoBeat 3.1"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
@@ -175,8 +195,8 @@ endif()
 target_include_directories (test_fx PRIVATE Source)
 target_link_libraries (test_fx PRIVATE Threads::Threads)
 
-# Linux only: render the editor to a PNG (UI check without a display server).
-if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
+# Linux and the Mac: render the editor to a PNG (UI check without a display server), and the other tools that run the whole plug-in.
+if (UNIX AND NEOBEAT_SNAPSHOT)
     juce_add_console_app (NeoBeatSnapshot PRODUCT_NAME "NeoBeatSnapshot")
     target_sources (NeoBeatSnapshot PRIVATE tools/Snapshot.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -204,6 +224,11 @@ if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
     target_sources (NeoBeatStress PRIVATE tools/PresetStress.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatStress PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries (NeoBeatStress PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    # goes through the window as a hand would, for the manual: its steps are tried and its pictures taken (docs/manual)
+    juce_add_console_app (NeoBeatWalk PRODUCT_NAME "NeoBeatWalk")
+    target_sources (NeoBeatWalk PRIVATE tools/Walk.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_compile_definitions (NeoBeatWalk PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries (NeoBeatWalk PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
     # Preset Design from the command line: a folder and a vibe in, candidates played and measured (step 9)
     juce_add_console_app (NeoBeatDesign PRODUCT_NAME "NeoBeatDesign")
     target_sources (NeoBeatDesign PRIVATE tools/DesignPresets.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})

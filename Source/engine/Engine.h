@@ -190,7 +190,7 @@ public:
         levelComp = 1.0f;
         if (! (ps.useSample && ps.sample))
         {
-            if (ps.sound < 0 || ps.sound >= (int) lib.sounds.size()) { active = false; return; }
+            if (ps.sound < 0 || ps.sound >= (int) lib.sounds.size() || ! lib.sounds[(size_t) ps.sound].here) { active = false; return; }
             const auto& sd = lib.sounds[(size_t) ps.sound];
             trim = ls::dbToGain (sd.trimDb);
             hollowTrim = ls::dbToGain (sd.hollowTrimDb);

@@ -11,7 +11,10 @@
 
 #include "Core.h"
 #include <array>
-#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+#if defined(__aarch64__)
+ #include "../neobeat/dsp/FourNeon.h"
+ #define LS_HAS_SSE2 1
+#elif defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
  #include <emmintrin.h>
  #define LS_HAS_SSE2 1
 #endif
@@ -243,6 +246,9 @@ public:
         // gain and zero state, so padding to a multiple of four is harmless.
         const int padded = (numPartials + 3) & ~3;
 #if LS_HAS_SSE2
+       #if defined(__aarch64__)
+        using namespace nb::neon;
+       #endif
         __m128 accLeft = _mm_setzero_ps(), accRight = _mm_setzero_ps();
         const __m128 x = _mm_set1_ps (excitation);
         const __m128 h = _mm_set1_ps (halo);

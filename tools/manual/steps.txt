@@ -1,0 +1,390 @@
+// The manual's pages, done one after another in the real window by tools/Walk.cpp, and photographed. What a page tells the
+// reader to do stands here as the hand does it; "expect" says what the page promises. Positions are in the window's own
+// 1440 x 900. Run by tools/manual/make.sh. A step that doesn't go as it is written stops the manual from being made.
+
+// ===== beat: hear a beat
+fresh
+at 720 820
+wait 1500
+hush
+at 340 389
+wait 900
+expect sound
+shot beat
+dclick 340 389
+wait 900
+expect layers 1
+expect name Swingbeat Classic
+click 1338 58
+hush
+wait 900
+expect sound
+// ===== where: what is where
+at 720 888
+wait 600
+shot where
+click 1338 58
+wait 2500
+hush
+wait 500
+expect silence
+
+// ===== mine: put your own sound in
+click 1338 58
+wait 300
+shot mine_before
+drop 330 433 "Music/My sounds/Snare 1.wav"
+wait 500
+expect lane 3 Snare 1
+at 720 888
+wait 300
+shot mine
+hush
+wait 900
+expect sound
+rclick 300 433
+wait 300
+pick Back to the library sound
+wait 400
+expect lane 3 Wire Snare
+click 543 58
+wait 400
+expect lane 3 Snare 1
+
+// ===== keep: keep it
+click 734 58
+wait 500
+type My first beat
+wait 200
+shot keep
+key return
+wait 500
+expect name My first beat
+click 492 58
+wait 900
+at 1150 136
+wait 500
+shot recent
+click 1150 136
+wait 800
+expect name My first beat
+expect lane 3 Snare 1
+hush
+wait 900
+expect sound
+click 1338 58
+wait 2500
+hush
+wait 500
+expect silence
+
+// (from here on the beat that was kept is the first in the list, and Swingbeat Classic the second)
+
+// ===== daw: NeoBeat plays when the music program plays
+fresh
+at 720 820
+dclick 340 411
+expect name Swingbeat Classic
+wait 2500
+hush
+wait 500
+expect silence
+host play
+wait 1500
+expect sound
+host stop
+wait 3000
+hush
+wait 500
+expect silence
+
+// ===== change: change the beat
+click 1338 58
+wait 300
+expect hits 4 0
+click 510 455
+expect hits 4 1
+click 846 455
+expect hits 4 2
+click 510 455
+expect hits 4 1
+click 510 455
+drag 846 455 846 443
+rclick 846 455
+wait 300
+pick Ratchet x3
+wait 400
+at 720 888
+wait 300
+shot change
+click 543 58
+wait 400
+click 510 455
+expect hits 4 1
+
+// ===== shape: shape one sound
+click 300 433
+wait 300
+drag 1144 317 1144 295
+drag 1208 317 1208 350
+drag 1240 573 1240 540
+at 720 888
+wait 300
+shot shape
+dclick 1144 317
+wait 200
+click 1240 612
+wait 300
+
+// ===== folder: a whole folder of your sounds
+click 492 58
+wait 700
+drop 340 200 "Music/My sounds"
+wait 900
+expect text PICK THE MOST MUSICAL
+at 720 888
+wait 300
+shot folder
+click 880 323
+wait 5000
+at 720 888
+wait 300
+shot folder_report
+click 992 177
+wait 600
+expect layers 1
+hush
+wait 900
+expect sound
+at 720 888
+wait 300
+shot folder_done
+// the same in a new NeoBeat, where there is no beat yet
+fresh
+at 720 820
+wait 1500
+drop 340 200 "Music/My sounds"
+wait 900
+click 880 323
+wait 5000
+click 992 177
+wait 600
+expect text Pick a pattern
+click 365 111
+wait 700
+at 720 888
+wait 300
+shot folder_pick
+click 420 260
+wait 700
+click 1338 58
+hush
+wait 900
+expect sound
+
+// ===== space: a big room around the beat
+fresh
+at 720 820
+dclick 340 411
+expect name Swingbeat Classic
+wait 700
+click 1338 58
+wait 300
+rclick 130 112
+wait 300
+pick Send to a reverb
+wait 300
+at 640 383
+wait 300
+shot space
+pick Galactic
+wait 500
+rclick 130 112
+wait 300
+pick Effect chains...
+wait 700
+at 720 888
+wait 300
+shot space_level
+key escape
+wait 300
+rclick 130 112
+wait 300
+pick Take the effects off
+wait 400
+
+// ===== friction: stretch a sound
+rclick 300 433
+wait 300
+at 420 575
+wait 300
+shot friction_menu
+pick Send lane to a Friction Stretch
+wait 1500
+drag 558 548 558 520
+wait 1500
+at 720 888
+wait 300
+shot friction
+click 822 112
+wait 300
+key escape
+wait 300
+
+// ===== bounce: bounce a sound
+rclick 300 433
+wait 300
+pick Send lane to a Bounce Delay
+wait 1500
+drag 725 313 600 330
+wait 1500
+at 720 888
+wait 400
+shot bounce
+key escape
+wait 400
+
+// ===== keys: one sound across the keys
+fresh
+at 720 820
+wait 1500
+drop 994 200 "Music/My sounds/Bell far.wav"
+wait 900
+hush
+click 974 828
+wait 400
+expect sound
+at 720 888
+wait 300
+shot keys
+
+// ===== hold: play the beat from your keyboard
+fresh
+at 720 820
+dclick 340 411
+expect name Swingbeat Classic
+wait 2500
+click 1011 358
+wait 300
+hush
+note 55 on 100
+wait 900
+expect sound
+at 720 888
+wait 300
+shot hold
+note 55 off
+wait 2500
+hush
+wait 500
+expect silence
+click 952 358
+
+// ===== grid: sixty-four sounds at once
+fresh
+at 720 820
+wait 1500
+drop 578 200 "Music/My sounds"
+wait 1800
+click 1026 655
+wait 600
+click 1338 58
+hush
+wait 1500
+expect sound
+drag 640 425 676 425
+at 720 888
+wait 300
+shot grid
+click 1338 58
+
+// ===== onehit: one hit, one effect
+fresh
+at 720 820
+dclick 340 411
+expect name Swingbeat Classic
+wait 700
+click 1338 58
+click 206 83
+wait 300
+pick Matrixxxer
+wait 900
+click 482 262
+wait 900
+at 720 888
+wait 300
+shot onehit
+click 1298 628
+wait 400
+
+// ===== levers: all the sounds at once
+fresh
+at 720 820
+dclick 340 411
+expect name Swingbeat Classic
+wait 700
+click 1338 58
+wait 300
+drag 226 792 226 765
+at 720 888
+wait 400
+shot levers
+rclick 226 792
+wait 300
+pick Back to the middle
+wait 300
+
+// ===== jack: make it stutter
+click 733 358
+wait 600
+click 336 193
+wait 1800
+at 720 888
+wait 300
+shot jack
+expect text On
+click 336 193
+wait 500
+
+// ===== stereo: left, right, near, far
+click 658 112
+wait 600
+click 558 506
+wait 500
+drag 575 344 520 300
+wait 400
+at 720 888
+wait 300
+shot stereo
+click 765 506
+wait 300
+click 310 112
+wait 300
+
+// ===== export: make an audio file
+rclick 734 58
+wait 300
+at 820 262
+wait 300
+shot export_menu
+pick Export the pattern as WAV and MIDI...
+wait 600
+click 494 516
+wait 7000
+at 720 888
+wait 300
+shot export
+key escape
+wait 300
+
+// ===== skins: change its colour
+click 686 58
+wait 500
+click 506 320
+wait 1800
+at 720 888
+wait 300
+shot skins
+click 506 212
+wait 500
+key escape

@@ -11,7 +11,7 @@ namespace
 constexpr int kMostFiles = 500;                    // more than this is picked from evenly, folder by folder
 constexpr double kMostSeconds = 30.0;              // how much of a long file is heard
 constexpr int kMostCuts = 6;                       // hits cut out of one long file
-const char* const kSoundFiles = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3";
+const char* const kSoundFiles = NeoBeatProcessor::kSoundFiles;
 int partOfSound (const nsd::Sound& s) { return nsd::partOf ((int) (std::max_element (s.roles.begin(), s.roles.end()) - s.roles.begin())); }
 float get (const std::map<std::string, float>& v, const char* k, float otherwise) { const auto f = v.find (k); return f == v.end() ? otherwise : f->second; }
 // a length in beats, moved to the nearest note value a drummer would count
@@ -298,15 +298,19 @@ bool PresetDesigner::poll()
 }
 
 // ------------------------------------------------------------------ the levels, by what is heard
+// (the designer names one of the four older kits: rubber, metal, latex or learned. The newer kit of its kind plays: Karatejaq,
+// Iron Yard, Latex Room, PVCBlock. The tester's edition has one)
+static int ownKit (const nsd::Candidate& c)
+{
+    static constexpr int newer[] = { nb::kFirstKit, nb::kFirstKit + 3, nb::kFirstKit + 4, nb::kFirstKit + 2 };
+    return nb::kTester ? nb::kCleanKit : newer[juce::jlimit (0, 3, c.own)];
+}
 // NeoBeat's own on a lane the folder has nothing for: its kit's, or a sound of the city, set level with the folder's.
 std::pair<int, float> PresetDesigner::stockFor (const Candidate& c, int l) const
 {
     const auto& lib = proc.library();
-    // (the designer names one of the four older kits: rubber, metal, latex or learned. The newer kit of its kind plays: Karatejaq,
-    // Iron Yard, Latex Room, PVCBlock)
-    static constexpr int newer[] = { nb::kFirstKit, nb::kFirstKit + 3, nb::kFirstKit + 4, nb::kFirstKit + 2 };
-    int sound = nb::kitPadSettings (lib, newer[juce::jlimit (0, 3, c.own)], l).sound;
-    if (l == 15 && c.city)
+    int sound = nb::kitPadSettings (lib, ownKit (c), l).sound;
+    if (! nb::kTester && l == 15 && c.city)
     {
         static const char* city[] = { "forge/horn", "forge/clank_bell", "forge/hat_iron", "forge/brake_stab", "forge/train_door" };
         sound = std::max (0, lib.find (city[c.seed % 5]));
@@ -511,7 +515,7 @@ std::unique_ptr<juce::XmlElement> PresetDesigner::stateOf (const Candidate& c) c
         io::writePattern (*se, s < (int) c.scenes.size() ? c.scenes[(size_t) s] : empty);
     }
     auto* meta = xml->createNewChildElement ("META");
-    meta->setAttribute ("preset", 0); meta->setAttribute ("kit", c.own); meta->setAttribute ("version", "3.1.1");
+    meta->setAttribute ("preset", -1); meta->setAttribute ("kit", ownKit (c)); meta->setAttribute ("version", nb::kVersion);
     xml->addChildElement (smp);
     xml->addChildElement (io::toXml (*P).release());
     NeoBeatProcessor::writeJack (*xml, nsr::JackSettings(), false, 0xffffu);

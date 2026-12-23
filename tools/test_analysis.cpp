@@ -59,7 +59,8 @@ int main()
     // The computer's language settings decide how the library reads "0.35". One other plug-in in the project can switch them
     // on, and with Italian ones half the stock sounds were gone. (Where Italian is not installed, only the streams are tested.)
     {
-        auto sum = [] { nb::Library lib; lib.build(); double s = (double) lib.sounds.size(); for (const auto& p : lib.patches) s += p.hardness + p.roomSize + p.clickHz; for (const auto& b : lib.tables.bodies) { s += b.b1; for (float f : b.f) s += f; } return s; };
+        auto sum = [] { nb::Library lib; lib.build(); double s = (double) lib.sounds.size(); for (const auto& p : lib.patches) s += p.hardness + p.roomSize + p.clickHz; for (const auto& b : lib.tables.bodies) { s += b.b1; for (float f : b.f) s += f; }
+                          for (const auto& f : lib.forges) s += f.noteHz + f.body + f.own + f.air + f.length; return s; };
         struct Comma : std::numpunct<char> { char do_decimal_point() const override { return ','; } char do_thousands_sep() const override { return '.'; } std::string do_grouping() const override { return "\3"; } };
         const double english = sum(); std::string there;
         for (const char* n : { "it-IT", "it_IT.UTF-8", "Italian_Italy" }) if (there.empty()) if (const char* got = std::setlocale (LC_ALL, n)) there = got;

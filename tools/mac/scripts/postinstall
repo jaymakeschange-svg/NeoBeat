@@ -1,0 +1,4 @@
+#!/bin/bash
+# macOS keeps a list of the Audio Units it has seen. Started afresh, it finds the new one at once, not after the next restart.
+killall -9 AudioComponentRegistrar > /dev/null 2>&1
+exit 0

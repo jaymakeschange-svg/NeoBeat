@@ -390,7 +390,7 @@ public:
                 g.setColour (C::teal()); if (n > 0) g.fillRoundedRectangle (bar.withWidth (std::max (6.0f, wide)), 4.0f);
                 if (d.choices.cuts && cut > 0) { g.setColour (C::teal().withAlpha (0.4f)); g.fillRoundedRectangle (juce::Rectangle<float> (bar.getX() + wide, bar.getY(), std::max (4.0f, more), 8.0f), 4.0f); }
                 g.setColour (glass::ink (n + cut > 0 ? 0 : 1)); g.setFont (font (11.5f));
-                g.drawText (n + (d.choices.cuts ? cut : 0) > 0 ? juce::String (n + (d.choices.cuts ? cut : 0)) : juce::String ("NeoBeat's own"), (int) bar.getRight() + 8, y, 84, 16, juce::Justification::centredLeft, true);
+                g.drawText (n + (d.choices.cuts ? cut : 0) > 0 ? juce::String (n + (d.choices.cuts ? cut : 0)) : juce::String ("NeoBeat's"), (int) bar.getRight() + 8, y, 76, 16, juce::Justification::centredLeft, true);
             }
             paintLabel (g, h.aside.empty() ? juce::String ("Nothing was set aside") : "Set aside: " + juce::String ((int) h.aside.size()) + (h.aside.size() == 1 ? " file" : " files"),
                         { fr.getX() + 16, asideView.getY() - 16, 280, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
@@ -594,7 +594,7 @@ private:
         m.addItem (3, "More like this", idle);
         m.addItem (4, "Show the file in its folder", saved);
         m.addSeparator();
-        m.addItem (5, saved ? "Delete it, and put its file in the bin" : "Delete it");
+        m.addItem (5, saved ? "Delete it, and put its file in " + juce::String (kBin) : juce::String ("Delete it"));
         const int id = k.c.id;
         juce::Component::SafePointer<DesignRoom> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options(), [safe, id] (int r)

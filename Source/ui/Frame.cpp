@@ -133,7 +133,7 @@ public:
         set (dragStart - (e.position.y - dragY) * perPixel);
     }
     void mouseDoubleClick (const juce::MouseEvent&) override { set (juce::jlimit (lo, hi, 0.0f)); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { set (value + w.deltaY * (hi - lo) * 0.05f); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { set (value + nsr::wheelUp (w) * (hi - lo) * 0.05f); }
 
 private:
     juce::Rectangle<float> travel() const { return getLocalBounds().toFloat().reduced (0.0f, 22.0f).withSizeKeepingCentre (6.0f, (float) getHeight() - 56.0f); }
@@ -241,7 +241,7 @@ public:
             auto& m = ctx.P().layerMix[(size_t) k];
             if (muteRect (k).contains (pt)) { m.mute = ! m.mute; ctx.changed (false); repaint(); return; }
             if (soloRect (k).contains (pt)) { m.solo = ! m.solo; ctx.changed (false); repaint(); return; }
-            if (tabFxCount (ctx.P(), k) > 0 && fxRect (k).contains (pt)) { ctx.chainTab = ctx.chainTab == k ? -1 : k; ctx.chainRow = ctx.chainSlot = 0; if (ctx.refreshAll) ctx.refreshAll(); return; }
+            if (tabFxCount (ctx.P(), k) > 0 && fxRect (k).contains (pt)) { const bool shut = ctx.chainTab == k; ctx.shutWindows(); if (! shut) ctx.chainTab = k; ctx.chainRow = ctx.chainSlot = 0; if (ctx.refreshAll) ctx.refreshAll(); return; }
             if (levelBar (k).expanded (4, 5).contains (pt) && ! e.mods.isPopupMenu())
             {
                 if (e.getNumberOfClicks() > 1) { m.levelDb = 0.0f; ctx.changed (false); repaint(); return; }
@@ -947,6 +947,7 @@ public:
         if (isVisible()) { refresh(); browserOpen (browser.get()); }
         else browserRestore (browser.get());          // what was being tried goes back when the screen closes
     }
+    void tick() override { if (auto* p = dynamic_cast<Part*> (browser.get())) p->tick(); }          // (the list ends what it plays after about a bar)
     // nothing moves until the pointer rests on something: then that part lights
     void move() override
     {
@@ -967,7 +968,7 @@ public:
         g.drawText (ctx.P().inUse == 0 ? "Nothing playing. Choose where to begin." : "Choose where to go.", juce::Rectangle<int> (266, 40, 490, 36), juce::Justification::centredLeft, true);
         // the knobs of a sound that is not there yet
         for (int k = 0; k < 13; ++k) glass::knobCap (g, k < 8 ? juce::Point<float> (1144.0f + 64.0f * (float) (k % 4), k < 4 ? 318.0f : 446.0f) : juce::Point<float> (1138.0f + 51.0f * (float) (k - 8), 574.0f), 18.0f);
-        g.setFont (glass::sans (13.0f)); g.setColour (glass::ink (1)); g.drawText ("NeoBeat 3.1", juce::Rectangle<int> (67, 46, 180, 26), juce::Justification::centredLeft, false);
+        g.setFont (glass::sans (13.0f)); g.setColour (glass::ink (1)); g.drawText (nb::kTester ? juce::String ("NeoBeat ") + nb::kVersion + ", for testing" : juce::String ("NeoBeat ") + nb::kVersion, juce::Rectangle<int> (67, 46, 180, 26), juce::Justification::centredLeft, false);
         glass::on (glass::On::Page);
         for (int i = 0; i < kTiles; ++i)
         {
@@ -1007,9 +1008,12 @@ public:
     void mouseExit (const juce::MouseEvent&) override { hover = { -1, -1 }; over = -1; repaint (1100, 120, 280, 190); }
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (const int i = recentAt (e.getPosition()); i >= 0) { openNjq (recentFiles[i]); return; }
-        if (const int i = tileAt (e.getPosition()); i >= 0) tile (i);
+        if (const int i = recentAt (e.getPosition()); i >= 0) { settle(); openNjq (recentFiles[i]); return; }
+        if (const int i = tileAt (e.getPosition()); i >= 0) { settle(); tile (i); }
     }
+    // What was only being tried in the list goes back first. (It did when the screen closed, and took with it whatever had just been
+    // chosen here: with the pointer once rested on a row, a tile opened its room without its layer, and a recent preset did not open.)
+    void settle() { browserRestore (browser.get()); }
 
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void fileDragMove (const juce::StringArray&, int x, int y) override { dropTile = tileAt ({ x, y }); }
@@ -1018,7 +1022,7 @@ public:
     {
         dropTile = -1;
         if (files.isEmpty()) return;
-        const juce::File f (files[0]);
+        settle(); const juce::File f (files[0]);
         if (f.hasFileExtension ("njq")) { openNjq (f); return; }   // an .NJQ dropped anywhere opens
         switch (tileAt ({ x, y }))
         {
@@ -1046,10 +1050,11 @@ public:
     }
 
 private:
-    enum { kDrums, kLayermax, kMatrix, kSampler, kDesign, kTiles };
-    const char* tileNames[kTiles] = { "Drums", "Layermax", "Matrixxxer", "Sampler", "Preset Design" };
-    const char* tileLines[kTiles] = { "Sixteen lanes, four scenes", "A grid of sixty-four sounds", "Draw with sound", "Your samples across the keys", "Ten presets from a folder" };
-    const char* tileTips[kTiles] = {
+    enum { kDrums, kLayermax, kMatrix, kSampler, kDesign, kAll };
+    static constexpr int kTiles = nb::kPresetDesign ? (int) kAll : (int) kDesign;          // (Preset Design is the last: without it there are four)
+    const char* tileNames[kAll] = { "Drums", "Layermax", "Matrixxxer", "Sampler", "Preset Design" };
+    const char* tileLines[kAll] = { "Sixteen lanes, four scenes", "A grid of sixty-four sounds", "Draw with sound", "Your samples across the keys", "Ten presets from a folder" };
+    const char* tileTips[kAll] = {
         "16 lanes and the sequencer, on the stock kit. Drop samples here, one to a lane, or a folder to make a kit of it",
         "A grid of up to 64 sounds. Drop samples or a folder here to fill its rows",
         "Draw with sound, or cut one sample into 32 cells",
@@ -1106,7 +1111,7 @@ private:
         else ctx.select ({ Sel::None, 0 });
         if (ctx.refreshAll) ctx.refreshAll();
     }
-    void close() { if (ctx.P().inUse == 0) { ctx.P().inUse = 1; ctx.changed (false); } ctx.home = false; ctx.proc.showStart.store (false); if (ctx.refreshAll) ctx.refreshAll(); }
+    void close() { settle(); if (ctx.P().inUse == 0) { ctx.P().inUse = 1; ctx.changed (false); } ctx.home = false; ctx.proc.showStart.store (false); if (ctx.refreshAll) ctx.refreshAll(); }
     void openNjq (const juce::File& f)
     {
         juce::String err;
@@ -1146,11 +1151,11 @@ public:
         for (int i = 0; i < 4; ++i) { addAndMakeVisible (open[i]); open[i].setButtonText ("OPEN"); }
         addAndMakeVisible (chains);
         chains.setTooltip ("Send a whole tab, or the whole mix, through reverbs and delays: up to four chains side by side. A right-click on a tab does the same.");
-        chains.onClick = [this] { ctx.chainTab = ctx.layer >= 0 ? ctx.layer : shownLayers (ctx.P()).empty() ? nb::kTabWhole : shownLayers (ctx.P()).front(); ctx.chainRow = ctx.chainSlot = 0; ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = ctx.toneOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
+        chains.onClick = [this] { ctx.shutWindows(); ctx.chainTab = ctx.layer >= 0 ? ctx.layer : shownLayers (ctx.P()).empty() ? nb::kTabWhole : shownLayers (ctx.P()).front(); ctx.chainRow = ctx.chainSlot = 0; if (ctx.refreshAll) ctx.refreshAll(); };
         open[0].onClick = [this] { ctx.openWindow (true, ctx.fsSlot); };
         open[1].onClick = [this] { ctx.openWindow (false, ctx.bdSlot); };
-        open[2].onClick = [this] { ctx.bandsOpen = true; ctx.fsOpen = ctx.bdOpen = ctx.toneOpen = false; ctx.chainTab = -1; if (ctx.refreshAll) ctx.refreshAll(); };
-        open[3].onClick = [this] { ctx.toneOpen = true; ctx.fsOpen = ctx.bdOpen = ctx.bandsOpen = false; ctx.chainTab = -1; if (ctx.refreshAll) ctx.refreshAll(); };
+        open[2].onClick = [this] { ctx.shutWindows(); ctx.bandsOpen = true; if (ctx.refreshAll) ctx.refreshAll(); };
+        open[3].onClick = [this] { ctx.shutWindows(); ctx.toneOpen = true; if (ctx.refreshAll) ctx.refreshAll(); };
     }
     void refresh() override { repaint(); }
     void resized() override

@@ -1,0 +1,18 @@
+#!/bin/bash
+# What it looks like on this Mac, written into the log as text (base64), since that is all that can be read from outside:
+# the program on the screen, and what the tester meets when he opens an installer that came by mail or from the web.
+# usage: pictures.sh [build folder]
+show() { echo "PICTURE $1 $(sw_vers -productVersion)"; base64 -i "$2"; echo "END OF PICTURE"; }
+small() { sips -s format jpeg -s formatOptions 60 -Z "${3:-1400}" "$1" --out "$2" > /dev/null 2>&1; }
+screen() { screencapture -x pics/screen.png && small pics/screen.png pics/screen.jpg 1600 && show "$1" pics/screen.jpg; }
+mkdir -p pics
+if [ -n "${1:-}" ]; then "$1/NeoBeatSnapshot_artefacts/Release/NeoBeatSnapshot" pics/shots 00 01 > /dev/null 2>&1; ls pics/shots | head; for p in pics/shots/00_*.png pics/shots/01_*.png; do [ -f "$p" ] && small "$p" pics/s.jpg && show "$(basename "$p" .png)" pics/s.jpg; done; fi
+APP="/Applications/NeoBeat 3.1.app"
+if [ -d "$APP" ]; then open "$APP"; sleep 12; pgrep -fl "NeoBeat 3.1" | head -3; screen app_on_screen; osascript -e 'tell application "NeoBeat 3.1" to quit' > /dev/null 2>&1; sleep 2; pkill -f "NeoBeat 3.1.app"; fi
+PKG="dist/2 Install NeoBeat.pkg"
+if [ -f "$PKG" ]; then
+    echo "Gatekeeper: $(spctl --status 2>&1)"; cp "$PKG" "$HOME/Downloads/Install NeoBeat.pkg"; xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$HOME/Downloads/Install NeoBeat.pkg"
+    open "$HOME/Downloads/Install NeoBeat.pkg" 2>&1 | head -3; sleep 8; screen installer_opened
+    osascript -e 'tell application "System Events" to key code 53' > /dev/null 2>&1; sleep 2; open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security" 2>&1 | head -3; sleep 8; screen privacy_and_security
+fi
+exit 0

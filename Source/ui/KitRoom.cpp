@@ -13,10 +13,10 @@ namespace ui
 // the stock kits, the newer ones first (an item's number is its kit's, counted from 1)
 juce::PopupMenu kitList (int now)
 {
-    juce::PopupMenu m, older; const auto& ks = nb::kits();
-    for (int i = nb::kFirstKit; i < (int) ks.size(); ++i) m.addItem (i + 1, ks[(size_t) i].name, true, i == now);
-    for (int i = 0; i < nb::kFirstKit; ++i) older.addItem (i + 1, ks[(size_t) i].name, true, i == now);
-    m.addSeparator(); m.addSubMenu ("Older kits", older, true, nullptr, now >= 0 && now < nb::kFirstKit); return m;
+    juce::PopupMenu m, older;
+    for (int i : nb::kitsHere()) (i < nb::kFirstKit ? older : m).addItem (i + 1, nb::kits()[(size_t) i].name, true, i == now);
+    if (older.getNumItems() > 0) { m.addSeparator(); m.addSubMenu ("Older kits", older, true, nullptr, now >= 0 && now < nb::kFirstKit); }
+    return m;
 }
 
 // ------------------------------------------------------------------ a lane's menus, for its name here and in the inspector
@@ -24,6 +24,11 @@ juce::PopupMenu soundList (Ctx& ctx, int p)
 {
     juce::PopupMenu m, older; juce::String group; juce::PopupMenu sub; bool inIt = false, inOlder = false;
     const auto& sounds = ctx.proc.library().sounds; const int now = ctx.laneUsesSample (p) ? -1 : NeoBeatProcessor::whole (ctx.lane (p, "sound")), first = ctx.proc.library().firstForge;
+    if (nb::kTester)
+    {   // sixteen of them: one plain list
+        for (int i = 0; i < (int) sounds.size(); ++i) if (sounds[(size_t) i].here) m.addItem (i + 1, sounds[(size_t) i].name, true, i == now);
+        return m;
+    }
     // the sounds of December 2026 first, group by group; the 84 before them in a menu of their own under them
     auto list = [&] (int from, int to, juce::PopupMenu& into)
     {
@@ -62,7 +67,7 @@ static void assignSlot (Ctx& ctx, bool fs, int p)
 }
 void loadSampleOnto (Ctx& ctx, int p)
 {
-    ctx.chooser = std::make_unique<juce::FileChooser> ("Load a sample onto lane " + juce::String (p + 1), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    ctx.chooser = std::make_unique<juce::FileChooser> ("Load a sample onto lane " + juce::String (p + 1), juce::File(), NeoBeatProcessor::kSoundFiles);
     ctx.chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [&c = ctx, p] (const juce::FileChooser& fc)
     {
         if (fc.getResult().existsAsFile() && c.loadSample (p, fc.getResult())) { c.changed(); c.commit(); }
@@ -301,7 +306,7 @@ public:
     {
         int t, s;
         if (! cellAt (e.getPosition(), t, s)) return;
-        if (const auto st = ctx.pat().get (t, s); st.vel > 0) put (t, s, juce::jlimit (1, 127, (int) st.vel + (w.deltaY > 0 ? 8 : -8)));
+        if (const auto st = ctx.pat().get (t, s); st.vel > 0) if (const int n = wheel (w); n != 0) put (t, s, juce::jlimit (1, 127, (int) st.vel + 8 * n));
     }
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray& files, int, int y) override { LaneNames::drop (ctx, LaneNames::laneAt (y), files); }
@@ -399,6 +404,7 @@ private:
     bool dirty = true;
     std::vector<Flash> flashes;
     Mode dragMode = Idle;
+    nsr::WheelSteps wheel;
     int dragVel = 96, downT = 0, downS = 0, downVel = 96, hoverT = -1, hoverS = -1;
 };
 
@@ -499,12 +505,12 @@ public:
     }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        auto& sg = ctx.song();
+        auto& sg = ctx.song(); const int n = wheel (w); if (n == 0) return;
         for (int i = 0; i < sg.numLinks; ++i)
-            if (link (i).contains (e.getPosition())) { sg.chain[(size_t) i].repeats = (uint8_t) juce::jlimit (1, 32, (int) sg.chain[(size_t) i].repeats + (w.deltaY > 0 ? 1 : -1)); ctx.changed (false); repaint(); }
+            if (link (i).contains (e.getPosition())) { sg.chain[(size_t) i].repeats = (uint8_t) juce::jlimit (1, 32, (int) sg.chain[(size_t) i].repeats + n); ctx.changed (false); repaint(); }
     }
 private:
-    Ctx& ctx;
+    Ctx& ctx; nsr::WheelSteps wheel;
 };
 
 // ------------------------------------------------------------------ the display
@@ -667,7 +673,7 @@ public:
         screen.nextPat.onClick = [this] { stepPattern (1); };
         screen.prevPat.setTooltip ("The pattern before this one");
         screen.nextPat.setTooltip ("The pattern after this one");
-        screen.patName.setTooltip ("The patterns: the " + juce::String (nb::numPatterns()) + " stock ones and the scenes you saved. Rest on one to hear it, click to load it.");
+        screen.patName.setTooltip ("The patterns: the " + juce::String ((int) nb::patternsHere().size()) + " stock ones and the scenes you saved. Rest on one to hear it, click to load it.");
         screen.patName.onClick = [this]
         {
             if (patternWin->isVisible()) { browserClose (patternWin.get()); return; }
@@ -806,6 +812,7 @@ public:
 
     void tick() override
     {
+        if (auto* w = dynamic_cast<Part*> (patternWin.get())) w->tick();          // (the list of patterns ends what it plays after about a bar)
         // the chain plays other scenes than the one shown: show the one that sounds
         const int playing = ctx.playScene();
         if (ctx.song().chainOn && ctx.playStep() >= 0 && ctx.follow && playing != ctx.scene()) { ctx.pat().edit.store (playing); ctx.viewBar = 0; if (ctx.refreshAll) ctx.refreshAll(); }
@@ -827,12 +834,13 @@ public:
         const float swing = ctx.swing(), bpm = (float) ctx.proc.displayBpm.load();
         bool again = v != lastVersion || mix != lastMix || std::abs (swing - lastSwing) > 0.002f || std::abs (bpm - lastBpm) > 0.4f;
         if (++ticks % 3 == 0 && ctx.shapes != nullptr) for (int d = 0; d <= (int) ctx.P().drums.size(); ++d) again = ctx.shapes->look (d) || again;
+        if (v != lastVersion) if (const bool e = sceneEmpty(); e != seenEmpty) { seenEmpty = e; showNames(); }
         if (again) { if (v != lastVersion || mix != lastMix) { screen.strip.repaint(); laneNames.repaint(); } lastVersion = v; lastMix = mix; lastSwing = swing; lastBpm = bpm; screen.redraw(); steps.redraw(); }
         if (s / 16 != lastStep / 16) screen.strip.repaint(); lastStep = s;
         const int q = ctx.queuedScene(), link = ctx.playLink();
         if (q != lastQueued || link != lastLink) { lastQueued = q; lastLink = link; scenes.repaint(); screen.chainStrip.repaint(); }
         // a pattern loaded from elsewhere (the host's program list) shows here
-        if (ctx.presetShown() != seenPreset || ctx.kitShown() != seenKit) showNames();
+        if (ctx.presetShown() != seenPreset || ctx.kitShown() != seenKit || ownLanes() != seenOwn) showNames();
     }
 
 private:
@@ -843,19 +851,21 @@ private:
     Scenes scenes;
     Pill barsBtn { "2 BARS" };
     std::unique_ptr<juce::Component> patternWin;
-    int seenPreset = -1, seenKit = -1;                       // the stock pattern and kit last shown by name
+    int seenPreset = -2, seenKit = -1, seenOwn = 0; bool seenEmpty = false;                       // the stock pattern and kit last shown by name, and whether there is a hit at all
+    bool sceneEmpty() const { auto p = std::make_unique<nb::Pattern>(); ctx.pat().snapshot (*p); for (const auto& lane : p->steps) for (int s = 0; s < p->length; ++s) if (lane[(size_t) s].vel > 0) return false; return true; }
+    int ownLanes() const { int n = 0; for (int p = 0; p < nb::kNumPads; ++p) n += ctx.laneUsesSample (p) ? 1 : 0; return n; }          // how many of the sixteen play a sound of yours
     void showNames()
     {
-        seenPreset = ctx.presetShown(); seenKit = ctx.kitShown(); const int i = seenPreset;
+        seenPreset = ctx.presetShown(); seenKit = ctx.kitShown(); seenOwn = ownLanes(); const int i = seenPreset;
         screen.patName.getProperties().set ("keepCase", true);
-        screen.patName.setButtonText (i >= 0 && i < nb::numPatterns() ? juce::String (i + 1).paddedLeft ('0', 3) + "  " + juce::String (nb::patternPreset (i).name) : juce::String ("Your pattern"));
+        screen.patName.setButtonText (i >= 0 && i < nb::numPatterns() ? juce::String (nb::patternLabel (i)) : juce::String (seenEmpty ? "Pick a pattern" : "Your pattern"));
         const auto& ks = nb::kits(); screen.kit.getProperties().set ("keepCase", true);
-        screen.kit.setButtonText (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, seenKit)].name);
+        screen.kit.setButtonText (seenOwn == nb::kNumPads ? juce::String ("Your sounds") : juce::String (ks[(size_t) juce::jlimit (0, (int) ks.size() - 1, seenKit)].name));      // (none of the kit's is left)
     }
     void stepPattern (int by)
     {
-        const int n = nb::numPatterns();
-        ctx.loadPreset ((juce::jmax (0, ctx.presetShown()) + by + n) % n);
+        const int now = ctx.presetShown(); const auto& here = nb::patternsHere();
+        ctx.loadPreset (now >= 0 ? nb::patternBeside (now, by) : by > 0 ? here.front() : here.back());
         ctx.changed(); ctx.commit();
     }
     void groupMenu()

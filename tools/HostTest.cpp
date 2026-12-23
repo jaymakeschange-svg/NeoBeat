@@ -192,8 +192,8 @@ static void randomEdit (NeoBeatProcessor& p, juce::Random& r)
             break;
         }
         case 9: P.mod.algos[(size_t) r.nextInt (16)] = { r.nextInt (6), r.nextFloat(), r.nextFloat(), (nb::ModSrc) r.nextInt ((int) nb::ModSrc::Count), r.nextFloat() * 2.0f - 1.0f }; break;
-        case 10: p.loadPreset (r.nextInt (nb::numPatterns())); break;
-        case 11: p.loadKit (r.nextInt ((int) nb::kits().size())); break;
+        case 10: p.loadPreset (nb::patternsHere()[(size_t) r.nextInt ((int) nb::patternsHere().size())]); break;
+        case 11: p.loadKit (nb::kitsHere()[(size_t) r.nextInt ((int) nb::kitsHere().size())]); break;
         case 12: { const auto id = p.paramId (r.nextInt (16), r.nextBool() ? "tune" : "decay"); if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (r.nextFloat()); break; }
         default: { nb::OneShotCell c; c.pad = r.nextInt (16); c.step = r.nextInt (64); c.span = 1 + r.nextInt (16); c.height = r.nextFloat(); c.fx = anyFx (r); if (P.matrix.oneShot.cells.size() < 40) P.matrix.oneShot.cells.push_back (c); break; }
     }
@@ -254,6 +254,19 @@ int main (int argc, char** argv)
             std::printf ("%s %s\n", tag.toRawUTF8(), file.getFileName().toRawUTF8()); std::fflush (stdout);
         }
         return 0;
+    }
+    // NeoBeatHostTest --sounds <folder>: every sound in it, found as a dropped folder's are and opened onto a lane. For the Mac, where
+    // the system reads what an iPhone or Voice Memos records (.m4a).
+    if (argc > 2 && juce::String (argv[1]) == "--sounds")
+    {
+        auto pr = std::make_unique<NeoBeatProcessor>(); pr->prepareToPlay (48000.0, 512); int bad = 0;
+        const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[2])); const auto found = NeoBeatProcessor::soundsIn ({ dir.getFullPathName() });
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
+        {
+            const bool in = found.contains (f), opens = pr->loadSample (0, f); const auto s = opens ? pr->loadFile (f) : nullptr; double peak = 0.0; if (s != nullptr) for (float v : s->left) peak = std::max (peak, (double) std::abs (v));
+            std::printf ("%s: %s, %s, %d samples, peak %.3f\n", f.getFileName().toRawUTF8(), in ? "found in its folder" : "NOT FOUND in its folder", opens ? "opens" : "DOES NOT OPEN", s != nullptr ? (int) s->left.size() : 0, peak); if (! in || ! opens || peak < 0.01) ++bad;
+        }
+        return bad;
     }
     // NeoBeatHostTest --state <files>: opens each state (as a host keeps it, or as XML), plays three seconds and says whether
     // the sound stays a number
@@ -544,24 +557,27 @@ int main (int argc, char** argv)
             const float swingBefore = proc->getParam ("swing"), tempoBefore = proc->getParam ("tempo");
             const bool undoBefore = proc->canUndo (0);
             win->setVisible (true); ui::browserOpen (win);
-            CHECK (ui::test::rows (win) >= nb::numPatterns(), ("it lists every stock pattern and yours (" + juce::String (ui::test::rows (win)) + " rows)").toRawUTF8());
+            auto rowOf = [&] (int number) { for (int r = 0; r < ui::test::rows (win); ++r) if (ui::test::rowName (win, r).trim() == juce::String (nb::patternLabel (number)).trim()) return r; return -1; };
+            const auto& here = nb::patternsHere(); { bool inOrder = true; for (size_t i = 1; i < here.size(); ++i) inOrder = inOrder && rowOf (here[i]) == rowOf (here[i - 1]) + 1; CHECK (inOrder, "the patterns stand as they are counted, genre by genre"); }
+            const int sweepTo = juce::jmin (64, ui::test::rows (win)), one = nb::kTester ? 27 : 89, other = nb::kTester ? 3 : 2;       // (a pattern to load, and another)
+            CHECK (ui::test::rows (win) >= (int) here.size(), ("it lists every stock pattern and yours (" + juce::String (ui::test::rows (win)) + " rows)").toRawUTF8());
             proc->addListener (&told);
             // the pointer crosses sixty rows, one every 4 ms: nothing plays
             auto* list = ui::test::list (win);
             auto src = juce::Desktop::getInstance().getMainMouseSource();
             const auto now = juce::Time::getCurrentTime();
             auto move = [&] (int y) { const juce::Point<float> p (60.0f, (float) y); list->mouseMove (juce::MouseEvent (src, p, {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, list, list, now, p, now, 0, false)); };
-            int lastRow = 0;
-            for (int row = 4; row < 64; ++row) { move (row * 26 + 10); lastRow = row; juce::MessageManager::getInstance()->runDispatchLoopUntil (4); }
+            int lastRow = 0; double stood = 0.0, before4 = juce::Time::getMillisecondCounterHiRes();          // (stood: the longest any row was under the pointer. On a busy machine that can be long enough to count as a rest)
+            for (int row = 4; row < sweepTo; ++row) { move (row * 26 + 10); lastRow = row; juce::MessageManager::getInstance()->runDispatchLoopUntil (4); const double t4 = juce::Time::getMillisecondCounterHiRes(); stood = std::max (stood, t4 - before4); before4 = t4; }
             nb::Pattern swept; proc->snapshotPattern (swept);
             bool unchanged = swept.length == before.length;
             for (int t = 0; t < nb::kNumPads && unchanged; ++t) for (int st = 0; st < swept.length && unchanged; ++st) unchanged = swept.steps[(size_t) t][(size_t) st].vel == before.steps[(size_t) t][(size_t) st].vel;
-            CHECK (ui::test::auditioned (win) == -1 && unchanged, "a sweep across 60 rows at 4 ms a row plays none of them");
+            CHECK ((ui::test::auditioned (win) == -1 && unchanged) || stood > 200.0, ("a sweep across " + std::to_string (sweepTo - 4) + " rows at 4 ms a row plays none of them" + (stood > 200.0 ? " (not measured: this machine stood still for " + std::to_string ((int) stood) + " ms)" : std::string())).c_str());
             // the pointer rests: the row it stopped on plays, and only that one
             juce::MessageManager::getInstance()->runDispatchLoopUntil (450);
             const int heard = ui::test::auditioned (win);
             const auto name = ui::test::rowName (win, lastRow);
-            const int stockIndex = name.upToFirstOccurrenceOf (" ", false, false).getIntValue() - 1;
+            int stockIndex = -1; for (int n : here) if (rowOf (n) == lastRow) stockIndex = n;
             CHECK (heard == lastRow && proc->currentPreset.load() == stockIndex, ("resting a quarter of a second on " + name.trim() + " plays it").toRawUTF8());
             for (int row = 0; row < 40; ++row) ui::test::tryRow (win, row);
             CHECK (told.changes.load() == 0, "trying 40 more, the host is told nothing: no tempo, no swing");
@@ -573,11 +589,9 @@ int main (int argc, char** argv)
             CHECK (same && proc->currentPreset.load() == 0 && std::abs (proc->getParam ("swing") - swingBefore) < 1.0e-4f && std::abs (proc->getParam ("tempo") - tempoBefore) < 1.0e-3f
                    && told.changes.load() == 0 && ! win->isVisible(), "closing puts back the pattern, swing, tempo and number that were there, still without a word to the host");
             // a click loads: the host hears it once
-            win->setVisible (true); ui::browserOpen (win);
-            int row90 = -1;
-            for (int r = 0; r < ui::test::rows (win); ++r) if (ui::test::rowName (win, r).startsWith ("090 ")) row90 = r;
-            ui::test::pick (win, row90, 0);
-            CHECK (proc->currentPreset.load() == 89 && told.changes.load() > 0 && ! win->isVisible(), ("a click loads pattern 090, closes the window, and the host hears it (" + juce::String (told.changes.load()) + " values)").toRawUTF8());
+            win->setVisible (true); ui::browserOpen (win); move (rowOf (one) * 26 + 10);          // (the pointer has only just come to this row)
+            ui::test::pick (win, rowOf (one), 0);
+            CHECK (proc->currentPreset.load() == one && told.changes.load() > 0 && ! win->isVisible(), ("a click loads " + juce::String (nb::patternPreset (one).name) + ", closes the window, and the host hears it (" + juce::String (told.changes.load()) + " values)").toRawUTF8());
             proc->removeListener (&told);
             // on another Drums layer the window loads into that layer only
             const int d = proc->addDrumsLayer();
@@ -586,13 +600,12 @@ int main (int argc, char** argv)
                 shell->ctx.drums = d; shell->ctx.layer = nb::drumsLayer (d); shell->ctx.refreshNow();
                 const int firstBefore = proc->currentPreset.load();
                 win->setVisible (true); ui::browserOpen (win);
-                int row3 = -1;
-                for (int r = 0; r < ui::test::rows (win); ++r) if (ui::test::rowName (win, r).startsWith ("003 ")) row3 = r;
+                const int row3 = rowOf (other);
                 ui::test::tryRow (win, row3);
                 ui::browserClose (win);
                 CHECK (proc->project.drums[(size_t) d - 1].preset == -1 && proc->currentPreset.load() == firstBefore, "on Drums 2, a row tried and put back leaves both layers as they were");
                 ui::test::pick (win, row3, 0);
-                CHECK (proc->project.drums[(size_t) d - 1].preset == 2 && proc->currentPreset.load() == firstBefore, "and a click loads it into Drums 2 alone");
+                CHECK (proc->project.drums[(size_t) d - 1].preset == other && proc->currentPreset.load() == firstBefore, "and a click loads it into Drums 2 alone");
                 proc->removeDrumsLayer (d);
                 shell->ctx.drums = 0; shell->ctx.layer = 0;
             }
@@ -912,7 +925,28 @@ int main (int argc, char** argv)
             value ("p1_sound", "0.9999999403953552"); value ("p2_sound", "13.99999904632568"); value ("p3_sound", "9.0"); x->getChildByName ("META")->setAttribute ("version", "3.1.0"); const auto then = opened();
             value ("p1_sound", "1.0"); value ("p2_sound", "14.0"); x->getChildByName ("META")->setAttribute ("version", "3.1.1"); const auto now = opened();
             CHECK ((then == std::array<int, 3> { 0, 13, 9 }) && (now == std::array<int, 3> { 1, 14, 9 }), "a set saved by 3.1.0 opens with the sounds that were heard in it, one saved now with the ones it names");
-            p3->loadKit (nb::kFirstKit);
+            p3->loadKit (nb::kStartKit);
+        }
+        {   // the host's own list of programs is the list of patterns that are here
+            auto q = std::make_unique<NeoBeatProcessor>(); const auto& here = nb::patternsHere(); bool good = q->getNumPrograms() == (int) here.size(); std::vector<std::string> families;
+            for (int i = 0; i < q->getNumPrograms(); ++i)
+            {
+                q->setCurrentProgram (i); const auto p = nb::patternPreset (here[(size_t) i]); nb::Pattern now; q->snapshotPattern (now); int off = 0;
+                for (int l = 0; l < 16; ++l) for (int s = 0; s < p.pattern.length; ++s) off += now.steps[(size_t) l][(size_t) s].vel != p.pattern.steps[(size_t) l][(size_t) s].vel;
+                good = good && off == 0 && now.length == p.pattern.length && q->getCurrentProgram() == i && q->getProgramName (i) == juce::String (p.name); families.push_back (p.family);
+            }
+            CHECK (good, ("the host's list of programs holds the " + std::to_string (here.size()) + " patterns that are here, and each loads its own").c_str());
+            int least = 1000, kinds = 0; for (const auto& f : families) { least = std::min (least, (int) std::count (families.begin(), families.end(), f)); } { auto u = families; std::sort (u.begin(), u.end()); kinds = (int) (std::unique (u.begin(), u.end()) - u.begin()); }
+            CHECK (kinds == 9 && least >= 5, ("there are at least " + std::to_string (least) + " of each of the " + std::to_string (kinds) + " genres").c_str());
+        }
+        if (nb::kTester)
+        {   // a set from the whole NeoBeat, with a sound in it that this edition doesn't have
+            auto q = std::make_unique<NeoBeatProcessor>(); Host h (*q); h.prepare (48000.0, 512); h.playing = false; const int gone = q->library().find ("forge/kick_deep");
+            q->setParam (q->paramId (0, "sound"), (float) gone); h.run (0.2, false); h.maxAbs = 0.0f; q->audition (0, 1.0f); h.run (0.5, false); const float silent = h.maxAbs;
+            h.maxAbs = 0.0f; q->audition (2, 1.0f); h.run (0.5, false); const float heard = h.maxAbs;
+            juce::MemoryBlock m; q->getStateInformation (m); auto r = std::make_unique<NeoBeatProcessor>(); r->setStateInformation (m.getData(), (int) m.getSize());
+            CHECK (gone > 0 && silent < 1.0e-6f && heard > 0.01f && q->padName (0) == nb::kNotHere && NeoBeatProcessor::whole (r->getParam (r->paramId (0, "sound"))) == gone,
+                   "a lane that asks for a sound this edition doesn't have is silent, says so by its name, and keeps the sound's number when it is saved");
         }
         // what a lane's switches should be with the sound it has: Hollow where its knob is up, Space where the sound was made in a room of its own
         auto asItsSounds = [&] (const char* where)
@@ -929,14 +963,14 @@ int main (int argc, char** argv)
         CHECK (asItsSounds ("the default kit") > 4, "the default kit: Hollow on where its knob is up, Space on where a sound has a room of its own, at that sound's amount; Body, Fat, the transient knob and Place off");
         {
             bool good = true; juce::String quiet; float loudest = 0.0f; h3.playing = true; p3->loadPreset (0);
-            for (int k = 0; k < (int) nb::kits().size(); ++k)
+            for (int k : nb::kitsHere())
             {
                 p3->loadKit (k); const int rooms = asItsSounds (nb::kits()[(size_t) k].name.c_str()); good = good && (k < nb::kFirstKit ? rooms == 0 : rooms > 0);
                 h3.maxAbs = 0.0f; h3.ppq = 0.0; h3.run (2.2, false); loudest = std::max (loudest, h3.maxAbs); if (h3.maxAbs < 0.05f || h3.maxAbs > 1.0f || h3.bad) quiet << nb::kits()[(size_t) k].name << " ";
             }
             CHECK (good, "every stock kit switches Space on for the sounds that have a room, and the four older kits have none");
-            CHECK (quiet.isEmpty(), ("all " + std::to_string (nb::kits().size()) + " stock kits are heard, whole and under full scale on the first pattern: the loudest sample is " + std::to_string (loudest) + (quiet.isEmpty() ? std::string() : " - not " + quiet.toStdString())).c_str());
-            h3.playing = false; p3->loadKit (nb::kFirstKit);
+            CHECK (quiet.isEmpty(), ("all " + std::to_string (nb::kitsHere().size()) + " stock kits are heard, whole and under full scale on the first pattern: the loudest sample is " + std::to_string (loudest) + (quiet.isEmpty() ? std::string() : " - not " + quiet.toStdString())).c_str());
+            h3.playing = false; p3->loadKit (nb::kStartKit);
             {   // the menus: every sound and every kit once, under its own number, the older ones in a menu of their own
                 ui::Ctx cx (*p3); const auto& snd = p3->library().sounds; std::vector<int> times (snd.size(), 0), kitTimes (nb::kits().size(), 0); juce::StringArray wrong; int ticked = 0;
                 const auto sounds = ui::soundList (cx, 0), kits = ui::kitList (cx.kitShown());
@@ -945,16 +979,20 @@ int main (int argc, char** argv)
                 for (juce::PopupMenu::MenuItemIterator it (kits, true); it.next();)
                     if (const auto& m = it.getItem(); m.itemID > 0) { if (m.itemID > (int) nb::kits().size() || m.text != juce::String (nb::kits()[(size_t) m.itemID - 1].name)) wrong.add (m.text); else ++kitTimes[(size_t) m.itemID - 1]; }
                 int top = 0, under = 0; for (juce::PopupMenu::MenuItemIterator it (sounds, false); it.next();) { const auto& m = it.getItem(); if (m.subMenu == nullptr) continue; int n = 0; for (juce::PopupMenu::MenuItemIterator in (*m.subMenu, true); in.next();) n += in.getItem().itemID > 0 ? 1 : 0; (m.text == "Older sounds" ? under : top) += n; }
-                const bool once = std::all_of (times.begin(), times.end(), [] (int n) { return n == 1; }) && std::all_of (kitTimes.begin(), kitTimes.end(), [] (int n) { return n == 1; });
+                bool once = true; int offered = 0; const auto& kh = nb::kitsHere();
+                for (size_t i = 0; i < snd.size(); ++i) { once = once && times[i] == (snd[i].here ? 1 : 0); offered += times[i]; }
+                for (size_t k = 0; k < kitTimes.size(); ++k) once = once && kitTimes[k] == (std::find (kh.begin(), kh.end(), (int) k) != kh.end() ? 1 : 0);
                 CHECK (once && wrong.isEmpty() && ticked == NeoBeatProcessor::whole (p3->getParam (p3->paramId (0, "sound"))) + 1, ("the menus hold every sound and kit once, under its own name, with the lane's ticked" + (wrong.isEmpty() ? juce::String() : ": not " + wrong.joinIntoString (", "))).toRawUTF8());
-                CHECK (under == p3->library().firstForge && top == (int) snd.size() - under, ("the " + std::to_string (top) + " newer sounds first, the " + std::to_string (under) + " older ones under Older sounds").c_str());
+                if (nb::kTester) CHECK (offered == 16 && top + under == 0, "the tester's edition offers its sixteen sounds in one plain list");
+                else CHECK (under == p3->library().firstForge && top == (int) snd.size() - under, ("the " + std::to_string (top) + " newer sounds first, the " + std::to_string (under) + " older ones under Older sounds").c_str());
             }
-            const int older = p3->library().find ("round5/R5_08_rubber_snare"), roomy = (int) p3->getParam (p3->paramId (2, "sound"));
-            p3->setLaneValue (0, 2, "sound", (float) older); const bool off = ! p3->project.lanes[2].spaceOn;
-            p3->setLaneValue (0, 2, "sound", (float) roomy); const bool on = p3->project.lanes[2].spaceOn && p3->project.lanes[2].space < 0.0f;
-            p3->project.lanes[2].space = 0.3f; p3->setLaneValue (0, 2, "sound", (float) older);
-            CHECK (off && on && p3->project.lanes[2].spaceOn, "another sound on a lane brings or takes away its room; an amount set by hand stays");
-            p3->loadKit (nb::kFirstKit);
+            int rl = 2; while (rl < 15 && ! p3->library().sounds[(size_t) (int) p3->getParam (p3->paramId (rl, "sound"))].hasRoom) ++rl;        // a lane whose sound has a room
+            const int older = p3->library().find ("round5/R5_08_rubber_snare"), roomy = (int) p3->getParam (p3->paramId (rl, "sound")); auto& rt = p3->project.lanes[(size_t) rl];
+            p3->setLaneValue (0, rl, "sound", (float) older); const bool off = ! rt.spaceOn;
+            p3->setLaneValue (0, rl, "sound", (float) roomy); const bool on = rt.spaceOn && rt.space < 0.0f;
+            rt.space = 0.3f; p3->setLaneValue (0, rl, "sound", (float) older);
+            CHECK (off && on && rt.spaceOn, "another sound on a lane brings or takes away its room; an amount set by hand stays");
+            p3->loadKit (nb::kStartKit);
         }
         p3->project.lanes[0].bodyOn = true; p3->project.lanes[0].place = 3; p3->project.lanes[0].hollowOn = true;
         p3->setParam (p3->paramId (0, "tone"), 0.6f); p3->setParam (p3->paramId (0, "drive"), 0.5f); p3->setParam (p3->paramId (0, "decay"), 2.0f);
@@ -1310,8 +1348,11 @@ int main (int argc, char** argv)
         a->savePreset (renameMe, info, err);
         NeoBeatProcessor::PresetInfo ni = info; ni.name = "Renamed Room"; ni.tags = { "night" };
         { auto all = NeoBeatProcessor::loadRatings(); all[third.getFileName()].stars = 4; NeoBeatProcessor::saveRatings (all); }
+        { auto st = shared::Settings::load(); st.startupNjq = third.getFullPathName(); st.save(); } const bool wasRecent = a->recent().contains (third);
         const bool renamed = a->editPresetInfo (renameMe, ni, err);
         {
+            CHECK (wasRecent && a->recent().getFirst() == renameMe && ! a->recent().contains (third), "a renamed preset stays first among the recent ones, under its new name");
+            auto st = shared::Settings::load(); CHECK (st.startupNjq == renameMe.getFullPathName(), "and if a new NeoBeat starts with it, it still does"); st.startupNjq.clear(); st.save();
             auto all = NeoBeatProcessor::loadRatings(); CHECK (all.count (third.getFileName()) == 0 && all[renameMe.getFileName()].stars == 4, "a renamed preset keeps its stars");
             NeoBeatProcessor::moveRating (renameMe.getFileName(), {}); CHECK (NeoBeatProcessor::loadRatings().count (renameMe.getFileName()) == 0, "and one that is deleted takes them with it");
         }
@@ -1381,6 +1422,22 @@ int main (int argc, char** argv)
             CHECK (a->njqFiles().size() == filesBefore + 1 && a->presetName == "Renamed Room 01" && a->freePresetFile ("Renamed Room").getFileName() == "Renamed Room 02.NJQ",
                    ("one click on SAVE: saved as " + a->presetName + ", nothing overwritten").toRawUTF8());
         }
+    }
+    // play and stop are the player's: a preset or a set neither starts nor stops anything
+    if (from <= 18)
+    {
+        auto p = std::make_unique<NeoBeatProcessor>(); p->prepareToPlay (48000.0, 512); p->loadPreset (3); p->setParam ("run", 1.0f);
+        NeoBeatProcessor::PresetInfo in; in.name = "Saved while it played"; juce::String err; const auto file = p->freePresetFile (in.name); const bool wrote = p->savePreset (file, in, err);
+        juce::MemoryBlock set; p->getStateInformation (set);
+        auto q = std::make_unique<NeoBeatProcessor>(); q->prepareToPlay (48000.0, 512); q->loadPreset (0);
+        q->openPreset (file, NeoBeatProcessor::Apply::Preset, 0, err); const bool starts = q->getParam ("run") > 0.5f;
+        q->setParam ("run", 0.0f); q->openPreset (file, NeoBeatProcessor::Apply::Audition, 0, err); const bool tries = q->apvts.getRawParameterValue ("run")->load() > 0.5f;
+        p->setParam ("run", 0.0f); in.name = "Saved while it stood"; const auto still = p->freePresetFile (in.name); p->savePreset (still, in, err);
+        q->setParam ("run", 1.0f); q->openPreset (still, NeoBeatProcessor::Apply::Preset, 0, err); const bool goesOn = q->getParam ("run") > 0.5f;
+        auto r = std::make_unique<NeoBeatProcessor>(); r->prepareToPlay (48000.0, 512); r->setStateInformation (set.getData(), (int) set.getSize()); const bool wakes = r->getParam ("run") > 0.5f;
+        CHECK (wrote && ! starts && ! tries && goesOn && ! wakes, (juce::String ("a preset saved while it played ") + (starts || tries ? "STARTS by itself" : "opens without starting") + ", one opened while it plays " + (goesOn ? "lets it play on" : "STOPS it")
+               + ", and a set saved while it played opens " + (wakes ? "PLAYING" : "silent")).toRawUTF8());
+        file.deleteFile(); still.deleteFile();
     }
     if (from <= 19) std::printf ("19. sequence keys (step 8, fix N2)\n");
     if (from <= 19)
@@ -1588,6 +1645,50 @@ int main (int argc, char** argv)
                    "a new NeoBeat on its start screen: no layer and no hits; a pattern chosen brings the Drums layer alone");
             ed.reset();
         }
+        // a row tried in the list of the start screen, and then something else chosen there: what was chosen stays
+        {
+            std::function<juce::Component* (juce::Component*, const juce::String&)> named = [&] (juce::Component* c, const juce::String& part) -> juce::Component*
+            { for (auto* ch : c->getChildren()) { if (ch->isVisible() && juce::String (typeid (*ch).name()).contains (part)) return ch; if (auto* f = named (ch, part)) return f; } return nullptr; };
+            auto src = juce::Desktop::getInstance().getMainMouseSource(); const auto t0 = juce::Time::getCurrentTime();
+            auto on = [&] (int what) -> juce::String      // 0: the Drums plate. 1: the first of the recent ones. 2: a folder dropped on the Drums plate
+            {
+                NeoBeatProcessor::startEmpty = true; auto q = std::make_unique<NeoBeatProcessor>(); NeoBeatProcessor::startEmpty = false; q->prepareToPlay (48000.0, 512);
+                std::unique_ptr<juce::AudioProcessorEditor> ed (q->createEditor()); auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0)); if (shell == nullptr) return "no window";
+                shell->ctx.refreshNow(); auto* start = named (shell, "StartScreen"); auto* list = start != nullptr ? named (start, "PresetBrowser") : nullptr; if (list == nullptr) return "no start screen";
+                ui::test::tryRow (list, ui::test::rows (list) - 2); if (q->project.inUse == 0) return "the row was not tried";
+                if (what < 2) { const juce::Point<float> at = what == 0 ? juce::Point<float> (340, 200) : juce::Point<float> (1150, 136); start->mouseDown (juce::MouseEvent (src, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, start, start, t0, at, t0, 1, false)); }
+                else if (auto* d = dynamic_cast<juce::FileDragAndDropTarget*> (start)) d->filesDropped ({ juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_hosttest_shared").getFullPathName() }, 340, 200);
+                shell->ctx.refreshNow(); nb::Pattern pat; q->snapshotPattern (pat); int hits = 0; for (int t = 0; t < nb::kNumPads; ++t) for (int st = 0; st < pat.length; ++st) hits += pat.steps[(size_t) t][(size_t) st].vel > 0 ? 1 : 0;
+                const juce::String now = juce::String (nb::layerExists (q->project, nb::kLayerDrums) ? "Drums" : "no layer") + (hits > 0 ? ", a pattern" : ", empty") + (q->browsing ? ", still trying" : "") + (q->currentNjq.isNotEmpty() ? ", " + juce::File (q->currentNjq).getFileNameWithoutExtension() : juce::String());
+                ed.reset(); return now;
+            };
+            const auto plate = on (0), folder = on (2); CHECK (plate == "Drums, empty" && folder == "Drums, empty", ("a row tried, then the Drums plate clicked, or a folder dropped on it: the Drums layer is there, empty (" + plate + "; " + folder + ")").toRawUTF8());
+            { auto q = std::make_unique<NeoBeatProcessor>(); q->loadPreset (0); NeoBeatProcessor::PresetInfo in; in.name = "Kept"; juce::String err; q->savePreset (q->freePresetFile ("Kept"), in, err); }
+            const auto recent = on (1); CHECK (recent.startsWith ("Drums, a pattern, Kept"), ("a row tried, then a recent preset clicked: the preset opens (" + recent + ")").toRawUTF8());
+            // the pointer comes to a row and double-clicks at once, before the row has been heard. Then half a second goes by, and something is changed
+            {
+                NeoBeatProcessor::startEmpty = true; auto q = std::make_unique<NeoBeatProcessor>(); NeoBeatProcessor::startEmpty = false; q->prepareToPlay (48000.0, 512);
+                std::unique_ptr<juce::AudioProcessorEditor> ed (q->createEditor()); auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0)); if (shell != nullptr) shell->ctx.refreshNow();
+                auto* start = shell != nullptr ? named (shell, "StartScreen") : nullptr; auto* list = start != nullptr ? named (start, "PresetBrowser") : nullptr; auto* rows = list != nullptr ? ui::test::list (list) : nullptr;
+                CHECK (rows != nullptr, "the start screen has its list");
+                if (rows != nullptr)
+                {
+                    int row = -1; for (int r = 0; r < ui::test::rows (list) && row < 0; ++r) if (ui::test::rowName (list, r).trim() == juce::String (nb::patternLabel (nb::patternsHere().front())).trim()) row = r;
+                    const juce::Point<float> at (60.0f, (float) (row * 22 + 11)); auto event = [&] (int clicks) { return juce::MouseEvent (src, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, rows, rows, t0, at, t0, clicks, false); };
+                    rows->mouseMove (event (0)); rows->mouseDown (event (1)); rows->mouseDown (event (2)); juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
+                    const bool opened = ! shell->ctx.home && q->currentPreset.load() == nb::patternsHere().front(), trying = q->browsing;
+                    q->undoCommit (0); const int steps = q->undoDepth (0); auto hit = shell->ctx.pat().get (4, 1); hit.vel = 100; shell->ctx.pat().set (4, 1, hit); shell->ctx.changed(); q->undoCommit (0);
+                    const bool step = q->undoDepth (0) == steps + 1;
+                    juce::MemoryBlock saved; q->getStateInformation (saved); auto again = std::make_unique<NeoBeatProcessor>(); again->setStateInformation (saved.getData(), (int) saved.getSize());
+                    nb::Pattern in; again->snapshotPattern (in); const bool kept = in.steps[4][1].vel == 100;
+                    shell->ctx.home = true; shell->ctx.refreshNow(); shell->ctx.home = false; shell->ctx.refreshNow();
+                    nb::Pattern after; q->snapshotPattern (after); const bool stays = after.steps[4][1].vel == 100;
+                    CHECK (opened && ! trying && step && kept && stays, ("a pattern opened by a quick double-click: what is changed then " + juce::String (step ? "can be undone" : "is no step for Undo") + ", " + (kept ? "is saved with the set" : "is NOT saved with the set")
+                           + ", " + (stays ? "and is still there after a look at the start screen" : "and is GONE after a look at the start screen") + (trying ? " (it still counts as trying)" : "")).toRawUTF8());
+                }
+                ed.reset();
+            }
+        }
     }
 
     if (from <= 20) std::printf ("20. a tab through reverbs and delays: the right-click menu, the chains window, save and undo\n");
@@ -1656,8 +1757,24 @@ int main (int argc, char** argv)
         ed.reset();
     }
 
-    if (from <= 21) std::printf ("21. Preset Design (step 9): a folder in, sixty presets out, tried, opened, saved, and played from the keys\n");
-    if (from <= 21)
+    if (from <= 21) std::printf (nb::kPresetDesign ? "21. Preset Design (step 9): a folder in, sixty presets out, tried, opened, saved, and played from the keys\n" : "21. Preset Design isn't in this edition\n");
+    if (from <= 21 && ! nb::kPresetDesign)
+    {
+        // four plates on the start screen, side by side over the whole width, and not one of them is Preset Design
+        NeoBeatProcessor::startEmpty = true; auto q = std::make_unique<NeoBeatProcessor>(); NeoBeatProcessor::startEmpty = false; q->prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q->createEditor()); auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0));
+        std::function<juce::Component* (juce::Component*, const juce::String&)> named = [&] (juce::Component* c, const juce::String& part) -> juce::Component*
+        { for (auto* ch : c->getChildren()) { if (ch->isVisible() && juce::String (typeid (*ch).name()).contains (part)) return ch; if (auto* f = named (ch, part)) return f; } return nullptr; };
+        auto src = juce::Desktop::getInstance().getMainMouseSource(); const auto t0 = juce::Time::getCurrentTime(); juce::StringArray opened; bool designs = false;
+        for (int x = 280; x < 1098; x += 104)
+        {
+            shell->ctx.home = true; shell->ctx.refreshNow(); auto* start = named (shell, "StartScreen"); if (start == nullptr) break;
+            const juce::Point<float> at ((float) x, 200.0f); start->mouseDown (juce::MouseEvent (src, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, start, start, t0, at, t0, 1, false)); shell->ctx.refreshNow();
+            designs = designs || shell->ctx.designing || shell->ctx.home; opened.addIfNotAlreadyThere (juce::String (nb::layerName (shell->ctx.layer)));
+        }
+        CHECK (opened.joinIntoString (", ") == "Drums, Layermax, Matrixxxer, Sampler" && ! designs, ("clicked from the left to the right, the start screen's plates open " + opened.joinIntoString (", ") + ", and nothing else").toRawUTF8());
+    }
+    if (from <= 21 && nb::kPresetDesign)
     {
         // ---- a folder: hits of every kind, a silent file, and a long take with nine hits in it
         const auto folder = tmp.getChildFile ("My Sounds"); folder.createDirectory();

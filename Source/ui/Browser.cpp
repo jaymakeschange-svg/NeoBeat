@@ -121,6 +121,14 @@ public:
         tagsEd.setTextToShowWhenEmpty ("#tags, space between", c); notesEd.setTextToShowWhenEmpty ("notes", c);
     }
 
+    // An empty box that has the keys shows no hint of its own, and the search has them from the moment the list opens: a dark bar without a word
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! search.isEmpty() || ! search.hasKeyboardFocus (true)) return;
+        const auto was = glass::now(); glass::on (start ? glass::On::Glass : glass::On::Page); g.setColour (glass::ink (1)); glass::on (was);
+        g.setFont (glass::sans (13.5f)); g.drawText (search.getTextToShowWhenEmpty(), search.getBounds().withTrimmedLeft (16).withTrimmedRight (6), juce::Justification::centredLeft, true);
+    }
+
     std::function<void()> onClose;                 // the owner hides it
     std::function<void (const Item&)> onLoaded;    // after a real load (the start screen goes into the Drums room)
 
@@ -174,7 +182,10 @@ public:
     {
         // an audition plays NeoBeat's own transport for about a bar while the host is stopped
         if (auditionUntil > 0 && juce::Time::getMillisecondCounter() > auditionUntil) { ctx.proc.auditionRun.store (false); auditionUntil = 0; }
+        if (snapshot != nullptr && ! inView()) restore();          // nothing stays tried once its list has gone, whatever took the list away
     }
+    // the list can be seen: it and all it stands in are shown. (The window around it all is not asked: a test has none on a screen.)
+    bool inView() const { for (const juce::Component* c = this; c->getParentComponent() != nullptr; c = c->getParentComponent()) if (! c->isVisible()) return false; return true; }
 
     // ---------------------------------------------------------------- layout and painting
     // Wide (the console's window): the details stand on the right. Narrow (the start screen): under the list.
@@ -316,18 +327,19 @@ public:
                 it.tags = info.tags; it.layers = info.layers; it.tempo = info.tempo; it.swing = info.swing;
                 items.push_back (it);
             }
-            for (int j = 0; j < (int) nb::kits().size(); ++j)
+            auto kits = nb::kitsHere();
+            std::stable_partition (kits.begin(), kits.end(), [] (int k) { return k >= nb::kFirstKit; });      // the newer kits first, the older ones after them
+            for (int k : kits)
             {
-                const int k = (j + nb::kFirstKit) % (int) nb::kits().size();         // the newer kits first, the older ones after them
                 Item it; it.kind = Item::StockKit; it.index = k; it.name = juce::String (nb::kits()[(size_t) k].name); it.type = "kit";
                 it.key = "kit:" + juce::String (k); it.tags = { "kit" };
                 items.push_back (it);
             }
         }
-        for (int i = 0; i < nb::numPatterns(); ++i)
+        for (int i : nb::patternsHere())
         {
             const auto p = nb::patternPreset (i);
-            Item it; it.kind = Item::StockPattern; it.index = i; it.name = juce::String (i + 1).paddedLeft ('0', 3) + "  " + juce::String (p.name);
+            Item it; it.kind = Item::StockPattern; it.index = i; it.name = nb::patternLabel (i);
             it.genre = juce::String (p.family); it.type = "pattern"; it.tempo = p.tempo; it.swing = p.swing; it.key = "stock:" + juce::String (i);
             items.push_back (it);
         }
@@ -392,6 +404,8 @@ public:
                 default: break;
             }
             if (x.stock != y.stock) return ! x.stock;                  // yours before the stock ones
+            const bool xp = x.kind == Item::StockPattern, yp = y.kind == Item::StockPattern;                  // the patterns as they are counted, genre by genre, and then the kits
+            if (xp != yp) return xp; if (xp) return x.index < y.index;
             return x.name.compareNatural (y.name) < 0;
         });
         selected = juce::jlimit (-1, (int) shown.size() - 1, selected);
@@ -527,6 +541,10 @@ private:
     }
     void restore()
     {
+        // The row the pointer has only just come to rest on is not tried any more. (It was, a quarter of a second after a quick double-click
+        // had opened it: all that was done from then on counted as trying. It was no step for Undo, Ableton saved the set without it, and the
+        // next visit to the start screen took it away.)
+        stopTimer(); pendingRow = -1;
         auditioned = -1;
         if (snapshot == nullptr) return;
         if (mode == Mode::Full) ctx.proc.applyState (*snapshot, NeoBeatProcessor::Apply::Audition);
@@ -667,8 +685,8 @@ private:
     void timerCallback() override
     {
         stopTimer();
-        // still on the same row: it is heard. Moved on meanwhile: nothing (only the last row rested on loads)
-        if (pendingRow >= 0 && (pendingRow == list.hover || pendingRow == selected)) audition (pendingRow);
+        // still on the same row: it is heard. Moved on meanwhile, or the list has gone: nothing (only the last row rested on loads)
+        if (inView() && pendingRow >= 0 && (pendingRow == list.hover || pendingRow == selected)) audition (pendingRow);
         pendingRow = -1;
     }
 
@@ -694,7 +712,7 @@ private:
                 if (o.start)
                 {   // the start screen's list, over the lanes: each column begins just after one of the board's gold pads
                     auto column = [&] (int x, int w) { return juce::Rectangle<int> (r.getX() + x, r.getY(), w, r.getHeight()); };
-                    const auto name = it.kind == Item::StockPattern ? it.name.fromFirstOccurrenceOf ("  ", false, false) : it.name.replace ("MINE | ", ""); const int in = i == o.auditioned ? 18 : 6;
+                    const auto name = it.kind == Item::StockPattern ? juce::String (nb::patternPreset (it.index).name) : it.name.replace ("MINE | ", ""); const int in = i == o.auditioned ? 18 : 6;
                     g.setFont (glass::sans (13.5f)); g.setColour (glass::ink (0)); g.drawText (name, column (in, 154 - in), juce::Justification::centredLeft, true);
                     g.setColour (glass::ink (1)); const auto kind = it.type == "pattern" ? it.genre : it.type == "kit" ? juce::String ("A kit") : it.type == "layer" ? juce::String ("A layer") : it.genre.isNotEmpty() ? it.genre : juce::String ("A preset");
                     g.drawText (kind, column (171, 150), juce::Justification::centredLeft, true);
@@ -765,8 +783,8 @@ private:
         if (it.kind == Item::File)
         {
             if (! start) m.addItem (4, "Rename...");
-            m.addItem (5, "Show in folder");
-            m.addItem (6, "Delete (to the bin)");
+            m.addItem (5, kShowFile);
+            m.addItem (6, kToBin);
         }
         juce::Component::SafePointer<PresetBrowser> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options(), [safe, it, row] (int r)
@@ -792,7 +810,7 @@ private:
     Keys keys;
     Segmented types, source, sort, tempo;
     Pill auditionOn { "AUDITION", true }, favOnly { "FAV", true }, lockKit { "LOCK KIT", true }, lockPattern { "LOCK PATTERN", true },
-         genreBtn { "GENRE: ANY" }, closeBtn { "X" }, loadBtn { "LOAD" }, asLayer { "AS A NEW LAYER" }, inPlace { "In place of Drums" }, similar { "SIMILAR" }, editTags { "KEEP TAGS AND NOTES" }, showFile { "SHOW IN FOLDER" };
+         genreBtn { "GENRE: ANY" }, closeBtn { "X" }, loadBtn { "LOAD" }, asLayer { "AS A NEW LAYER" }, inPlace { "In place of Drums" }, similar { "SIMILAR" }, editTags { "KEEP TAGS AND NOTES" }, showFile { juce::String (kShowFile).toUpperCase() };
     std::vector<Item> items;
     std::vector<int> shown;                      // indices into items, filtered and sorted
     std::vector<juce::String> genres;

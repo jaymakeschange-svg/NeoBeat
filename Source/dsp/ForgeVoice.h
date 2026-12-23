@@ -23,6 +23,7 @@
 
 #include "Core.h"
 #include "../neobeat/dsp/FastMath.h"
+#include "../neobeat/shared/PlainText.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -97,7 +98,7 @@ inline std::string parseForgeText (const std::string& text, ForgeSpec& s, std::s
         const std::string k = word.substr (0, q), v = word.substr (q + 1);
         if (k == "from") { from = v; continue; }
         if (k == "like") { like = v; continue; }
-        char* end = nullptr; const float x = std::strtof (v.c_str(), &end); bool known = false;
+        const char* end = nullptr; const float x = (float) nsr::plainNumber (v.c_str(), &end); bool known = false;       // (0.35 is 0.35 in every language)
        #define NB_FORGE_SET(name) if (! known && k == #name) { s.name = x; known = true; }
         NB_FORGE_KEYS (NB_FORGE_SET)
        #undef NB_FORGE_SET

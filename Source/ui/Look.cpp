@@ -167,7 +167,7 @@ void Knob::mouseDown (const juce::MouseEvent& e)
         const bool leversOnly = leverOnlyDest (dest);
         m.addSectionHeader ((leversOnly ? "Levers on " : "Modulating ") + destLabel (dest));
         if (leversOnly)
-            m.addItem (-1, "On this layer only the levers reach the lanes; the dock's sources work on the first Drums layer", false, false);
+            m.addItem (-1, "On this layer only the levers reach the lanes; the Mod room's sources work on the first Drums layer", false, false);
         else
         {
             auto& routes = ctx.P().mod.routes;
@@ -178,7 +178,7 @@ void Knob::mouseDown (const juce::MouseEvent& e)
                     m.addItem (1000 + (int) i, juce::String ("Remove ") + nb::modSrcName (routes[i].src) + "  (" + juce::String (juce::roundToInt (routes[i].depth * 100)) + " %)");
                     ++n;
                 }
-            if (n == 0) m.addItem (-1, "Nothing yet: drag a source from the dock onto this knob", false, false);
+            if (n == 0) m.addItem (-1, "Nothing yet: drag a source from the Mod room onto this knob", false, false);
             m.addSeparator();
             juce::PopupMenu add;
             for (int s = 0; s < nb::kDockSources; ++s) add.addItem (2000 + s, nb::modSrcName ((nb::ModSrc) s));
@@ -242,8 +242,9 @@ void Knob::mouseDoubleClick (const juce::MouseEvent&)
 }
 void Knob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
+    const float up = nsr::wheelUp (w); if (up == 0.0f) return;
     if (param != nullptr && ! gesture) param->beginChangeGesture();
-    setValue (fromNorm (toNorm (value) + w.deltaY * 0.06f), true);
+    setValue (fromNorm (toNorm (value) + up * 0.06f), true);
     if (param != nullptr && ! gesture) param->endChangeGesture();
     if (onDragEnd) onDragEnd();
 }
@@ -419,9 +420,9 @@ void Ctx::openEffect (WinHome where)
 void Ctx::openWindow (bool fs, int slot)
 {
     winHome = {};
-    bandsOpen = false; chainTab = -1;
-    if (fs) { fsSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); fsOpen = true; bdOpen = false; }
-    else { bdSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); bdOpen = true; fsOpen = false; }
+    shutWindows();
+    if (fs) { fsSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); fsOpen = true; }
+    else { bdSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); bdOpen = true; }
     if (refreshAll) refreshAll();
 }
 } // namespace ui

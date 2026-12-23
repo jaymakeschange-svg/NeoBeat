@@ -1,3 +1,4 @@
+#include "../Source/neobeat/dsp/NoTinyNumbers.h"
 #include "../Source/neobeat/dsp/LiveFx.h"
 #include "../Source/neobeat/dsp/MatrixFx.h"
 #include "../Source/neobeat/engine/Sequencer.h"
@@ -373,9 +374,11 @@ static int frictionTests (LiveFx& fx, const std::vector<float>& hl, const std::v
 
 int main()
 {
-   #if defined(__SSE2__)
-    _mm_setcsr (_mm_getcsr() | 0x8040);      // as the plug-in runs: nothing smaller than an ordinary float
-   #endif
+    {   // the switch itself, on this chip: on while it is there, and off again after it
+        volatile float small = 1.0e-37f, by = 0.01f, before = 0.0f, in = 1.0f, after = 0.0f; before = small * by; { const nb::NoTinyNumbers noTiny; in = small * by; } after = small * by;
+        const bool good = before > 0.0f && in == 0.0f && after > 0.0f; std::printf ("numbers too small to hear are taken as nothing where NeoBeat asks for it, and only there: %s\n", good ? "yes" : "NO"); if (! good) return 1;
+    }
+    const nb::NoTinyNumbers noTiny;          // as the plug-in runs: nothing smaller than an ordinary float
     const float sr = 48000.0f;
     // a hit: a decaying tone + noise burst, 0.4 s
     const int n = (int) (0.4f * sr);

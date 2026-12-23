@@ -1,0 +1,102 @@
+name: Build NeoBeat for the Mac (the tester's edition)
+
+# Only when the commit that is pushed says so: [mac] builds it beside the Windows one, [mac only] without it.
+on:
+  push:
+    branches: [ neobeat-3.0 ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac')
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: What this Mac is
+        run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu; xcodebuild -version; cmake --version | head -1
+          grep '^project' CMakeLists.txt
+
+      - name: Configure
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEOBEAT_TESTER=ON -DNEOBEAT_SNAPSHOT=ON | tail -5
+          cmake -B build_tests -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" | tail -3
+
+      - name: Build the plug-in, the program and the tools that run the whole of it
+        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest NeoBeatSnapshot NeoBeatRender
+
+      - name: Build the tests of the sound engine, with every sound NeoBeat has
+        run: cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
+
+      - name: The sound engine, tested
+        run: tools/mac/engine_tests.sh build_tests
+
+      - name: Sounds as an iPhone, Voice Memos and this Mac record them, opened as the tester's own
+        run: |
+          mkdir -p sounds && cp /System/Library/Sounds/Glass.aiff sounds/ && afconvert -f m4af -d aac sounds/Glass.aiff sounds/voice.m4a && afconvert -f caff -d LEI16@44100 sounds/Glass.aiff sounds/other.caf
+          build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest --sounds sounds
+
+      - name: The whole plug-in, tested
+        run: |
+          mkdir -p out && cd out
+          for seed in 11 2026; do ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || true; grep -E "FAIL|^All|failures|^[0-9]+ " host_$seed.txt | tail -12; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL' host_$seed.txt) failed"; done
+          tail -3 host_11.txt
+          ! grep -q FAIL host_*.txt
+
+      - name: Pack it into one installer
+        run: |
+          tools/mac/make_installer.sh build dist "$(sed -n 's/^project (NeoBeat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          cp "docs/manual/NeoBeat manual.pdf" "dist/1 Read this first.pdf" || echo "(no manual yet)"
+
+      - name: Install it here, as the tester will, and let Apple's own checker and pluginval go over it
+        run: tools/mac/check_installed.sh "dist/2 Install NeoBeat.pkg" 2
+
+      - name: Pictures
+        if: always()
+        run: tools/mac/pictures.sh build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoBeat-3.1-Mac-tester
+          path: dist
+
+      - name: What the other Macs need for their tests
+        run: |
+          mkdir -p tests && cp build_tests/test_* build_tests/neobeat_cli tests/ && cp build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest tests/ && cp -R tools/mac tests/mac
+          tar czf tests.tgz tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests
+          path: tests.tgz
+          retention-days: 2
+
+  # The same installer on other Macs: an Intel one, the macOS before this one, and the newest
+  others:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [ macos-26-intel, macos-15, xcode-27 ]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NeoBeat-3.1-Mac-tester
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+      - name: What this Mac is
+        run: sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu; tar xzf tests.tgz
+      - name: Install it, and let Apple's own checker and pluginval go over it
+        run: tests/mac/check_installed.sh "dist/2 Install NeoBeat.pkg" 1
+      - name: The sound engine and the whole plug-in, tested
+        run: |
+          tests/mac/engine_tests.sh tests
+          cd tests && ./NeoBeatHostTest 20 7 > host.txt 2>&1 || true; grep FAIL host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL host.txt) failed"; tail -2 host.txt; ! grep -q FAIL host.txt
+      - name: Pictures
+        if: always()
+        run: tests/mac/pictures.sh

@@ -616,6 +616,60 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 23 December 2026 — NeoBeat 3.1.2: the Mac version for a tester, and its manual
+
+Asked 07:41: *"Plus a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester."*
+Changed 12:26: *"Blank mac version and user manual come next. Write the manual for someone with adhd. And instead of it being blank, just
+provide the cleanest kit sounds into one kit, have a handful of patterns from each genre, and the rest will come from the testers own
+sounds"*. And 14:16: *"Take preset design out of the mac version"*.
+
+**What it is.** NeoBeat alone, for macOS 11 and later, on Apple's and Intel's processors: VST3, Audio Unit and a program of its own, in
+one installer. It is made by the same code as the Windows NeoBeat with one switch (`-DNEOBEAT_TESTER=ON`; `Source/engine/Edition.h`):
+
+| | |
+|---|---|
+| In it | One kit, the **Clean Kit**; 45 patterns, five of each genre; every effect, room, layer, lever and colour |
+| Not in it | The other 151 sounds and 16 kits; the other 121 patterns; the Matrixxxer presets; the lane algorithms; **Preset Design** |
+
+A sound, a kit and a pattern keep their numbers, so what the tester saves opens in the full NeoBeat as it was, and the other way round
+(a sound that isn't there is silent, and its lane says so). The Clean Kit is in the full NeoBeat too, for that reason.
+
+**The Clean Kit** is chosen by measurement: for each place the sound with the least hiss, room and tail. Round Kick, Tight Kick, Wire Snare,
+Clap, Closed Hat, Open Hat, Tick Hat, Rim, Thud, Tight Clank, Short Pipe, High Drop, High Block, Spring Stab, Ding, Metal Tail.
+
+**The manual** (`docs/manual/NeoBeat manual.pdf`, made by `tools/manual`): one page is one thing to do, on one screen; five steps at most, each
+with a box to tick; how long it takes at the top; at the foot how you know it worked, and the one thing to do if it didn't. Four pages to
+start with, the rest in any order from a list. Its last pages are for testing: three rounds to tick, and a report to type into. Every step
+is done in the real window by a program (`tools/Walk.cpp`, `tools/manual/steps.txt`) before the PDF is made, and the pictures are taken
+while it does them: a step that doesn't work stops the manual.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| The installer isn't signed with an Apple account | There is none (99 dollars a year). The tester allows it once, by hand; the manual's first page shows how |
+| Presets and exports go to Music, not Documents | macOS asks for permission before a program may open Documents, and a "no" makes saving fail without a word. Ableton's library is in Music too |
+| Esc closes the window on top, one window is open at a time, and the name boxes after Save go when you are done with them | Found while writing the manual: a window opened under another, and the name boxes lay over Home, Undo and Save for eight seconds |
+| A preset neither starts nor stops the playing | A beat that was saved while it played started by itself when it was opened, also in a set with Ableton stopped; and one saved while it stood stopped the beat that was playing |
+| On the start screen a beat that is only being tried plays for about a bar | It was meant to (the browser's list did); on the start screen it went on until something else was chosen |
+
+### Found and fixed on the way
+
+Walking through every page as a tester would found faults that no test had looked for. The Windows NeoBeat had all of them.
+
+- **Work could be lost.** A preset opened by a quick double-click, before it had been heard, was tried once more a quarter of a second later.
+  From then on everything counted as "only trying": no step for Undo, left out when Ableton saved the set, and gone after the next visit to
+  the start screen. (Since step 7. In the download of 23 Dec, 12:25, too; he was told at once.)
+- **The new sounds under Italian or German number settings.** They read their numbers with a function that follows the computer's language
+  once another plug-in switches that on: "0.5" became 0. Now they are read the same everywhere, and the sounds are the same to the last bit.
+- **A right-click on Save saved.** The menu opened, and another numbered preset was written each time.
+- **A row that had been tried on the start screen** undid what was chosen next: a tile opened its room without its layer, a recent preset
+  didn't open.
+- **Recent forgot a preset** that was renamed after saving, and a start-up sequence was lost the same way.
+- **A trackpad's many small messages** each counted as a whole notch of a wheel: knobs and hits flew to their ends.
+- The search box on the start screen showed no word of what it is for; an empty project was called "Swingbeat Classic"; the kit's name stayed
+  when all sixteen sounds were your own.
+
 ## 23 December 2026 — NeoBeat 3.1: new stock sounds, twelve kits, and the sounds that were on the wrong lanes
 
 **Asked (07:33):** *"Improve on the factory sounds, meaning the Sounds themselves, not the patterns. … My issue with the stock sounds is

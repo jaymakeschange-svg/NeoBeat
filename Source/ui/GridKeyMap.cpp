@@ -156,7 +156,7 @@ public:
             if (safe == nullptr || id <= 0) return;
             auto& c = safe->ctx;
             if (id == 2) { c.proc.rowBackToLane (r); c.commit(); if (c.refreshAll) c.refreshAll(); return; }
-            safe->chooser = std::make_unique<juce::FileChooser> ("A sound for row " + juce::String (r + 1) + " (several: one to a row, downwards)", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            safe->chooser = std::make_unique<juce::FileChooser> ("A sound for row " + juce::String (r + 1) + " (several: one to a row, downwards)", juce::File(), NeoBeatProcessor::kSoundFiles);
             safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [safe, r] (const juce::FileChooser& fc)
             {
                 if (safe == nullptr || safe->ctx.proc.addGridSounds (fc.getResults(), r) == 0) return;

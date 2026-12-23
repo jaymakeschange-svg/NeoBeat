@@ -5,6 +5,8 @@
 //   NeoBeatRender --kits <outdir> [apart|older]  every newer stock kit on a pattern that shows it: two bars of its
 //                                            kicks and snares alone, then two bars of all of it. apart: a file
 //                                            for each lane instead. older: the four kits before them, the same way
+//   NeoBeatRender --tour <file.wav> <kit> [bars] [pattern ...]  one kit: its sixteen sounds one by one, then two bars (or `bars`)
+//                                            of each pattern, one after the other. Without patterns: one of every genre
 //   NeoBeatRender <outdir> [bars] [only]     only: categories (pattern, kit, oneshot, draw, sample,
 //                                            modalgo) separated by commas, or category:index for one
 //
@@ -405,6 +407,50 @@ int kitDemos (const juce::File& outDir, bool apart, bool older)
     }
     return 0;
 }
+
+// what a kit is: every sound alone, half a second or as long as it needs, and then a pattern of every genre
+int kitTour (const juce::File& file, int k, int bars, std::vector<int> patterns)
+{
+    if (patterns.empty())
+    {
+        std::vector<std::string> seen;
+        for (int i : nb::patternsHere()) if (const auto f = nb::patternPreset (i).family; std::find (seen.begin(), seen.end(), f) == seen.end()) { seen.push_back (f); patterns.push_back (i); }
+    }
+    juce::AudioBuffer<float> out (2, 1); double at = 0.0; juce::MidiBuffer none;
+    auto lay = [&out] (const juce::AudioBuffer<float>& part, double seconds)
+    {
+        const int from = (int) std::lround (seconds * kRate); out.setSize (2, std::max (out.getNumSamples(), from + part.getNumSamples()), true, true, false);
+        for (int c = 0; c < 2; ++c) out.addFrom (c, from, part, c, 0, part.getNumSamples());
+    };
+    auto play = [&none] (NeoBeatProcessor& p, PlayHead& ph, double seconds, double beats)
+    {
+        const int len = (int) (seconds * kRate); juce::AudioBuffer<float> all (2, len), part (2, kBlock); all.clear();
+        for (int pos = 0; pos < len; pos += kBlock)
+        {
+            const int n = std::min (kBlock, len - pos); ph.ppq = (double) pos / kRate * ph.bpm / 60.0; ph.playing = ph.ppq < beats - 1.0e-6;
+            part.setSize (2, n, false, false, true); p.processBlock (part, none); none.clear(); for (int c = 0; c < 2; ++c) all.copyFrom (c, pos, part, c, 0, n);
+        }
+        return all;
+    };
+    auto fresh = [k] (PlayHead& ph)
+    {
+        auto p = std::make_unique<NeoBeatProcessor>(); p->setPlayHead (&ph); p->setPlayConfigDetails (0, 2, kRate, kBlock); p->prepareToPlay (kRate, kBlock); p->renderer().stop(); p->loadKit (k); return p;
+    };
+    for (int lane = 0; lane < nb::kNumPads; ++lane)
+    {
+        PlayHead ph; auto p = fresh (ph); p->audition (lane, 0.95f); const auto one = play (*p, ph, 3.0, 0.0); int last = one.getNumSamples() - 1; const float pk = one.getMagnitude (0, one.getNumSamples());
+        while (last > 0 && std::max (std::fabs (one.getSample (0, last)), std::fabs (one.getSample (1, last))) < 0.02f * pk) --last;
+        lay (one, at); std::printf ("%6.2f s  %-14s peak %6.2f dBFS\n", at, p->padName (lane).toRawUTF8(), juce::Decibels::gainToDecibels (pk, -200.0f)); at += std::max (0.55, (double) last / kRate + 0.12); p->setPlayHead (nullptr);
+    }
+    at += 0.4;
+    for (int pt : patterns)
+    {
+        const auto preset = nb::patternPreset (pt); PlayHead ph; auto p = fresh (ph); p->loadPreset (pt); ph.bpm = preset.tempo; prepare (*p);
+        const double beats = 4.0 * bars, long_ = beats * 60.0 / ph.bpm; const auto part = play (*p, ph, long_ + kTailSeconds, beats);
+        lay (part, at); std::printf ("%6.2f s  %-14s %-26s %.0f bpm, peak %6.2f dBFS\n", at, preset.family.c_str(), preset.name.c_str(), ph.bpm, juce::Decibels::gainToDecibels (part.getMagnitude (0, part.getNumSamples()), -200.0f)); at += long_ + 0.35; p->setPlayHead (nullptr);
+    }
+    file.getParentDirectory().createDirectory(); return writeWav24 (file, out) ? 0 : 1;
+}
 } // namespace
 
 int main (int argc, char** argv)
@@ -420,6 +466,11 @@ int main (int argc, char** argv)
     if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n       NeoBeatRender --bench [kit]\n"); return 1; }
     if (std::string (argv[1]) == "--bench") { if (argc > 2) benchKit = std::max (0, std::min ((int) nb::kits().size() - 1, std::atoi (argv[2]))); const int r = bench(); sharedDir.deleteRecursively(); return r; }
     if (std::string (argv[1]) == "--kits" && argc > 2) { const int r = kitDemos (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc > 3 && std::string (argv[3]) == "apart", argc > 3 && std::string (argv[3]) == "older"); sharedDir.deleteRecursively(); return r; }
+    if (std::string (argv[1]) == "--tour" && argc > 3)
+    {
+        std::vector<int> pats; for (int i = 5; i < argc; ++i) pats.push_back (juce::jlimit (0, nb::numPatterns() - 1, std::atoi (argv[i])));
+        const int r = kitTour (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), juce::jlimit (0, (int) nb::kits().size() - 1, std::atoi (argv[3])), argc > 4 ? std::max (1, std::atoi (argv[4])) : 2, pats); sharedDir.deleteRecursively(); return r;
+    }
     const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]);
     const int bars = argc > 2 ? std::max (1, std::atoi (argv[2])) : 4;
     const std::string only = argc > 3 ? argv[3] : "";

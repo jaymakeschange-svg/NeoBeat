@@ -588,7 +588,7 @@ private:
             }
             juce::StringArray pres { "Presets..." };
             for (const auto& ap : nb::algoPresets()) pres.add (ap.name);
-            f.combo ("PRESET", pres, 0, [this, p] (int i) { if (i > 0) { ctx.P().mod.algos[(size_t) p] = nb::algoPresets()[(size_t) i - 1].algo; ctx.changed(); } });
+            if (! nb::kTester) f.combo ("PRESET", pres, 0, [this, p] (int i) { if (i > 0) { ctx.P().mod.algos[(size_t) p] = nb::algoPresets()[(size_t) i - 1].algo; ctx.changed(); } });
         }
     }
 
@@ -753,7 +753,7 @@ private:
             f.text (S.file.empty() ? juce::String ("The sample is that lane's own hit. Load a file to mangle any sound instead.") : "The sample: " + juce::File (S.file).getFileName());
             f.button ("LOAD FILE", [this]
             {
-                chooser = std::make_unique<juce::FileChooser> ("A sample to mangle", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                chooser = std::make_unique<juce::FileChooser> ("A sample to mangle", juce::File(), NeoBeatProcessor::kSoundFiles);
                 chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
                 {
                     if (fc.getResult().existsAsFile() && ctx.proc.loadFile (fc.getResult())) { ctx.P().matrix.sample.file = fc.getResult().getFullPathName().toStdString(); ctx.changed(); }
@@ -909,19 +909,21 @@ private:
             else if (d <= (int) ctx.P().drums.size()) ctx.P().drums[(size_t) d - 1].mode = 1;
         };
         f.combo ("PLAYS", { "A lane", "A sample file", "A whole kit (across the keys)", "A node and its effect", "A Layermax pattern", "A Drums sequence (from these keys)", "A scene, switched on the bar", "IDM Jack, held" }, (int) z.src,
-                 [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->src = (nb::ZoneSource) s; x->index = 0; if (x->src == nb::ZoneSource::Sequence) keyMode (0); ctx.changed(); } });
+                 [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->src = (nb::ZoneSource) s; x->index = x->src == nb::ZoneSource::Kit ? nb::kitsHere().front() : 0; if (x->src == nb::ZoneSource::Sequence) keyMode (0); ctx.changed(); } });
         juce::StringArray idx;
         switch (z.src)
         {
             case nb::ZoneSource::Pad: for (int p = 0; p < 16; ++p) idx.add ("Lane " + juce::String (p + 1) + " | " + ctx.proc.padName (p)); break;
-            case nb::ZoneSource::Kit: for (const auto& k : nb::kits()) idx.add (k.name); break;
+            case nb::ZoneSource::Kit: for (int k : nb::kitsHere()) idx.add (nb::kits()[(size_t) k].name); break;
             case nb::ZoneSource::OneShot: for (int c = 0; c < (int) ctx.P().matrix.oneShot.cells.size(); ++c) idx.add (sourceLabel (ctx.P(), { nb::SourceKind::Cell, c })); break;
             case nb::ZoneSource::GridPattern: for (int g = 0; g < 16; ++g) idx.add ("Layermax pattern " + juce::String (g + 1)); break;
             case nb::ZoneSource::Sequence: for (int d = 0; d <= (int) ctx.P().drums.size(); ++d) idx.add ("Drums " + juce::String (d + 1)); break;
             case nb::ZoneSource::Scene: for (int s = 0; s < nb::kNumScenes; ++s) idx.add ("Scene " + juce::String::charToString ((juce::juce_wchar) ('A' + s))); break;
             default: break;
         }
-        if (! idx.isEmpty()) f.combo ("WHICH", idx, z.index, [this, zn, keyMode] (int s) { if (auto* x = zn()) { x->index = s; if (x->src == nb::ZoneSource::Sequence) keyMode (s); ctx.changed(); } });
+        const auto& kits = nb::kitsHere(); const bool isKit = z.src == nb::ZoneSource::Kit;       // (a zone keeps a kit's number in the whole list)
+        const int which = isKit ? (int) (std::find (kits.begin(), kits.end(), z.index) - kits.begin()) : z.index;
+        if (! idx.isEmpty()) f.combo ("WHICH", idx, which, [this, zn, keyMode, isKit, &kits] (int s) { if (auto* x = zn()) { x->index = isKit && s >= 0 && s < (int) kits.size() ? kits[(size_t) s] : s; if (x->src == nb::ZoneSource::Sequence) keyMode (s); ctx.changed(); } });
         if (z.src == nb::ZoneSource::GridPattern)
         {   // one setting for every Layermax pattern zone (step 8, the user's answer of 22 Dec)
             auto& gk = ctx.P().gridKeys;
@@ -946,7 +948,7 @@ private:
             f.text (z.file.empty() ? juce::String ("No file yet.") : juce::File (z.file).getFileName());
             f.button ("LOAD FILE", [this, zn]
             {
-                chooser = std::make_unique<juce::FileChooser> ("A sample for this zone", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                chooser = std::make_unique<juce::FileChooser> ("A sample for this zone", juce::File(), NeoBeatProcessor::kSoundFiles);
                 chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, zn] (const juce::FileChooser& fc)
                 {
                     if (auto* x = zn()) if (fc.getResult().existsAsFile() && ctx.proc.loadFile (fc.getResult())) { x->file = fc.getResult().getFullPathName().toStdString(); x->name = fc.getResult().getFileNameWithoutExtension().toStdString(); ctx.changed(); }
