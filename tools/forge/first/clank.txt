@@ -1,0 +1,8 @@
+from=round5/R5_01_clank_coupled_metal
+noteHz=130.813
+body=0.5 bodyRatio=0.5 bodyT60=0.55 bodyPunch=0.45 bodyPunchT60=0.12 bodyAttack=0.0008 bodyDrop=0.9 bodyDropMs=9 bodySigh=0.05 bodySighMs=60 bodyBend=1.0 bodyBias=0.35
+own=1.6 ownSemis=-0.8 ownLow=260 ownHigh=9500 ownFall=0.2 ownFloor=1600 ownT60=0.95 ownBend=0.3
+mallet=1 malletMs=1.5 rub=0.5 rubMs=3 rubHz=6000 strike=0.5 strikeHz=5000 strikeLow=120
+s1=0.36 s1Ratio=1 s1T60=1.4 s1High=0.3 s1Spread=2.378 s1Pan=-0.25 s2=0.3 s2Ratio=1.498 s2T60=1.1 s2High=0.34 s2Spread=2.378 s2Pan=0.3 place=0.22
+box=0.5 box1Hz=196 box1Q=4 box1=0.7 box2Hz=440 box2Q=4 box2=0.9 box3Hz=870 box3Q=4 box3=0.8
+warm=0.15 length=2

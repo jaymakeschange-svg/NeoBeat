@@ -1,0 +1,8 @@
+from=round4/C1_core
+noteHz=130.813
+body=0.36 bodyRatio=0.5 bodyT60=1.6 bodyPunch=0.3 bodyPunchT60=0.15 bodyAttack=0.002 bodyDrop=0.35 bodyDropMs=14 bodySigh=0.02 bodySighMs=150 bodyBend=0.8 bodyBias=0.35
+own=0.85 ownSemis=0.74 ownLow=320 ownHigh=8000 ownFall=0.7 ownFloor=1300 ownT60=2.6 ownBend=0.3
+mallet=1 malletMs=1.6 rub=0.5 rubMs=4 rubHz=5000 strike=0.3 strikeHz=5000 strikeLow=120
+s1=0.38 s1Ratio=1 s1T60=3.4 s1High=0.4 s1Spread=2.378 s1Pan=-0.4 s2=0.34 s2Ratio=1.498 s2T60=2.8 s2High=0.42 s2Spread=2.378 s2Pan=0.4 place=0.3
+box=0.3 box1Hz=196 box1Q=4 box1=0.6 box2Hz=440 box2Q=4 box2=0.9 box3Hz=870 box3Q=4 box3=0.8
+warm=0.12 length=3.6

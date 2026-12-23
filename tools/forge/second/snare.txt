@@ -1,0 +1,10 @@
+from=round5/R5_08_rubber_snare
+noteHz=195.998
+# a short fall onto G under it, the head on G and D, and as much wire as in his
+body=0.75 bodyRatio=0.5 bodyHold=8 bodyT60=0.2 bodyPunch=0.4 bodyPunchT60=0.07 bodyAttack=0.0004 bodyDrop=24 bodyDropMs=11 bodyZap=18 bodyZapMs=2 bodySigh=0.6 bodySighMs=60 bodyBend=1.4 bodyBias=0.3 body2=0.3 body2Ratio=2 body2T60=0.32
+own=1.4 ownSemis=-0.35 ownLow=260 ownHigh=9000 ownFall=0.18 ownFloor=3500 ownBend=0.4
+mallet=0.9 malletMs=1.8 rub=0.8 rubMs=4 rubHz=5000 direct=0.25
+box=0.8 box1Hz=196 box1Q=2.5 box1=0.8 box2Hz=390 box2Q=3 box2=1.2 box3Hz=800 box3Q=3 box3=0.9
+s1=0.16 s1Ratio=1 s1T60=0.35 s1High=0.15 s1Spread=2.0 s1Pan=-0.1 s2=0.18 s2Ratio=1.498 s2T60=0.4 s2High=0.2 s2Spread=2.24 s2Pan=0.15 place=0.15
+wires=2.5 wiresHz=2900 wiresQ=0.32 wiresLow=300 wiresT60=0.68 wiresSnap=0.5 wiresSnapT60=0.05 wiresWide=0.4
+warm=0.4 length=0.9

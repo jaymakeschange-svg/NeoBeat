@@ -49,11 +49,11 @@ building anything; keep it up to date with every part that is finished.
 | What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
 | The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
 
-**Next, asked 23 Dec, 07:33 to 07:37** (nothing built yet):
+**Next, asked 23 Dec, 07:33 to 07:58** (nothing in the plug-in yet):
 
 | | Asked (the user) | Settled so far |
 |---|---|---|
-| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | A handful first, with clips before and after, one hit each. Measured so far: the Clank family has a low note near 78 Hz and a cloud from 1.6 kHz up, and nothing between 150 Hz and 1 kHz; most sounds are between two notes (96, 119, 210 Hz). Stopped there by the user's next message |
+| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | 07:57: *"These are my personal records. Tune the percussion sounds against the ones here"* (Karatejaq, AEON_BEAT, PVCBlock); 07:58: *"Send the first versions and seconds versions when so i can hear the difference"*. Seven sounds made twice, the second time against those records; both sets of clips sent. All of it, with the measurements and the open questions: docs/STOCK-SOUNDS.md. Nothing in the plug-in yet |
 | 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A") |
 | 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
 | 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |

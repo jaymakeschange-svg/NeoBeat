@@ -1,0 +1,9 @@
+from=round5/R5_08_rubber_snare
+noteHz=195.998
+body=0.36 bodyT60=0.5 bodyPunch=0.5 bodyPunchT60=0.1 bodyAttack=0.0005 bodyDrop=0.5 bodyDropMs=9 bodySigh=0.06 bodySighMs=50 bodyBend=1.0 bodyBias=0.35 body2=0.4 body2Ratio=1.587 body2T60=0.2
+own=1.35 ownSemis=-0.35 ownLow=240 ownHigh=8500 ownFall=0.15 ownFloor=3000 ownBend=0.3
+mallet=1 malletMs=2.2 rub=0.4 rubMs=3 rubHz=5000 direct=0.25
+box=0.9 box1Hz=104 box1Q=2.5 box1=1.5 box2Hz=390 box2Q=4 box2=0.8 box3Hz=930 box3Q=4 box3=0.7
+s1=0.3 s1Ratio=0.5 s1T60=0.32 s1High=0.12 s1Spread=2.12 s1Pan=0 s2=0.2 s2Ratio=1.498 s2T60=0.3 s2High=0.2 s2Spread=2.24 s2Pan=0.15 place=0.15
+wires=1.2 wiresHz=2500 wiresQ=0.45 wiresLow=800 wiresT60=0.5 wiresSnap=0.5 wiresSnapT60=0.06 wiresWide=0.4
+warm=0.15 length=1.0
