@@ -213,11 +213,31 @@ inline bool load (const juce::File& file, Kit& kit, juce::String& error, bool sa
 // ------------------------------------------------------------------ what the two apps share on this computer
 namespace shared
 {
+// where programs keep what is theirs on this computer (a Mac has a folder for that inside its Library)
+inline juce::File programData()
+{
+    const auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    return d.getChildFile ("Application Support");
+   #else
+    return d;
+   #endif
+}
+// Where a person's own work goes until another folder is chosen: Documents. On a Mac it is Music, where Ableton keeps its library too:
+// there macOS asks nobody for leave, while a program that opens Documents is held up by a question, and saves nothing after a "no".
+inline juce::File ownWork()
+{
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Marbelite");
+   #else
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Marbelite");
+   #endif
+}
 inline juce::File dir()
 {
     // (MARBELITE_SHARED_DIR: the tests keep away from the real one)
     const auto env = juce::SystemStats::getEnvironmentVariable ("MARBELITE_SHARED_DIR", {});
-    auto d = env.isNotEmpty() ? juce::File (env) : juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Marbelite").getChildFile ("Shared");
+    auto d = env.isNotEmpty() ? juce::File (env) : programData().getChildFile ("Marbelite").getChildFile ("Shared");
     d.createDirectory();
     return d;
 }
@@ -269,7 +289,7 @@ struct Settings
     // where a kind goes until one is assigned
     static juce::File defaultFolder (Folder k)
     {
-        const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Marbelite");
+        const auto docs = ownWork();
         switch (k)
         {
             case Folder::Wav:  return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Batchcut").getChildFile ("One-shots");

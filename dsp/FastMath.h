@@ -1,5 +1,5 @@
-// NeoBeat — maths for the loops that run over a thousand values at a time: four at once where the machine can (SSE2, so
-// every PC), the same formulas one after the other elsewhere. Good to about a millionth: far below anything heard.
+// NeoBeat — maths for the loops that run over a thousand values at a time: four at once where the machine can (SSE2 or NEON, so
+// every PC and every Mac), the same formulas one after the other elsewhere. Good to about a millionth: far below anything heard.
 #pragma once
 
 #include <algorithm>
@@ -10,6 +10,8 @@
 #if defined(__SSE2__) || defined(_M_X64)
  #include <emmintrin.h>
  #define NB_SSE2 1
+#elif defined(__aarch64__)
+ #include <arm_neon.h>
 #endif
 
 namespace nb
@@ -54,6 +56,47 @@ struct F4
     {
         const __m128i bits = _mm_castps_si128 (x.v), from = _mm_set1_epi32 (0x3f3504f3), k = _mm_srai_epi32 (_mm_sub_epi32 (bits, from), 23);
         e = _mm_cvtepi32_ps (k); m = _mm_castsi128_ps (_mm_sub_epi32 (bits, _mm_slli_epi32 (k, 23)));
+    }
+   #elif defined(__aarch64__)
+    // the same on an ARM chip, instruction by instruction
+    float32x4_t v;
+    F4() noexcept : v (vdupq_n_f32 (0.0f)) {}
+    F4 (float32x4_t x) noexcept : v (x) {}
+    F4 (float x) noexcept : v (vdupq_n_f32 (x)) {}
+    F4 (float a, float b, float c, float d) noexcept { const float x[4] { a, b, c, d }; v = vld1q_f32 (x); }
+    static F4 load (const float* p) noexcept { return vld1q_f32 (p); }
+    static F4 loadBack (const float* p) noexcept { return turned (vld1q_f32 (p)); }
+    void store (float* p) const noexcept { vst1q_f32 (p, v); }
+    void storeBack (float* p) const noexcept { vst1q_f32 (p, turned (v)); }
+    void storeRounded (int32_t* p) const noexcept { vst1q_s32 (p, vcvtnq_s32_f32 (v)); }
+    float first() const noexcept { return vgetq_lane_f32 (v, 0); }
+    static float32x4_t turned (float32x4_t x) noexcept { x = vrev64q_f32 (x); return vextq_f32 (x, x, 2); }
+    static uint32x4_t bits (F4 a) noexcept { return vreinterpretq_u32_f32 (a.v); }
+    static F4 from (uint32x4_t x) noexcept { return vreinterpretq_f32_u32 (x); }
+    friend F4 operator+ (F4 a, F4 b) noexcept { return vaddq_f32 (a.v, b.v); }
+    friend F4 operator- (F4 a, F4 b) noexcept { return vsubq_f32 (a.v, b.v); }
+    friend F4 operator* (F4 a, F4 b) noexcept { return vmulq_f32 (a.v, b.v); }
+    friend F4 operator/ (F4 a, F4 b) noexcept { return vdivq_f32 (a.v, b.v); }
+    friend F4 operator> (F4 a, F4 b) noexcept { return from (vcgtq_f32 (a.v, b.v)); }
+    friend F4 operator< (F4 a, F4 b) noexcept { return from (vcltq_f32 (a.v, b.v)); }
+    friend F4 operator>= (F4 a, F4 b) noexcept { return from (vcgeq_f32 (a.v, b.v)); }
+    friend F4 operator== (F4 a, F4 b) noexcept { return from (vceqq_f32 (a.v, b.v)); }
+    friend F4 operator& (F4 a, F4 b) noexcept { return from (vandq_u32 (bits (a), bits (b))); }
+    friend F4 operator| (F4 a, F4 b) noexcept { return from (vorrq_u32 (bits (a), bits (b))); }
+    static F4 pick (F4 mask, F4 yes, F4 no) noexcept { return vbslq_f32 (bits (mask), yes.v, no.v); }
+    static F4 least (F4 a, F4 b) noexcept { return vbslq_f32 (vcltq_f32 (a.v, b.v), a.v, b.v); }          // (the second one where either is no number, as on Intel's)
+    static F4 most (F4 a, F4 b) noexcept { return vbslq_f32 (vcgtq_f32 (a.v, b.v), a.v, b.v); }
+    static F4 root (F4 a) noexcept { return vsqrtq_f32 (a.v); }
+    static F4 size (F4 a) noexcept { return vabsq_f32 (a.v); }
+    static F4 signOf (F4 a) noexcept { return from (vandq_u32 (bits (a), vdupq_n_u32 (0x80000000u))); }
+    static F4 withSign (F4 a, F4 sign) noexcept { return from (veorq_u32 (bits (a), bits (sign))); }
+    static F4 rounded (F4 a) noexcept { return vcvtq_f32_s32 (vcvtnq_s32_f32 (a.v)); }
+    static bool any (F4 mask) noexcept { return vmaxvq_u32 (bits (mask)) != 0; }
+    static F4 powerOfTwo (F4 whole) noexcept { return vreinterpretq_f32_s32 (vshlq_n_s32 (vaddq_s32 (vcvtnq_s32_f32 (whole.v), vdupq_n_s32 (127)), 23)); }
+    static void split (F4 x, F4& m, F4& e) noexcept
+    {
+        const int32x4_t b = vreinterpretq_s32_f32 (x.v), k = vshrq_n_s32 (vsubq_s32 (b, vdupq_n_s32 (0x3f3504f3)), 23);
+        e = vcvtq_f32_s32 (k); m = vreinterpretq_f32_s32 (vsubq_s32 (b, vshlq_n_s32 (k, 23)));
     }
    #else
     std::array<float, 4> v {};

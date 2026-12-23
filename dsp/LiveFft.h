@@ -9,10 +9,16 @@
 #if defined(__SSE2__) || defined(_M_X64)
  #include <emmintrin.h>
  #define NB_FOUR 1
+#elif defined(__aarch64__)
+ #include "FourNeon.h"
+ #define NB_FOUR 1
 #endif
 
 namespace nb
 {
+#if defined(NB_FOUR) && defined(__aarch64__)
+using namespace neon;
+#endif
 template <int Points>
 struct QuickFft
 {
