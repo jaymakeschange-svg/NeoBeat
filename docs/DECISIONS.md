@@ -751,6 +751,7 @@ The speed and the memory: the table in `CARRY-OVER.md`, part 4.
 | What | Result |
 |---|---|
 | Twenty-four sets made with the download of 22 December (`43f4609`), opened in this one | Every setting comes back as it was saved. They sound the same, to 0.6 dB in every band, apart from Friction Stretch, which is another model now |
+| All 251 factory presets, rendered by the download of 22 December and by this one | Every pattern, drawing and effect sounds as it did: what differs lies 97 dB under the patterns and at least 22 dB under everything else. Three changed on purpose, those with Friction Stretch: Duct Tape Accent, Full Mangle, Rubber Yank |
 | The random test, 229 checks, 20 seconds each | Passes on nine seeds |
 | 80 sets with numbers, words and parts damaged, on several seeds | Each opens, plays, is shown and is saved again |
 | Memory checker (AddressSanitizer), over the random test and 48 damaged sets | Nothing in NeoBeat's own code |
