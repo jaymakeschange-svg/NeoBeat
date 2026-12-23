@@ -57,7 +57,7 @@ building anything; keep it up to date with every part that is finished.
 | | Asked (the user) | Settled so far |
 |---|---|---|
 | 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | **Done 23 Dec** (the checklist above). His word on the versions: *"keep all of them as factory sounds, all the kicks, snares, the brighter clank and make 10 to 15 variations for the new stock kits"* (08:23) |
-| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A") |
+| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A"). Planned and drawn 23 Dec, five questions asked: "NeoBeat live" below |
 | 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
 | 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |
 | 5. A blank Mac version | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"* | Planned as NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel; no stock sounds, kits, patterns, vibes or learned materials; the manual as a PDF in the download |
@@ -458,6 +458,40 @@ JUCE can also be fetched by CMake (curl and WebKit are off in `CMakeLists.txt`).
 build with g++ alone (for N1: `g++ -std=c++17 -O2 -I<tree> -I<tree>/Source`). pluginval: the Linux release from
 github.com/Tracktion/pluginval. Push with `git -c push.negotiate=true push`; mark docs-only commits `[skip ci]`. For
 step 9's tests on real sounds the user can connect `D:\01TxtSamplerSounds\Learner` (ask first).
+
+## NeoBeat live - asked 23 Dec, *planned, nothing built*
+
+**Asked (07:33):** *"There needs to be a live version of neobeat"*. Asked which kind, he chose (07:41) the one for performing: big
+controls for scenes, mutes, levers, Jack and effects.
+
+**The first drawing:** `pictures/neobeat-live-plan.jpg`. One screen, nothing in it opens a window, nothing in it can change the music for
+good.
+
+| Part | What it does | There already | New |
+|---|---|---|---|
+| Scenes | A to D for each Drums layer, the patterns of Layermax, the Sampler and the Matrixxxer in or out. What waits for its bar has an amber edge | Scenes start on the next bar | Now, Beat, Bar or 4 Bars, for everything on the screen |
+| Lanes | The sixteen lanes, and five big ones: Kicks, Snares, Hats, Perc, Tones. A tap mutes, a held pad mutes only while it is held | The mutes | The groups, held mutes, mutes that wait for the bar |
+| Effects | Held: the mix goes in. Let go: what is in there rings out | Bounce, Stretch, the halls and clouds, as chains | Being held and let go without a click; Loop (the last eighth, over and over) and Tape Stop |
+| Levers | The eight levers as big faders. Each stays or springs back | The levers | Springing back |
+| Jack | A pad to hold: up is denser, right is wilder | Jack, held from a key or its button | The pad |
+
+**Claude's additions, for him to keep or drop:** *Hold back* (changes wait while it is held and land together), *Drop* (the kicks out for four
+bars, back on the one), *Fill* (one bar), *Next* (another preset, loaded while this one plays, that takes over on a bar line without a gap).
+
+**How it would be made.** A face of NeoBeat 3.1, not another plug-in: a LIVE button in the top line, and a set can open in it. Every set
+opens in it as it is, there is one program to look after, and everything on the screen is something Ableton can already see (scenes,
+mutes, levers and Jack are host parameters; the effects would become eight more). Every pad and fader takes a pad or knob of a
+controller by touching both. About five hours of Claude's work, the Windows build included.
+
+**Asked in the chat, 23 Dec, noon:**
+
+1. What will you play it with: the mouse, a touch screen, or a controller with pads and knobs, and which one?
+2. Where does it run on stage: inside Ableton, or NeoBeat by itself?
+3. One NeoBeat with a LIVE button (advised), or a plug-in of its own?
+4. Are these the eight effects: Bounce, Stretch, Big Hall, Cloud, Loop, Low Cut, High Cut, Tape Stop?
+5. Hold back, Drop, Fill and Next: yes or no to each?
+
+---
 
 ## Handoff, 3 Dec - Batchcut: the learner port and the MATERIAL room (for the next chat)
 
