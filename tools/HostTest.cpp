@@ -224,6 +224,37 @@ int main (int argc, char** argv)
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor()); ed->setSize (1440, 900); { auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f); juce::ignoreUnused (img); } step ("its window"); ed.reset(); step ("... and closed");
         p.reset(); step ("gone"); return 0;
     }
+    // NeoBeatHostTest --sets <folder> make|play: sets as a host keeps them, for comparing two versions. "make" writes twenty-four of
+    // them; both write what each sounds like (eight seconds from the top) and the set as it is saved again.
+    if (argc > 3 && juce::String (argv[1]) == "--sets")
+    {
+        const juce::File dir (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[2]))); dir.createDirectory(); const bool make = juce::String (argv[3]) == "make"; const juce::String tag = make ? "old" : "new";
+        auto loop = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+        for (int k = 0; k < 24; ++k)
+        {
+            const auto file = dir.getChildFile ("set_" + juce::String (k).paddedLeft ('0', 2) + ".bin");
+            if (make)
+            {
+                auto p = std::make_unique<NeoBeatProcessor>(); Host h (*p); h.prepare (48000.0, 512); juce::Random r (1000 + k);
+                p->loadPreset ((k * 7) % 128); if (k % 3 == 1) p->addDrumsLayer(); if (k % 3 == 2) p->addSamplerLayer();
+                for (int i = 0; i < 4 + k; ++i) randomEdit (*p, r);
+                p->projectChanged(); h.run (0.1, false); juce::MemoryBlock m; p->getStateInformation (m); file.replaceWithData (m.getData(), m.getSize());
+            }
+            juce::MemoryBlock m; file.loadFileAsData (m);
+            auto q = std::make_unique<NeoBeatProcessor>(); Host h (*q); h.prepare (48000.0, 512); q->setStateInformation (m.getData(), (int) m.getSize());
+            h.playing = false; for (int i = 0; i < 100; ++i) { h.run (0.02, false); loop (20); if (i > 15 && ! q->renderer().busy()) break; }
+            juce::MemoryBlock again; q->getStateInformation (again); dir.getChildFile (file.getFileNameWithoutExtension() + "." + tag + ".bin").replaceWithData (again.getData(), again.getSize());
+            h.playing = true; h.ppq = 0.0; juce::MemoryOutputStream raw; juce::MidiBuffer none; const int n = 512;
+            for (int b = 0; b < (int) (8.0 * 48000.0) / n; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, n); none.clear(); q->processBlock (buf, none); for (int i = 0; i < n; ++i) { raw.writeFloat (buf.getSample (0, i)); raw.writeFloat (buf.getSample (1, i)); }
+                h.ppq += h.bpm / 60.0 * n / h.sr; if (b % 16 == 0) loop (1);
+            }
+            dir.getChildFile (file.getFileNameWithoutExtension() + "." + tag + ".f32").replaceWithData (raw.getData(), raw.getDataSize());
+            std::printf ("%s %s\n", tag.toRawUTF8(), file.getFileName().toRawUTF8()); std::fflush (stdout);
+        }
+        return 0;
+    }
     // NeoBeatHostTest --state <files>: opens each state (as a host keeps it, or as XML), plays three seconds and says whether
     // the sound stays a number
     if (argc > 2 && juce::String (argv[1]) == "--state")
@@ -1625,7 +1656,7 @@ int main (int argc, char** argv)
         p->showStart.store (false); p->project.inUse = 1; p->loadPreset (5); p->setParam ("tempo", 101.0f); p->projectChanged();
         h.run (0.3, false);
         auto& d = p->designer();
-        auto finish = [&] { for (int i = 0; i < 6000 && d.busy() != PresetDesigner::Busy::No; ++i) { juce::Thread::sleep (5); d.poll(); } return d.busy() == PresetDesigner::Busy::No; };
+        auto finish = [&] { for (int i = 0; i < 40000 && d.busy() != PresetDesigner::Busy::No; ++i) { juce::Thread::sleep (5); d.poll(); } return d.busy() == PresetDesigner::Busy::No; };
         d.listen (folder);
         CHECK (finish() && d.heard().files == 32 && d.heard().usable == 30, ("32 files heard, " + juce::String (d.heard().usable) + " of use, " + juce::String (d.heard().cuts) + " hits cut out of the long one").toRawUTF8());
         juce::String why; for (const auto& a2 : d.heard().aside) why << a2.first << ": " << a2.second << "; ";

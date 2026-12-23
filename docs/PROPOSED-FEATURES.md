@@ -47,7 +47,7 @@ building anything; keep it up to date with every part that is finished.
 | Bounce Delay and Friction Stretch, made again (asked 22 Dec, 20:19 to 20:24), with seven additions (21:36) | Done 23 Dec, clips sent 01:13, no word on them yet. In the download of 23 Dec. `DECISIONS.md`, 23 December | The models, the surfaces, the windows |
 | The audit (asked 22 Dec, 20:24): every fault found and fixed, less work for the computer, less memory | Done 23 Dec. `DECISIONS.md`, 23 December, "the audit" | What is listed there |
 | What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
-| The last tests, one commit, one Windows download | 23 Dec | |
+| The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is the head of `neobeat-3.0` | |
 
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that

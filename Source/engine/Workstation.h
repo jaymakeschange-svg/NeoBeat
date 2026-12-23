@@ -116,7 +116,7 @@ public:
         // prepared (ensureCopy): most presets hold one Drums layer, and an engine's 48 voices take room.
         runPpq = 0.0;
         prepared = sr;
-        for (int c = 0; c < kMaxDrums - 1; ++c) if (copies[(size_t) c].wanted) prepareCopy (c);
+        for (int c = 0; c < kMaxDrums - 1; ++c) { copies[(size_t) c].wasOn = false; if (copies[(size_t) c].wanted) prepareCopy (c); }
     }
 
     // The editor's thread, before it publishes a preset that holds copy `c`: makes it ready to play. The audio
@@ -1745,8 +1745,7 @@ private:
         cp.engine->useLanes = true;
         cp.sequencer.prepare (prepared);
         cp.events.reserve (4096);
-        keyRuns[(size_t) c + 1] = KeyRun(); cp.wasOn = false;
-        cp.ready.store (true, std::memory_order_release);
+        cp.ready.store (true, std::memory_order_release);        // (its keys, and whether it was on, are the audio thread's: it keeps them empty for a layer that is not there)
     }
     std::array<DrumsCopyRt, kMaxDrums - 1> copies;
     Engine* readyCopy (int c) const noexcept { const auto& cp = copies[(size_t) c]; return cp.ready.load (std::memory_order_acquire) ? cp.engine.get() : nullptr; }

@@ -699,6 +699,11 @@ wrinkles."* What the other plug-ins need from it is in `CARRY-OVER.md`.
 - **More than ten effects playing the hit again at the same moment brought the program down.** This one came with the new Bounce Delay
   and never left this computer. Each of them records the hit it plays again, and the eleventh found no recorder. There are sixteen now,
   and a hit that finds none is played plain. It was found by letting the random test run longer and on more seeds, which it does from now on.
+- **The scenes of the second, third and fourth Drums layer could get mixed up.** The window (for an undo step, a save, a preset being
+  tried) and the sound thread copied them through one and the same place in memory. When both did so in the same moment, the layer could
+  play another scene, or an undo step or a preset could keep the wrong one. It was in the download of 22 December too. Each has a
+  place of its own now. The test that should have seen it, presets swept through while NeoBeat plays, had been testing nothing since
+  the preset window replaced the old bar; it does again, and the thread checker finds nothing more in 14,000 presets tried.
 - **Two of IDM Jack's knobs did nothing in their upper part**: MEMORY goes to 16 and stopped at 8, RETRIG goes to 8 and stopped at 7.
 - **The sound thread waited for memory or for a lock in five places** (sorting its events, a table made on first use, the first hit
   of a learned body, a copy at every hit, and fetching a lane's sample). None is left.
@@ -741,7 +746,16 @@ wrinkles."* What the other plug-ins need from it is in `CARRY-OVER.md`.
 
 ### Measured
 
-See the table in `CARRY-OVER.md`, part 4.
+The speed and the memory: the table in `CARRY-OVER.md`, part 4.
+
+| What | Result |
+|---|---|
+| Twenty-four sets made with the download of 22 December (`43f4609`), opened in this one | Every setting comes back as it was saved. They sound the same, to 0.6 dB in every band, apart from Friction Stretch, which is another model now |
+| The random test, 229 checks, 20 seconds each | Passes on nine seeds |
+| 80 sets with numbers, words and parts damaged, on several seeds | Each opens, plays, is shown and is saved again |
+| Memory checker (AddressSanitizer), over the random test and 48 damaged sets | Nothing in NeoBeat's own code |
+| Thread checker (ThreadSanitizer), over 14,000 presets tried while NeoBeat plays, with layers, effects and undo in between | Nothing |
+| pluginval, strictness 10 | Passes, two seeds here and three on Windows |
 
 ## 22 December 2026 — NeoBeat 3.1: the glass look
 

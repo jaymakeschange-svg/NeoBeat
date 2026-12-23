@@ -360,7 +360,7 @@ private:
     std::vector<nb::Pattern> sceneCopy = std::vector<nb::Pattern> ((size_t) nb::kNumScenes);
     std::array<uint32_t, nb::kNumScenes> seenScene {};
     std::array<std::array<uint32_t, nb::kNumScenes>, nb::kMaxDrums - 1> seenCopyScene {};
-    std::unique_ptr<nb::Pattern> copySceneTmp = std::make_unique<nb::Pattern>();
+    std::unique_ptr<nb::Pattern> copySceneTmp = std::make_unique<nb::Pattern>();      // the audio thread's alone: the window has others on their way
     void publishDrums();
     std::unique_ptr<nb::DrumsLiveState> drumsNow();         // the Drums layers after the first as the engine takes them
     void writeCopyScenes (juce::XmlElement& root);

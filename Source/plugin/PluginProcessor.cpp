@@ -1015,13 +1015,13 @@ void NeoBeatProcessor::shiftLayerMix (int from, int to, int count)
 void NeoBeatProcessor::removeDrumsLayer (int drums)
 {
     if (drums <= 0 || drums > (int) project.drums.size()) return;
-    const int n = (int) project.drums.size();
+    const int n = (int) project.drums.size(); const auto one = std::make_unique<nb::Pattern>();
     // the layers after it move up one: their settings, their level and ranges, their scenes
     for (int d = drums; d < n; ++d)
     {
         project.layerMix[(size_t) nb::drumsLayer (d)] = project.layerMix[(size_t) nb::drumsLayer (d + 1)];
         project.tabFx[(size_t) nb::drumsLayer (d)] = project.tabFx[(size_t) nb::drumsLayer (d + 1)];
-        for (int s = 0; s < nb::kNumScenes; ++s) { copyPatterns[(size_t) d].snapshotScene (s, *copySceneTmp); copyPatterns[(size_t) d - 1].loadScene (s, *copySceneTmp); }
+        for (int s = 0; s < nb::kNumScenes; ++s) { copyPatterns[(size_t) d].snapshotScene (s, *one); copyPatterns[(size_t) d - 1].loadScene (s, *one); }
         copyPatterns[(size_t) d - 1].edit.store (copyPatterns[(size_t) d].edit.load());
     }
     project.layerMix[(size_t) nb::drumsLayer (n)] = nb::LayerMix();
@@ -1160,7 +1160,7 @@ void NeoBeatProcessor::removeSamplerLayer (int sampler)
 // The copies' scenes, beside the project: under DRUMSSCENES, a COPY per Drums layer after the first
 void NeoBeatProcessor::writeCopyScenes (juce::XmlElement& root)
 {
-    auto* ds = root.createNewChildElement ("DRUMSSCENES");
+    auto* ds = root.createNewChildElement ("DRUMSSCENES"); const auto one = std::make_unique<nb::Pattern>();
     for (int c = 0; c < (int) project.drums.size() && c < nb::kMaxDrums - 1; ++c)
     {
         auto& store = copyPatterns[(size_t) c];
@@ -1168,17 +1168,17 @@ void NeoBeatProcessor::writeCopyScenes (juce::XmlElement& root)
         ce->setAttribute ("index", c); ce->setAttribute ("edit", store.scene());
         for (int s = 0; s < nb::kNumScenes; ++s)
         {
-            store.snapshotScene (s, *copySceneTmp);
+            store.snapshotScene (s, *one);
             auto* se = ce->createNewChildElement ("SCENE"); se->setAttribute ("index", s);
-            io::writePattern (*se, *copySceneTmp);
+            io::writePattern (*se, *one);
         }
     }
 }
 void NeoBeatProcessor::readCopyScenes (const juce::XmlElement& root)
 {
-    nb::Pattern empty; empty.length = 32;
+    const auto one = std::make_unique<nb::Pattern>(); one->length = 32;
     for (int c = 0; c < nb::kMaxDrums - 1; ++c)
-        for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) c].loadScene (s, empty);
+        for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) c].loadScene (s, *one);
     if (auto* ds = root.getChildByName ("DRUMSSCENES"))
         for (auto* ce : ds->getChildWithTagNameIterator ("COPY"))
         {
@@ -1188,8 +1188,8 @@ void NeoBeatProcessor::readCopyScenes (const juce::XmlElement& root)
             {
                 const int s = se->getIntAttribute ("index", -1);
                 if (s < 0 || s >= nb::kNumScenes) continue;
-                *copySceneTmp = nb::Pattern(); io::readPattern (*se, *copySceneTmp);
-                copyPatterns[(size_t) c].loadScene (s, *copySceneTmp);
+                *one = nb::Pattern(); io::readPattern (*se, *one);
+                copyPatterns[(size_t) c].loadScene (s, *one);
             }
             copyPatterns[(size_t) c].edit.store (juce::jlimit (0, nb::kNumScenes - 1, ce->getIntAttribute ("edit", 0)));
         }
