@@ -667,6 +667,7 @@ What was measured, how the sounds are made and where everything is: `STOCK-SOUND
 |---|---|
 | Shutter Ka-chick (125 ms before its hit) on four steps, two laps of a host's loop | every hit within 0.04 ms of its step, on a second Drums layer too; with a spectral effect on the lane none is late |
 | 24 sets made by the download of 22 December, opened in that of 23 December and in this one, eight seconds each | 18 the same (the difference 74 dB down or more). Four never repeat exactly, in the delivered version either. Two part at beat 5 1/3, where the older one strikes a step twice |
+| All 273 older factory presets, rendered by the download of this morning and by this one (166 patterns, 4 kits, 33 One Shot, 32 Draw, 32 Sample, 6 with modulation and algorithms) | 269 the same bit for bit. Four drawings differ (Warble Drone, Major Pent Drops, Blues Ticks, Warble Pairs), all from the same sample on: beat 5 1/3, where the older one struck a mark twice |
 | Every new sound, struck twice at 48 kHz and once at 44.1 and 96 | heard, ends by itself, and as loud to within 1.5 dB |
 | All 166 patterns on the new kits | 22 of the new sounds at once at the most; there is room for 32, and after that the one heard least gives way |
 | Memory | 161 MB for a NeoBeat that plays (156 before) |
