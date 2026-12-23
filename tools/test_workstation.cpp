@@ -555,19 +555,25 @@ int main (int argc, char** argv)
 
     std::printf ("7. the Draw view: every factory preset draws sound\n");
     {
+        // Each once through, by itself. (Where the marks are is up to the compiler's own random numbers, so it differs between Windows,
+        // Linux and a Mac.) Every fifth one mirrors the main rhythm, and is silent without one: it gets the pattern of preset 0, with the
+        // lanes sending MIDI instead of playing. Before each a rest, or the tail of the one before is taken for it.
+        RenderInputs rest = in; for (auto& sc : rest.scenes) { sc = Pattern(); sc.length = 16; }
         int ok = 0;
         for (int i = 1; i <= 31; ++i)
         {
-            RenderInputs c = in; for (auto& sc : c.scenes) { sc = Pattern(); sc.length = 16; }
-            c.project.matrix.seq = makeSeq (i);
+            load (*w, rest); play (*w, rest, 4.0);
+            RenderInputs c = rest; c.project.matrix.seq = makeSeq (i);
+            if (c.project.matrix.seq.mirror) { c.scenes = in.scenes; c.project.midi.mode = 1; }
             load (*w, c);
-            Out o = play (*w, c, 3.0);
+            Out o = play (*w, c, c.project.matrix.seq.bars * 240.0 / c.bpm);
             const bool good = finite (o) && peak (o) > 0.002f && peak (o) < 1.0f;
             ok += good ? 1 : 0;
-            if (! good) std::printf ("     %s: peak %.4f finite %d\n", seqNames()[(size_t) i].c_str(), peak (o), (int) finite (o));
+            if (! good) std::printf ("     not right: %s: peak %.4f, finite %d\n", seqNames()[(size_t) i].c_str(), peak (o), (int) finite (o));
             if (i == 1 && ! outdir.empty()) writeWav (outdir + "/07_seq_glass_sparkle_rain.wav", o);
             if (i == 2 && ! outdir.empty()) writeWav (outdir + "/07_seq_warble_drone.wav", o);
         }
+        std::printf ("     %d / 31\n", ok);
         CHECK (ok == 31, "31 / 31 Draw presets play");
         load (*w, in);
     }

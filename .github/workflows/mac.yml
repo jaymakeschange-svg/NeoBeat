@@ -51,15 +51,19 @@ jobs:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
+      # From here every step is done even when one before it failed (what is wrong is found in one go), and the build still counts as failed
       - name: The sound engine, tested
+        if: ${{ !cancelled() }}
         run: tools/mac/engine_tests.sh build_tests
 
       - name: Sounds as an iPhone, Voice Memos and this Mac record them, opened as the tester's own
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p sounds && cp /System/Library/Sounds/Glass.aiff sounds/ && afconvert -f m4af -d aac sounds/Glass.aiff sounds/voice.m4a && afconvert -f caff -d LEI16@44100 sounds/Glass.aiff sounds/other.caf
           build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest --sounds sounds
 
       - name: The whole plug-in, tested
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p out && cd out
           for seed in 11 2026; do ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || true; grep -E "FAIL|^All|failures|^[0-9]+ " host_$seed.txt | tail -12; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL' host_$seed.txt) failed"; done
@@ -67,27 +71,32 @@ jobs:
           ! grep -q FAIL host_*.txt
 
       - name: Pack it into one installer
+        if: ${{ !cancelled() }}
         run: |
           tools/mac/make_installer.sh build dist "$(sed -n 's/^project (NeoBeat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
           cp "docs/manual/NeoBeat manual.pdf" "dist/1 Read this first.pdf" || echo "(no manual yet)"
 
       - name: Install it here, as the tester will, and let Apple's own checker and pluginval go over it
+        if: ${{ !cancelled() }}
         run: tools/mac/check_installed.sh "dist/2 Install NeoBeat.pkg" 2
 
       - name: Pictures
-        if: always()
+        if: ${{ !cancelled() }}
         run: tools/mac/pictures.sh
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: NeoBeat-3.1-Mac-tester
           path: dist
 
       - name: What the other Macs need for their tests
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p tests && cp build_tests/test_* build_tests/neobeat_cli tests/ && cp build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest tests/ && cp -R tools/mac tests/mac
           tar czf tests.tgz tests
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: tests
           path: tests.tgz
@@ -96,6 +105,7 @@ jobs:
   # The same installer on other Macs: Apple's own processor, on this macOS, the one before it, and the newest
   others:
     needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
