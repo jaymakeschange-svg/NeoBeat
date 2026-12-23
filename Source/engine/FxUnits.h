@@ -1,7 +1,7 @@
 // NeoBeat 3.0 — the live effect units: every effected hit, as it sounds.
 //
 // A unit is one hit going through a chain of live effects (LiveFx.h): a node's effect, the lane's
-// inserts, a Bounce Delay window. Its source is the hit itself, either a prepared copy (the usual
+// inserts, a Friction Stretch or Bounce Delay window. Its source is the hit itself, either a prepared copy (the usual
 // case: nothing to compute) or the lane's own voice routed in when no copy is ready yet. Controls that
 // move reach a unit while it plays; a tail rings on with its hit.
 //
@@ -51,34 +51,39 @@ struct UnitRequest
 class FxUnits
 {
 public:
-    static constexpr int kUnits = Engine::kRoutes, kProcs = 40, kCaptures = 10, kPerPad = 4, kTolerance = 96, kBurst = 2048, kHeavy = 14;
+    static constexpr int kUnits = Engine::kRoutes, kProcs = 40, kCaptures = 16, kPerPad = 4, kTolerance = 96, kBurst = 2048, kHeavy = 14;
 
-    void prepare (float sampleRate, int maxBlock)
+    // rolls: what Friction Stretch's tape may be on
+    void prepare (float sampleRate, int maxBlock, const std::vector<RollBody>& rolls = {})
     {
-        sr = sampleRate; maxN = std::max (16, maxBlock);
-        pools.prepare (sr);
-        for (auto& p : procs) { p.fx.prepare (sr, &pools); p.used = false; }
-        capLen = (int) (3.0f * sr);
-        for (auto& c : captures) { c.l.assign ((size_t) capLen, 0.0f); c.r.assign ((size_t) capLen, 0.0f); c.used = false; }
-        for (auto& u : units)
-        {
-            u.inL.assign ((size_t) std::max (maxN, kBurst), 0.0f); u.inR.assign ((size_t) std::max (maxN, kBurst), 0.0f);
-            u.active = false;
-        }
-        for (auto& g : gains) g = {};
-        counter = 0;
+        ready.store (false, std::memory_order_release);
+        sr = sampleRate; maxN = std::max (16, maxBlock); capLen = (int) (3.0f * sr);
+        pools.rolls = rolls;
+        for (auto& u : units) u.active = false;
+        prepared = true;
+        if (wanted) make();
     }
+    // The effects' memory (70 MB) is asked for when the first effect comes along, not before: most presets have none.
+    // The editor's thread, before it publishes a state that holds one; the audio thread starts none until it is there.
+    void open() { if (wanted) return; wanted = true; if (prepared) make(); }
 
     // ---- starting
     // prestart: the hit is `latency` samples away; it sounds only once claimed. Returns the unit, or -1.
     int start (const UnitRequest& rq, bool prestart) noexcept
     {
-        if (rq.numFx <= 0 || rq.numFx > kMaxChain) return -1;
+        if (rq.numFx <= 0 || rq.numFx > kMaxChain || ! ready.load (std::memory_order_acquire)) return -1;
         int ui = -1;
         for (int i = 0; i < kUnits; ++i) if (! units[(size_t) i].active) { ui = i; break; }
         if (ui < 0) return -1;
         int freeProcs = 0; for (const auto& p : procs) freeProcs += p.used ? 0 : 1;
         if (freeProcs < rq.numFx) return -1;
+        const double inc = rq.rendered ? (double) rq.rendered->sampleRate / sr * std::exp2 (rq.semis / 12.0) : rq.sample ? (double) rq.sample->sampleRate / sr * std::exp2 (rq.semis / 12.0) : 1.0;
+        const bool direct = (rq.rendered || rq.sample) && std::fabs (inc - 1.0) < 1.0e-9;
+        // An effect that plays the hit again reads it from a recorder, unless it can read the prepared copy itself. With too
+        // few recorders left the hit is played plain, as it is when the effects themselves run out.
+        const auto records = [&] (int k) { return LiveFx::needsHit (rq.fx[(size_t) k]) && ! (k == 0 && direct); };
+        int recorders = 0; for (int k = 0; k < rq.numFx; ++k) recorders += records (k) ? 1 : 0;
+        if (recorders > 0) { for (const auto& c : captures) recorders -= c.used ? 0 : 1; if (recorders > 0) return -1; }
         Unit& u = units[(size_t) ui];
         u = Unit::fresh (std::move (u));
         u.active = true; u.claimed = ! prestart; u.order = ++counter;
@@ -87,9 +92,7 @@ public:
         u.live = ! rq.rendered && ! rq.sample;
         if (u.rendered) { u.L = u.rendered->l.data(); u.R = u.rendered->r.data(); u.len = u.rendered->size(); u.srcRate = u.rendered->sampleRate; }
         else if (u.sample) { u.L = u.sample->left.data(); u.R = u.sample->right.empty() ? u.sample->left.data() : u.sample->right.data(); u.len = (int) u.sample->left.size(); u.srcRate = u.sample->sampleRate; }
-        u.inc = u.live ? 1.0 : (double) u.srcRate / sr * std::exp2 (rq.semis / 12.0);
-        u.pos = 0.0; u.srcDone = ! u.live && u.len < 2;
-        const bool direct = ! u.live && std::fabs (u.inc - 1.0) < 1.0e-9;
+        u.inc = inc; u.pos = 0.0; u.srcDone = ! u.live && u.len < 2;
         const int spectralNow = spectralCount();
         u.n = rq.numFx; u.lat = 0;
         for (int k = 0; k < u.n; ++k)
@@ -103,7 +106,7 @@ public:
             p->fx.start (sp, rq.bpm, rq.hitSeconds, g.gain, g.version == sp.version && ! rq.moved[(size_t) k], spectralNow > 8);
             u.lat += p->fx.latency();
             u.cap[(size_t) k] = nullptr; u.capFill[(size_t) k] = 0; u.capFinal[(size_t) k] = false;
-            if (LiveFx::needsHit (sp) && ! (k == 0 && direct))
+            if (records (k))
             {
                 for (auto& c : captures) if (! c.used) { c.used = true; u.cap[(size_t) k] = &c; break; }
                 if (u.cap[(size_t) k] != nullptr && k == 0 && ! u.live)
@@ -175,12 +178,13 @@ public:
                 LiveSpec s;
                 if (! specFor (u.fxId[(size_t) k], u.hit, s)) continue;
                 const LiveSpec& c = u.proc[(size_t) k]->fx.current();
-                if (s.kind != c.kind || (s.kind == 1 && s.fx != c.fx)) continue;
-                if (s.kind == 1 ? s.p != c.p : ! sameBounce (s.bounce, c.bounce)) u.proc[(size_t) k]->fx.update (s);
+                if (s.alike (c) && s.differs (c)) u.proc[(size_t) k]->fx.update (s);
             }
         }
     }
 
+    // a lane has been hit: what still rings on it from before may step back
+    void hitLands (int pad) noexcept { for (auto& u : units) if (u.active && u.claimed && u.pad == pad) for (int k = 0; k < u.n; ++k) u.proc[(size_t) k]->fx.nextHit(); }
     void chokeGroup (int g) noexcept { if (g > 0) for (auto& u : units) if (u.active && u.claimed && u.choke == g) fade (u, 0.006f); }
     void allOff() noexcept { for (auto& u : units) if (u.active) { if (u.claimed) fade (u, 0.01f); else u.cancel = true; } }
 
@@ -226,6 +230,18 @@ public:
     void late (const UnitRequest& rq) noexcept { (rq.byHand ? lateHits : lateSeqHits).fetch_add (1, std::memory_order_relaxed); }
 
 private:
+    void make()
+    {
+        pools.prepare (sr);
+        if (procs.empty()) procs = std::vector<Proc> ((size_t) kProcs);
+        for (auto& p : procs) { p.fx.prepare (sr, &pools); p.used = false; }
+        for (auto& c : captures) { c.l.assign ((size_t) capLen, 0.0f); c.r.assign ((size_t) capLen, 0.0f); c.used = false; }
+        for (auto& u : units) { u.inL.assign ((size_t) std::max (maxN, kBurst), 0.0f); u.inR.assign ((size_t) std::max (maxN, kBurst), 0.0f); }
+        for (auto& g : gains) g = {};
+        counter = 0;
+        ready.store (true, std::memory_order_release);
+    }
+
     struct Proc { LiveFx fx; bool used = false; };
     struct Capture { std::vector<float> l, r; bool used = false; };
     struct Gain { uint32_t id = 0; uint64_t version = 0; float gain = 0.0f; };
@@ -245,8 +261,8 @@ private:
         std::array<Capture*, kMaxChain> cap {};
         std::array<int, kMaxChain> capFill {};
         std::array<bool, kMaxChain> capFinal {};
-        int gateAfter = -1, gateSamples = 0, gateFade = 2880; int64_t gatePos = 0;
-        int untilHit = 0, overdue = 0; int64_t fed = 0, outPos = 0;
+        int gateAfter = -1, gateSamples = 0, gateFade = 2880;
+        int untilHit = 0, overdue = 0; int64_t fed = 0;
         // output
         float gain = 1.0f, basePan = 0.0f, gL = 1.0f, gR = 1.0f;
         float toL = 1.0f, toR = 1.0f, dGL = 0.0f, dGR = 0.0f;      // level and pan glide between updates (step 5)
@@ -260,14 +276,6 @@ private:
         // everything back to its defaults, keeping the buffers
         static Unit fresh (Unit&& old) { Unit u; u.inL = std::move (old.inL); u.inR = std::move (old.inR); return u; }
     };
-
-    static bool sameBounce (const BounceParams& a, const BounceParams& b) noexcept
-    {
-        return a.bounciness == b.bounciness && a.maxBounces == b.maxBounces && a.distStart == b.distStart && a.distEnd == b.distEnd
-            && a.speed == b.speed && a.panRandom == b.panRandom && a.panCenter == b.panCenter && a.width == b.width && a.wet == b.wet
-            && a.tail == b.tail && a.rate.tempo == b.rate.tempo && a.rate.beats == b.rate.beats && a.rate.ms == b.rate.ms
-            && a.rate.swing == b.rate.swing && a.gridBeats == b.gridBeats && a.gridMs == b.gridMs && a.seed == b.seed;
-    }
 
     int spectralCount() const noexcept { int c = 0; for (const auto& p : procs) if (p.used && p.fx.latency() > 0) ++c; return c; }
 
@@ -461,9 +469,11 @@ private:
 
     float sr = 48000.0f;
     int maxN = 512, capLen = 144000;
+    bool prepared = false, wanted = false;
+    std::atomic<bool> ready { false };
     uint64_t counter = 0;
     LiveFxPools pools;
-    std::array<Proc, kProcs> procs;
+    std::vector<Proc> procs;                       // kProcs of them, once there is an effect
     std::array<Capture, kCaptures> captures;
     std::array<Unit, kUnits> units;
     std::array<Gain, 256> gains {};

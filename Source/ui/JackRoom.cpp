@@ -19,13 +19,13 @@ namespace
 const int kDivisions[] = { 4, 6, 8, 12 };
 int divisionIndex (int d) { for (int i = 0; i < 4; ++i) if (kDivisions[i] == d) return i; return 1; }
 
-// The axes NeoBeat can act on. EFFECT is left out: NeoBeat's lane effects are prepared ahead of
-// the hit, so there is nothing per hit for it to move (docs/DECISIONS.md) - no dead switches.
-const nsr::ChaosAxis kAxes[] = { nsr::ChaosAxis::Pitch, nsr::ChaosAxis::Parameter, nsr::ChaosAxis::Retrigger, nsr::ChaosAxis::Timing };
+const nsr::ChaosAxis kAxes[] = { nsr::ChaosAxis::Pitch, nsr::ChaosAxis::Parameter, nsr::ChaosAxis::Effect, nsr::ChaosAxis::Retrigger, nsr::ChaosAxis::Timing };
+constexpr int kNumAxes = 5;
 const char* kAxisTips[] = {
     "Pitch: each hit it seizes is retuned, up to an octave either way at full extremity.",
-    "Parameters: decay, tone, drive, hollow, evolve, pan, width and level, per hit. On a lane whose "
-    "effects need its sound prepared ahead, only pan, level and pitch reach it.",
+    "Parameters: decay, tone, drive, hollow, evolve, pan, width and level, per hit.",
+    "Effects: whatever is on the hit - its node's effect, the lane's inserts, Friction Stretch and Bounce "
+    "Delay - is set differently for every hit it seizes. A lane without effects is left as it is.",
     "Retrigger: a burst subdivides its lattice step into rapid repeats, each with its own offsets.",
     "Micro-timing: each hit lands up to the timing amount late, 1 to 100 ms.",
 };
@@ -94,12 +94,12 @@ public:
         kMemory.toText = [] (float v) { return juce::String ((int) std::lround (v)); };
         kRetrig.toText = [] (float v) { return juce::String ((int) std::lround (v)); };
         kTiming.toText = [] (float v) { return juce::String ((int) std::lround (v)) + " ms"; };
-        kRecovery.toText = [] (float v) { return v < 0.01f ? juce::String ("CUT") : juce::String (v, 2) + " bar"; };
+        kRecovery.toText = [] (float v) { return v < 0.01f ? juce::String ("cut") : juce::String (v, 2) + " bar"; };
         for (auto* k : { &kDensity, &kExtremity, &kRepeat, &kRecall, &kSelf })
             k->toText = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
         kSwing.toText = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
 
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < kNumAxes; ++i)
         {
             auto* g = axes.add (new Pill (nsr::chaosAxisName (kAxes[i]), true));
             g->setTooltip (kAxisTips[i]);
@@ -142,40 +142,36 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        paintPearl (g, getLocalBounds().toFloat(), 18.0f);
-        g.setFont (caps (13.0f)); g.setColour (C::text());
-        g.drawText ("IDM JACK", 16, 12, 200, 20, juce::Justification::centredLeft);
-        paintLabel (g, "HELD | ROLL", { 16, 34, 200, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "MODE", { 300, 34, 200, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "LATTICE", { 524, 34, 200, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "WHAT IT MAY SEIZE", { 16, yAxes - 16, 300, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "PASS", { 470, yAxes - 16, 200, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "LANES IT MAY GRAB - AND THAT ROLL ROLLS. A LANE IN IS ALL OF ITS PARAMETERS IN.",
-                    { 16, yLanes - 16, 640, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        glass::on (glass::On::Page);
+        auto say = [&g] (const juce::String& t, int x, int y, int w) { g.setColour (C::label()); g.setFont (glass::sans (12.5f)); g.drawText (t, x, y, w, 18, juce::Justification::centredLeft, true); };
+        g.setFont (glass::display (18.0f)); g.setColour (C::text());
+        g.drawText ("IDM Jack", 16, 6, 200, 24, juce::Justification::centredLeft);
+        say ("Held, or one roll", 16, 30, 200); say ("What it plays over", 300, 30, 200); say ("Its grid", 524, 30, 200);
+        say ("What it may seize", 16, yAxes - 20, 300); say ("The pass", 470, yAxes - 20, 200);
+        say ("Lanes it may grab, and that Roll rolls. A lane in is all of its parameters in.", 16, yLanes - 20, 640);
 
         // what it is doing, in words: a panel this plain has nothing else to say it with
         const int st = ctx.proc.jackState();
-        juce::String s = "IDLE";
-        juce::Colour col = C::dim();
-        if (st == 1)      { s = "HELD - SEIZING"; col = C::amber(); }
-        else if (st == 2) { s = "RECOVERING"; col = C::teal(); }
-        g.setFont (caps (10.0f)); g.setColour (col);
-        g.drawText (s, getWidth() - 236, 12, 220, 20, juce::Justification::centredRight);
-        paintLabel (g, juce::String (ctx.proc.jackBursts()) + " BURSTS | " + juce::String (ctx.proc.jackSeized()) + " HITS SEIZED THIS PASS"
-                       + (ctx.proc.jack.selfRandomise > 0.001f ? "   |   SELF-ROLLED: DENSITY " + juce::String (juce::roundToInt (ctx.proc.jackPlaying.density * 100.0f))
-                            + "%  EXTREMITY " + juce::String (juce::roundToInt (ctx.proc.jackPlaying.extremity * 100.0f))
-                            + "%  LATTICE 1/" + juce::String (ctx.proc.jackPlaying.division) : juce::String()),
-                    { 16, getHeight() - 22, getWidth() - 32, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        juce::String s = "Idle";
+        juce::Colour col = C::label();
+        if (st == 1)      { s = "Held, seizing"; col = C::amber(); }
+        else if (st == 2) { s = "Recovering"; col = C::teal(); }
+        g.setFont (glass::sans (14.0f)); g.setColour (col);
+        g.drawText (s, getWidth() - 236, 8, 220, 20, juce::Justification::centredRight);
+        say (juce::String (ctx.proc.jackBursts()) + " bursts, " + juce::String (ctx.proc.jackSeized()) + " hits seized this pass"
+                       + (ctx.proc.jack.selfRandomise > 0.001f ? ". It rolled itself: density " + juce::String (juce::roundToInt (ctx.proc.jackPlaying.density * 100.0f))
+                            + "%, extremity " + juce::String (juce::roundToInt (ctx.proc.jackPlaying.extremity * 100.0f))
+                            + "%, grid 1/" + juce::String (ctx.proc.jackPlaying.division) : juce::String()), 180, none.getY() + 4, getWidth() - 196);
     }
 
     void resized() override
     {
-        on.setBounds (16, 48, 96, 34);
-        roll.setBounds (120, 48, 96, 34);
+        on.setBounds (16, 50, 96, 30);
+        roll.setBounds (120, 50, 96, 30);
         mode.setBounds (300, 52, 200, 26);
         lattice.setBounds (524, 52, 240, 26);
 
-        int x = 16, y = 102;
+        int x = 16, y = 94;
         const int kw = 98;
         for (auto* k : { &kDensity, &kExtremity, &kRepeat, &kWindow, &kRecall, &kMemory, &kSwing, &kRetrig })
         { k->setBounds (x, y, kw - 8, 82); x += kw; }
@@ -184,13 +180,13 @@ public:
         { k->setBounds (x, y, kw - 8, 82); x += kw; }
 
         yAxes = y + 108;
-        for (int i = 0; i < axes.size(); ++i) axes[i]->setBounds (16 + i * 106, yAxes, 98, 28);
+        for (int i = 0; i < axes.size(); ++i) axes[i]->setBounds (16 + i * 89, yAxes, 83, 28);
         lock.setBounds (470, yAxes, 84, 28);
         newSeed.setBounds (560, yAxes, 84, 28);
         seedLcd.setBounds (650, yAxes - 6, 154, 40);
 
         yLanes = yAxes + 62;
-        const int cols = 4, tw = 190, th = 36;
+        const int cols = 4, tw = 190, th = 30;
         for (int p = 0; p < lanes.size(); ++p)
             lanes[p]->setBounds (16 + (p % cols) * (tw + 6), yLanes + (p / cols) * (th + 6), tw, th);
         const int yb = yLanes + 4 * (th + 6) + 4;
@@ -212,7 +208,7 @@ public:
         ctx.proc.refreshPadTargetNames();
         for (int p = 0; p < lanes.size(); ++p)
         {
-            lanes[p]->setButtonText (juce::String (p + 1).paddedLeft ('0', 2) + "  " + ctx.proc.padName (p));
+            lanes[p]->getProperties().set ("keepCase", true); lanes[p]->setButtonText (ctx.proc.padName (p));
             lanes[p]->setToggleState (ctx.proc.padIncluded (p), juce::dontSendNotification);
         }
         tick();
@@ -225,8 +221,8 @@ public:
         const bool held = ctx.proc.jackHeldParam();
         on.setToggleState (held, juce::dontSendNotification);
         on.setButtonText (held ? "ON" : "OFF");
-        seedLcd.set ("SEED " + juce::String::toHexString ((juce::int64) ctx.proc.jack.seed).substring (0, 8).toUpperCase(),
-                     ctx.proc.jackLockSeed ? "LOCKED: SAME PASS" : "NEXT ON: NEW PASS");
+        seedLcd.set ("Seed " + juce::String::toHexString ((juce::int64) ctx.proc.jack.seed).substring (0, 8),
+                     ctx.proc.jackLockSeed ? "Locked: the same pass" : "Next time: a new pass");
         const int b = ctx.proc.jackBursts(), st = ctx.proc.jackState();
         if (b != lastBursts || st != lastState) { lastBursts = b; lastState = st; repaint(); }
     }

@@ -79,9 +79,7 @@ public:
             if (inc == 1.0 && pos == (double) i0) { l = L[i0]; r = R[i0]; }          // at its own speed: as stored
             else                                                                        // band-limited (fix N1)
             {
-                const auto& sinc = SincReader::get();
-                l = sinc.read (L, len, pos, sincTable);
-                r = sinc.read (R, len, pos, sincTable);
+                sinc->readPair (L, R, len, pos, sincTable, l, r);
             }
             pos += inc;
             if (algoOn) algo.process (l, r);
@@ -126,7 +124,7 @@ private:
     float chokeGain = 1.0f, chokeStep = 0.01f, fade = 1.0f, fadeStep = 1.0f;
     bool choking = false, algoOn = false;
     double pos = 0.0, inc = 1.0, baseInc = 1.0;
-    int sincTable = 0;
+    int sincTable = 0; const SincReader* sinc = &SincReader::get();
     AlgoState algo;
 };
 
@@ -151,7 +149,6 @@ public:
     }
 
     void chokeGroup (int g) noexcept { if (g > 0) for (auto& v : voices) if (v.active && v.choke == g) v.startChoke(); }
-    void chokePad (int pad) noexcept { for (auto& v : voices) if (v.active && v.pad == pad) v.startChoke(); }
     void allOff() noexcept { for (auto& v : voices) if (v.active) v.startChoke(); }
 
     void render (float* L, float* R, int n, float* tap, int tapPad, const BandSend& band = {}, const LaneOut& lanes = {},

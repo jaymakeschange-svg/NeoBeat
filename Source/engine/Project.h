@@ -2,9 +2,9 @@
 // pattern (those stay host parameters / the PatternStore). Plain data, no framework code: the
 // plugin serialises it, the render worker copies it, the tests build it by hand.
 //
-//   Pad FX       3 inserts per pad (rendered ahead)
+//   Pad FX       3 inserts per pad
 //   Windows      Friction Stretch and Bounce Delay, 8 slots each; a slot listens to a pad, a grid row
-//                or a One Shot cell and adds (or replaces with) its rendered version
+//                or a One Shot cell and adds its effect to the hit (or takes the hit's place)
 //   Key map      zones on a key x velocity grid, in layers: every note lands here
 //   Matrixxxer   Sequencer (drawn marks), One Shot (an effect on a hit), Sample (effect boxes on a sample)
 //   Grid         the Blip-style panel: a folder of samples, 64 x 64 painted cells, 16 patterns
@@ -36,8 +36,8 @@ struct FsSlot
 {
     bool on = false;
     SlotSource src;
-    StretchParams p;
-    float level = 1.0f;      // the rendered version's level
+    StretchParams p = StretchParams::fresh();
+    float level = 1.0f;
     bool replace = true;     // true: the stretch replaces the dry hit (an accent); false: added on top
 };
 
@@ -45,7 +45,7 @@ struct BdSlot
 {
     bool on = false;
     SlotSource src;
-    BounceParams p;
+    BounceParams p = BounceParams::fresh();
     float level = 0.7f;
     bool replace = false;    // a delay: the dry hit stays
 };
@@ -82,7 +82,9 @@ inline const char* layerName (int layer)
 // ------------------------------------------------------------------ key map
 // Sequence (step 8): keys in the zone start a Drums layer's sequence (index 0-3) in KEY mode, from any keys (the user,
 // 19 Dec); the zone's root plays it as written. A Drums layer with no such zone is mapped across every key, C3 as written.
-enum class ZoneSource : uint8_t { Pad, Sample, Kit, OneShot, GridPattern, Sequence };
+// Scene (step 9): a key switches the first Drums layer to a scene (index 0-3) at the next bar, and the same key again
+// gives the chain back. Jack: IDM Jack is held while the key is down.
+enum class ZoneSource : uint8_t { Pad, Sample, Kit, OneShot, GridPattern, Sequence, Scene, Jack };
 struct Zone
 {
     std::string name;
@@ -95,7 +97,7 @@ struct Zone
     bool keytrack = false;    // pitch follows the key (from the root)
     int rrGroup = 0;          // > 0: zones of a group take turns
     int choke = 0;
-    CellFx fx;                // an effect on this zone's hits (rendered ahead)
+    CellFx fx;                // an effect on this zone's hits
     int sampler = 0;          // a Sample or Kit zone: which Sampler layer it belongs to (0..3, step 4)
 };
 
@@ -189,21 +191,15 @@ inline const std::vector<std::string>& scaleNames()
     static const std::vector<std::string> n { "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Minor Pent", "Major Pent", "Blues", "Chromatic" };
     return n;
 }
-inline const std::vector<int>& scaleSteps (int scale)
+// MIDI note of a row of the canvas (the audio thread asks for every mark: a table that is simply there)
+inline int rowNote (const SeqPreset& p, int row) noexcept
 {
-    static const std::vector<std::vector<int>> s {
-        { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 },
-        { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 3, 5, 7, 10 }, { 0, 2, 4, 7, 9 }, { 0, 3, 5, 6, 7, 10 },
-        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } };
-    return s[(size_t) std::max (0, std::min (scale, (int) s.size() - 1))];
-}
-// MIDI note of a row of the canvas
-inline int rowNote (const SeqPreset& p, int row)
-{
-    const auto& st = scaleSteps (p.scale);
-    const int n = (int) st.size();
-    const int oct = row / n, deg = row % n;
-    return 12 * (p.baseOctave + 1) + p.root + 12 * oct + st[(size_t) deg];
+    struct Scale { int n; std::array<int8_t, 12> step; };
+    static constexpr Scale scales[] {
+        { 7, { 0, 2, 4, 5, 7, 9, 11 } }, { 7, { 0, 2, 3, 5, 7, 8, 10 } }, { 7, { 0, 2, 3, 5, 7, 9, 10 } }, { 7, { 0, 1, 3, 5, 7, 8, 10 } }, { 7, { 0, 2, 4, 6, 7, 9, 11 } },
+        { 7, { 0, 2, 4, 5, 7, 9, 10 } }, { 5, { 0, 3, 5, 7, 10 } }, { 5, { 0, 2, 4, 7, 9 } }, { 6, { 0, 3, 5, 6, 7, 10 } }, { 12, { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } } };
+    const Scale& s = scales[std::max (0, std::min (p.scale, (int) std::size (scales) - 1))]; row = std::max (0, row);
+    return 12 * (p.baseOctave + 1) + p.root + 12 * (row / s.n) + s.step[(size_t) (row % s.n)];
 }
 inline double gridBeats (int grid)
 {
@@ -445,7 +441,7 @@ struct DrumsCopy
     std::array<LaneTone, kNumPads> lanes {};
     SongSettings song;
     int scene = 0;                                 // the scene it plays (A..D)
-    int mode = 0;                                  // 0 Host (with the transport), 1 Key (held keys from C3), 2 Pads
+    int mode = 0;                                  // 0 Host (with the transport), 1 Key (any key starts the sequence, C3 as written), 2 Pads
     SeqKeys keys;                                  // how its keys start it in Key mode (step 8)
 };
 
@@ -519,6 +515,35 @@ inline void stagePlaceAt (const StagePlace& p, double beats, float& x, float& y)
     y = p.path[(size_t) (2 * a + 1)] + w * (p.path[(size_t) (2 * b + 1)] - p.path[(size_t) (2 * a + 1)]);
 }
 
+// ------------------------------------------------------------------ a tab's effects (the user, 22 December)
+// Right-click a layer's tab, choose a reverb or a delay, and it goes over everything that tab plays; or over the
+// whole mix. Each tab has up to four chains side by side: a chain is up to three effects in a row, each fed by the
+// one before it, and has a level of its own. What the effects are and what their knobs mean: TabFx.h.
+constexpr int kTabChains = 4, kTabSlots = 3, kTabKnobs = 6;
+constexpr int kTabWhole = kNumLayers, kNumTabs = kNumLayers + 1;       // the layers by number, then the whole mix
+struct TabEffect
+{
+    int kind = 0;                                // TabKind (0: an empty place)
+    bool on = true, free = false;                // free: a delay's time in milliseconds instead of a note value
+    std::array<float, kTabKnobs> p {};           // 0..1 each; the last is how much of the effect against what went in
+    bool operator== (const TabEffect& o) const noexcept { return kind == o.kind && on == o.on && free == o.free && p == o.p; }
+};
+struct TabChain
+{
+    bool on = true;
+    float levelDb = 0.0f;                        // -60 .. +12
+    std::array<TabEffect, kTabSlots> slots {};
+    bool used() const noexcept { for (const auto& s : slots) if (s.kind != 0) return true; return false; }
+    bool operator== (const TabChain& o) const noexcept { return on == o.on && levelDb == o.levelDb && slots == o.slots; }
+};
+struct TabChains
+{
+    float dryDb = 0.0f;                          // the tab's own sound beside its chains; -60: only the effects
+    std::array<TabChain, kTabChains> chains {};
+    bool used() const noexcept { for (const auto& c : chains) if (c.used()) return true; return false; }
+    bool operator== (const TabChains& o) const noexcept { return dryDb == o.dryDb && chains == o.chains; }
+};
+
 struct Project
 {
     SongSettings song;        // the chain of scenes
@@ -544,6 +569,7 @@ struct Project
     std::array<Lever, kLevers> levers = defaultLevers(); // what each lever moves, and its name (step 5)
     StereoSettings stereo;                              // the Stereoroom (step 6)
     int samplers = 1;                                   // how many Sampler layers: 1 to 4 (step 4)
+    std::array<TabChains, kNumTabs> tabFx {};           // each tab's effect chains, and the whole mix's last
 };
 // Whether a preset holds this layer: the first of each kind always; Drums 2-4 and Sampler 2-4 once added.
 inline int useBit (int layer) noexcept

@@ -25,6 +25,8 @@
 //     is set. Under all of it the stage sums everything below a crossover to mono, which is the
 //     safety net the lock does not cover - a wide hat still has low content of its own.
 
+#include "KeepWithin.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -81,6 +83,13 @@ struct Place
     uint32_t seed = 1u;          // for Drift
 
     bool moves() const noexcept { return on && ! locked && travel != Travel::Still && depth > 0.0001f; }
+
+    // from a file: every number kept to what its knob can do
+    void tidy() noexcept
+    {
+        keepWithin (x, -1.0, 1.0, 0.0); keepWithin (y, 0.0, 1.0, 0.0); keepWithin (width, 0.0, 1.0, 0.0);
+        keepWithin (bars, 0.0625, 64.0, 4.0); keepWithin (depth, 0.0, 1.0, 0.0); keepWithin (phase, 0.0, 1.0, 0.0);
+    }
 
     bool operator== (const Place& o) const noexcept
     {

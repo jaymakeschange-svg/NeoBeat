@@ -147,18 +147,18 @@ inline bool loadInstrument (const juce::File& file, InstrumentFile& ins, juce::S
     }
     ins.name = k.name; ins.author = k.author; ins.madeWith = k.madeWith;
     ins.mode = juce::jlimit (0, 2, e->getIntAttribute ("mode")); ins.sustain = juce::jlimit (0, 2, e->getIntAttribute ("sustain")); ins.mono = e->getIntAttribute ("mono") != 0;
-    ins.attackMs = (float) juce::jlimit (0.0, 5000.0, e->getDoubleAttribute ("attack", 2.0)); ins.releaseMs = (float) juce::jlimit (1.0, 20000.0, e->getDoubleAttribute ("release", 300.0));
-    ins.glideMs = (float) juce::jlimit (0.0, 5000.0, e->getDoubleAttribute ("glide")); ins.resonance = (float) juce::jlimit (0.0, 1.0, e->getDoubleAttribute ("resonance", 0.7));
-    ins.brightness = (float) juce::jlimit (0.0, 1.0, e->getDoubleAttribute ("brightness", 0.5));
+    ins.attackMs = (float) juce::jlimit (0.0, 5000.0, nsr::numberIn (*e, "attack", 2.0)); ins.releaseMs = (float) juce::jlimit (1.0, 20000.0, nsr::numberIn (*e, "release", 300.0));
+    ins.glideMs = (float) juce::jlimit (0.0, 5000.0, nsr::numberIn (*e, "glide")); ins.resonance = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*e, "resonance", 0.7));
+    ins.brightness = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*e, "brightness", 0.5));
     for (auto* ze : e->getChildWithTagNameIterator ("ZONE"))
     {
         Zone z;
         const auto path = ze->getStringAttribute ("sample");
         const juce::MemoryBlock* mb = nullptr;
         for (const auto& f : k.files) if (f.first == path && f.second != nullptr) mb = f.second.get();
-        if (mb == nullptr || ! detail::unflac (*mb, z.l, z.r, z.sampleRate, (float) ze->getDoubleAttribute ("gainFile", 1.0))) continue;
+        if (mb == nullptr || ! detail::unflac (*mb, z.l, z.r, z.sampleRate, (float) nsr::numberIn (*ze, "gainFile", 1.0))) continue;
         z.name = ze->getStringAttribute ("name"); z.source = ze->getStringAttribute ("source");
-        z.root = (float) juce::jlimit (-24.0, 151.0, ze->getDoubleAttribute ("root", 60.0)); z.gainDb = (float) juce::jlimit (-60.0, 40.0, ze->getDoubleAttribute ("gain"));
+        z.root = (float) juce::jlimit (-24.0, 151.0, nsr::numberIn (*ze, "root", 60.0)); z.gainDb = (float) juce::jlimit (-60.0, 40.0, nsr::numberIn (*ze, "gain"));
         z.lowKey = juce::jlimit (0, 127, ze->getIntAttribute ("lowKey")); z.highKey = juce::jlimit (z.lowKey, 127, ze->getIntAttribute ("highKey", 127));
         z.lowVel = juce::jlimit (1, 127, ze->getIntAttribute ("lowVel", 1)); z.highVel = juce::jlimit (z.lowVel, 127, ze->getIntAttribute ("highVel", 127));
         z.rrCount = juce::jlimit (1, 64, ze->getIntAttribute ("rrCount", 1)); z.rr = juce::jlimit (0, z.rrCount - 1, ze->getIntAttribute ("rr"));

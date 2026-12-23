@@ -1,5 +1,6 @@
 // Batchcut 3.0 - KEYS on the processor's side: the instrument built from the pool's sounds, undo, the player,
 // chords on the keys, the .NJQ instrument for MidiJaQ (saved and opened again), and KEYS in the project.
+#include "../NumberIn.h"
 #include "Rooms.h"
 #include "../NjqInstrument.h"
 #include "../../gen/Scale.h"
@@ -165,9 +166,9 @@ void bc::Rooms::keysFromXml (const juce::XmlElement& root)
     keys = bc::Instrument(); keysLeftOut.clear();
     keys.name = root.getStringAttribute ("name", "My keys").toStdString();
     keys.mode = (bc::KeysMode) juce::jlimit (0, 2, root.getIntAttribute ("mode")); keys.sustain = (bc::KeysSustain) juce::jlimit (0, 2, root.getIntAttribute ("sustain"));
-    keys.attackMs = (float) juce::jlimit (0.0, 5000.0, root.getDoubleAttribute ("attack", 2.0)); keys.releaseMs = (float) juce::jlimit (1.0, 20000.0, root.getDoubleAttribute ("release", 300.0));
-    keys.glideMs = (float) juce::jlimit (0.0, 5000.0, root.getDoubleAttribute ("glide")); keys.mono = root.getIntAttribute ("mono") != 0;
-    keys.resonance = (float) juce::jlimit (0.0, 1.0, root.getDoubleAttribute ("resonance", 0.7)); keys.brightness = (float) juce::jlimit (0.0, 1.0, root.getDoubleAttribute ("brightness", 0.5));
+    keys.attackMs = (float) juce::jlimit (0.0, 5000.0, nsr::numberIn (root, "attack", 2.0)); keys.releaseMs = (float) juce::jlimit (1.0, 20000.0, nsr::numberIn (root, "release", 300.0));
+    keys.glideMs = (float) juce::jlimit (0.0, 5000.0, nsr::numberIn (root, "glide")); keys.mono = root.getIntAttribute ("mono") != 0;
+    keys.resonance = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (root, "resonance", 0.7)); keys.brightness = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (root, "brightness", 0.5));
     keysSource.kind = (bc::LoopSource::Kind) juce::jlimit (0, 2, root.getIntAttribute ("sourceKind")); keysSource.from = root.getStringAttribute ("sourceFrom").toStdString(); keysSource.family = juce::jlimit (0, 11, root.getIntAttribute ("sourceFamily"));
     keysChord.store (juce::jlimit (0, numChords() - 1, root.getIntAttribute ("chord"))); midiTarget.store (root.getIntAttribute ("midiTo", 2) == 3 ? 3 : 2);
     std::vector<std::shared_ptr<const bc::PoolItem>> sounds;
@@ -178,7 +179,7 @@ void bc::Rooms::keysFromXml (const juce::XmlElement& root)
         if (si < 0 || si >= (int) sounds.size() || sounds[(size_t) si] == nullptr) continue;
         bc::KeyZone z; z.sound = sounds[(size_t) si];
         const int n = (int) z.sound->l.size();
-        z.root = (float) juce::jlimit (-24.0, 151.0, ze->getDoubleAttribute ("root", 60.0)); z.gainDb = (float) juce::jlimit (-60.0, 40.0, ze->getDoubleAttribute ("gain"));
+        z.root = (float) juce::jlimit (-24.0, 151.0, nsr::numberIn (*ze, "root", 60.0)); z.gainDb = (float) juce::jlimit (-60.0, 40.0, nsr::numberIn (*ze, "gain"));
         z.lowKey = juce::jlimit (0, 127, ze->getIntAttribute ("lowKey")); z.highKey = juce::jlimit (z.lowKey, 127, ze->getIntAttribute ("highKey", 127));
         z.lowVel = juce::jlimit (1, 127, ze->getIntAttribute ("lowVel", 1)); z.highVel = juce::jlimit (z.lowVel, 127, ze->getIntAttribute ("highVel", 127));
         z.rrCount = juce::jlimit (1, 64, ze->getIntAttribute ("rrCount", 1)); z.rr = juce::jlimit (0, z.rrCount - 1, ze->getIntAttribute ("rr"));

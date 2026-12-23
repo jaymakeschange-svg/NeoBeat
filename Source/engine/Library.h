@@ -11,6 +11,9 @@
 #include "PatchData.h"
 #include "Sources.h"
 #include "Calibration.h"
+#include <algorithm>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -51,6 +54,17 @@ struct SoundDef
 class Library
 {
 public:
+    // Built once, and shared by every engine in every NeoBeat that is open: nothing changes it afterwards, so any thread
+    // may read it. (Each engine built its own until 22 December 2026, and two of them to a NeoBeat.)
+    static std::shared_ptr<const Library> shared()
+    {
+        static std::mutex mutex; static std::weak_ptr<const Library> kept;
+        std::lock_guard<std::mutex> lock (mutex);
+        if (auto l = kept.lock()) return l;
+        auto l = std::make_shared<Library>(); l->build(); kept = l;
+        return l;
+    }
+
     void build()
     {
         patches.clear();
@@ -131,6 +145,20 @@ public:
                 FrictionMaterial m;
                 if (parseFrictionMaterial (mt.join(), m).empty()) { tables.rubbers.push_back (std::move (m)); rubberIds.push_back (mt.id); }
             }
+        }
+        // what a roll of tape is on (Friction Stretch): each body's strongest partials
+        tables.rolls.clear();
+        for (const auto& b : tables.bodies)
+        {
+            std::vector<int> order ((size_t) b.modes()); for (int k = 0; k < b.modes(); ++k) order[(size_t) k] = k;
+            std::stable_sort (order.begin(), order.end(), [&b] (int x, int y) { return b.a[(size_t) x] > b.a[(size_t) y]; });
+            RollBody r; r.count = std::min (RollBody::kMost, b.modes());
+            for (int k = 0; k < r.count; ++k)
+            {
+                const size_t o = (size_t) order[(size_t) k], n = (size_t) k; const float kHz = b.f[o] / 1000.0f;
+                r.hz[n] = b.f[o]; r.level[n] = b.a[o]; r.fall[n] = (b.b1 + b.b3 * kHz * kHz) * std::exp (b.rho[o]);
+            }
+            tables.rolls.push_back (r);
         }
         auto bodyIndex = [&] (const char* id) { for (size_t i = 0; i < bodyIds.size(); ++i) if (bodyIds[i] == id) return (int) i; return -1; };
         auto rubberIndex = [&] (const char* id) { for (size_t i = 0; i < rubberIds.size(); ++i) if (rubberIds[i] == id) return (int) i; return -1; };

@@ -4,3 +4,4 @@ out/
 *.wav
 .vs/
 CMakeUserPresets.json
+__pycache__/

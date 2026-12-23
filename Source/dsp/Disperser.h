@@ -36,7 +36,6 @@ public:
         b0 = (1.0 - alpha) / a0; b1 = -2.0 * std::cos (w) / a0;     // b2 = 1, a1 = b1, a2 = b0 (an all-pass)
     }
 
-    int numSections() const noexcept { return sections; }
 
     void process (float* L, float* R, int n) noexcept
     {

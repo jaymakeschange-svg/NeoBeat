@@ -64,7 +64,6 @@ public:
         if (! filter) zl = zr = 0.0f;
     }
 
-    bool isPrimed() const noexcept { return primed; }
     void unprime() noexcept { primed = false; zl = zr = 0.0f; }
 
 private:

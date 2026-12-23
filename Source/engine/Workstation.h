@@ -19,6 +19,7 @@
 #include "MarkSynth.h"
 #include "Players.h"
 #include "RenderService.h"
+#include "TabFx.h"
 #include "../neobeat/engine/Sequencer.h"
 
 namespace nb
@@ -61,6 +62,9 @@ struct DrumsLiveState
     std::array<DrumsLive, kMaxDrums - 1> copies {}; SeqKeys first, grid;
     std::array<SeqZone, 32> seqZones {}; int numSeqZones = 0;
     std::array<GridZone, 32> gridZones {}; int numGridZones = 0;
+    // the keys that switch something instead of playing it (step 9): a scene (0-3), or IDM Jack (-1)
+    struct SwitchZone { int scene = 0, lo = 0, hi = 0; };
+    std::array<SwitchZone, 16> switchZones {}; int numSwitchZones = 0;
     uint64_t serial = 0;
 };
 
@@ -70,12 +74,12 @@ public:
     static constexpr int kPadNoteBase = 36, kKeyRoot = 60, kFrame = LiveFx::kN, kSegment = 1024;
 
     Workstation() : engine (std::make_unique<Engine>()), players (std::make_unique<PlayerPool>()), marks (std::make_unique<MarkSynth>()),
-                    renderer (std::make_unique<RenderService> (publisher)), units (std::make_unique<FxUnits>()), scenes ((size_t) kNumScenes)
+                    renderer (std::make_unique<RenderService> (publisher)), units (std::make_unique<FxUnits>()),
+                    tabs (std::make_unique<TabFxRack>()), scenes ((size_t) kNumScenes)
     {
         { bc::BandsState d; bandsDry = d.dsp.dry; d.dsp.dry = 0.0f; bandsFx.setState (d); }
         events.reserve (8192);
         seqEvents.reserve (4096);
-        for (auto& c : copies) c.engine = std::make_unique<Engine> (engine->sharedLibrary());
     }
     ~Workstation() { renderer->stop(); }
 
@@ -87,7 +91,7 @@ public:
         marks->prepare (sr);
         sequencer.prepare (sr);
         maxN = std::max (1, maxBlock);
-        units->prepare (sr, kSegment);
+        units->prepare (sr, kSegment, engine->lib().tables.rolls);
         scratchL.assign ((size_t) maxN, 0.0f); scratchR.assign ((size_t) maxN, 0.0f); tapBuf.assign ((size_t) maxN, 0.0f);
         markL.assign ((size_t) kSegment, 0.0f); markR.assign ((size_t) kSegment, 0.0f);
         bandsFx.prepare (sr, kSegment);
@@ -101,12 +105,15 @@ public:
         stageRoom.prepare (sr); stageRoom.set (stageSet.size, stageSeconds (stageSet), stageDampHz (stageSet));
         stageMono.prepare (sr);
         stageTail = 0; stageHold = 0.0;
+        // the tabs' effects: a bus for a whole Drums layer, a stage for each Drums tab's own placed lanes, and what comes back
+        for (auto* v : { &tabBusL, &tabBusR, &tabInL, &tabInR, &tabWetL, &tabWetR }) v->assign ((size_t) kSegment, 0.0f);
+        tabStage.assign ((size_t) (2 * kMaxDrums * kSegment), 0.0f);
+        tabs->prepare (sr);
         internalPpq = 0.0; keyRuns.fill (KeyRun()); gridRun = KeyRun(); keyHostWas = false;
         haveLayerState = false;
         for (auto& o : pendingOffs) o = {};
-        // the other Drums layers: a copy of the engine each, sharing its built sounds, and a sequencer each.
-        // Only the ones a preset has asked for are prepared (ensureCopy): preparing an engine builds its rooms,
-        // which takes a while, and most presets hold one Drums layer.
+        // the other Drums layers: an engine each, and a sequencer each. Only the ones a preset has asked for are
+        // prepared (ensureCopy): most presets hold one Drums layer, and an engine's 48 voices take room.
         runPpq = 0.0;
         prepared = sr;
         for (int c = 0; c < kMaxDrums - 1; ++c) if (copies[(size_t) c].wanted) prepareCopy (c);
@@ -134,7 +141,7 @@ public:
     {
         if (copy >= 0 && copy < kMaxDrums - 1 && pad >= 0 && pad < kNumPads) pendingCopyAudition[(size_t) copy][(size_t) pad].store (vel);
     }
-    Engine* copyKit (int copy) noexcept { return copy >= 0 && copy < kMaxDrums - 1 ? copies[(size_t) copy].engine.get() : nullptr; }
+    Engine* copyKit (int copy) const noexcept { return copy >= 0 && copy < kMaxDrums - 1 ? readyCopy (copy) : nullptr; }
     // for the editor: where each copy's sequencer is
     std::array<std::atomic<int>, kMaxDrums - 1> copyStep {}, copyScene {};
     int keySemitones (int layer) const noexcept { return layer >= 0 && layer < kMaxDrums ? keyRuns[(size_t) layer].semis : 0; }   // the tests: what a key moved
@@ -151,11 +158,15 @@ public:
     void setPattern (const Pattern& p) noexcept { for (int s = 0; s < kNumScenes; ++s) setScene (s, p); }
 
     // the editor: everything as it is set now (any thread but the audio thread)
-    void publishLive (std::unique_ptr<LiveState> s) { livePublisher.publish (std::move (s)); }
+    void publishLive (std::unique_ptr<LiveState> s) { if (s->anyEffect()) units->open(); livePublisher.publish (std::move (s)); }
+
+    // the editor: each tab's effect chains, the whole mix's last (TabFx.h). Builds what is new, so not on the audio thread.
+    void setTabFx (const std::array<TabChains, kNumTabs>& t) { tabs->update (t); }
 
     void audition (int pad, float vel) noexcept { if (pad >= 0 && pad < kNumPads) pendingAudition[(size_t) pad].store (vel); }
-    void auditionNote (int note, float vel) noexcept { pendingNote.store (note); pendingNoteVel.store (vel); }
-    void auditionNoteOff (int note) noexcept { pendingNoteOff.store (note); }      // the keyboard strip lets go of a key
+    // A key of the editor's: down until auditionNoteOff, or, given a time, let go by itself after that many seconds.
+    void auditionNote (int note, float vel, float seconds = 0.0f) noexcept { editorNotes.push ({ note, std::max (0.01f, vel), seconds }); }
+    void auditionNoteOff (int note) noexcept { editorNotes.push ({ note, 0.0f, 0.0f }); }
     void midiTest (int lane) noexcept { pendingMidiTest.store (lane); }
 
     Engine& kit() noexcept { return *engine; }
@@ -174,6 +185,7 @@ public:
         const DrumsLiveState* dl = drumsPublisher.beginBlock();
         if (n > maxN) { drumsPublisher.endBlock(); livePublisher.endBlock(); publisher.endBlock(); return; }   // the host broke its promise: stay silent rather than allocate
         cur = rt; live = lv;
+        tabs->beginBlock(); tabsNow = tabs->any();
         bpm = tr.bpm > 0.0 ? tr.bpm : 120.0;
         swing = bp.swing;
         mute = bp.mute;
@@ -188,11 +200,15 @@ public:
                 }
             engine->glue = rt->glue;
         }
-        if (lv != nullptr) { sequencer.setSong (lv->song); midiCfg = lv->midi; }
+        if (lv != nullptr)
+        {   // the chain, unless a key or a lever holds one scene (step 9)
+            SongSettings s = lv->song; if (oneScene) s.chainOn = false;
+            sequencer.setSong (s); midiCfg = lv->midi;
+        }
         applyLaneTone (lv);
         // the other Drums layers take their lanes when the editor has changed them
         for (int c = 0; c < kMaxDrums - 1; ++c)
-            copyOn[(size_t) c] = dl != nullptr && dl->copies[(size_t) c].on && copies[(size_t) c].ready.load (std::memory_order_acquire);
+            copyOn[(size_t) c] = dl != nullptr && dl->copies[(size_t) c].on && readyCopy (c) != nullptr;
         if (dl != nullptr && dl->serial != lastDrums)
         {
             for (int c = 0; c < kMaxDrums - 1; ++c)
@@ -245,7 +261,7 @@ public:
             r.held = std::max (0, r.held - 1);
             if (r.held == 0) r = KeyRun();
         };
-        // Key mode: the keys from C3 up start a Drums layer's sequence, where that layer listens (its key range and
+        // Key mode: a key starts a Drums layer's sequence, where that layer listens (its key range and
         // channel). A key taken that way plays nothing else in that layer; bit 0 of `taken` is the first Drums
         // layer, bit c+1 the copy c.
         // The keys that start Drums layer k: its Sequence zones in the key map, each played as written on its root;
@@ -270,10 +286,20 @@ public:
             if (m.type == 2)
             {
                 engine->allNotesOff(); players->allOff(); marks->allOff(); units->allOff(); gridRun = KeyRun();
-                keyRuns.fill (KeyRun());
-                for (auto& c : copies) if (c.ready.load (std::memory_order_acquire)) c.engine->allNotesOff();
+                keyRuns.fill (KeyRun()); jackKeys = 0;
+                for (int c = 0; c < kMaxDrums - 1; ++c) if (auto* e = readyCopy (c)) e->allNotesOff();
                 return;
             }
+            // a key that switches a scene, or holds IDM Jack, does only that (step 9)
+            if (dl != nullptr && dl->numSwitchZones > 0 && (lv == nullptr || lv->layerMix[(size_t) kLayerDrums].hears (m.note, lv->layerMix[(size_t) kLayerDrums].velLo, m.channel)))
+                for (int i = 0; i < dl->numSwitchZones; ++i)
+                {
+                    const auto& z = dl->switchZones[(size_t) i];
+                    if (m.note < z.lo || m.note > z.hi) continue;
+                    if (z.scene < 0) jackKeys = std::max (0, jackKeys + (m.type == 0 ? 1 : -1));
+                    else if (m.type == 0) keyScene = keyScene == z.scene ? -1 : z.scene;
+                    return;
+                }
             // a Layermax pattern zone's key: its own run, on the same rules as a Drums layer's (held or latch, the start)
             if (dl != nullptr && (lv == nullptr || lv->layerMix[(size_t) kLayerGrid].hears (m.note, lv->layerMix[(size_t) kLayerGrid].velLo, m.channel)))
                 for (int i = 0; i < dl->numGridZones; ++i)
@@ -312,10 +338,16 @@ public:
         for (int i = 0; i < numMidi; ++i) onMidi (midi[i]);
         // a key the editor's keyboard plays counts as a key from Ableton
         {
-            const int off = pendingNoteOff.exchange (-1);
-            if (off >= 0) onMidi ({ 0, 1, off, 0.0f, 0 });
-            const int note = pendingNote.exchange (-1);
-            if (note >= 0) onMidi ({ 0, 0, note, pendingNoteVel.load(), 0 });
+            for (EditorNote e; editorNotes.pop (e);)
+            {
+                if (e.vel <= 0.0f) { onMidi ({ n - 1, 1, e.note, 0.0f, 0 }); continue; }
+                onMidi ({ 0, 0, e.note, e.vel, 0 });
+                if (e.seconds <= 0.0f) continue;
+                Tap* t = &taps[0]; for (auto& x : taps) if (x.note < 0) { t = &x; break; }
+                if (t->note >= 0) onMidi ({ 0, 1, t->note, 0.0f, 0 });
+                *t = { e.note, (int) (e.seconds * sr) };
+            }
+            for (auto& t : taps) if (t.note >= 0 && (t.left -= n) <= 0) { onMidi ({ n - 1, 1, t.note, 0.0f, 0 }); t.note = -1; }
         }
         // The host started or stopped under a layer that keys run. Stopped: a latched layer stops with it (fix N2),
         // a held one plays on from where it was, on its own clock. Started: it carries on from where it is.
@@ -421,6 +453,7 @@ public:
         const double ppq1 = ppq0 + ppqPerSample * n;
         playing = seqOn; blockPpq = ppq0;
         beginStage (tr, bp, ppqPerSample, n);
+        tabClock = { bpm, ppq0, ppqPerSample, swing, seqOn };
         liveMod.levers = bp.levers;                         // Ableton's Lever 1-8, this block
         computeFrame (frame, liveMod, ppq0, bpm);
         // the levers on the swing (step 5): a quarter of the swing's range at full depth
@@ -445,7 +478,7 @@ public:
                 jack.setSettings (j2);
                 jackOffset = off;
             }
-            const bool want = jackHold.load (std::memory_order_relaxed);
+            const bool want = jackHold.load (std::memory_order_relaxed) || jackKeys > 0;
             if (want && ! jack.isHeld())
             {
                 jack.engage (ppq0);
@@ -493,7 +526,35 @@ public:
 
         // the scene: a change waits for the next bar while the sequencer runs
         {
-            const int want = std::max (0, std::min (bp.scene, kNumScenes - 1));
+            int want = std::max (0, std::min (bp.scene, kNumScenes - 1));
+            // One scene held (step 9), whatever the chain says: by a key, or by a lever put on the scene - pushed up, the
+            // scene beside the chosen one (B beside A); pulled down, the chosen one; in the middle, the chain goes on.
+            if (dl == nullptr || dl->numSwitchZones == 0) { keyScene = -1; jackKeys = 0; }
+            int held = keyScene;
+            if (held < 0 && rt != nullptr && ! rt->sceneRoutes.empty())
+            {
+                float push = 0.0f;
+                for (const auto& r : rt->sceneRoutes) push += r.depth * frame.v[(size_t) r.src];
+                if (push > 0.34f) held = want ^ 1; else if (push < -0.34f) held = want;
+            }
+            const bool one = held >= 0;
+            if (one != oneScene)
+            {   // between the chain and one scene at the bar line, from the scene that is playing until then
+                const double bar = std::ceil (ppq0 / 4.0 - 1.0e-9) * 4.0;
+                const bool chained = lv != nullptr && lv->song.chainOn && lv->song.numLinks > 0;
+                if (! seqOn || ! chained || bar < ppq1)
+                {
+                    if (chained)
+                    {
+                        const int now = sequencer.whereAt (ppq0).scene;
+                        SongSettings s = lv->song; if (one) s.chainOn = false;
+                        sequencer.setSong (s);
+                        if (one) sequencer.setLiveSceneNow (now);
+                    }
+                    oneScene = one;
+                }
+            }
+            if (oneScene && one) want = held;
             if (! seqOn) sequencer.setLiveSceneNow (want);
             else
             {
@@ -633,7 +694,14 @@ public:
             else ++i;
         }
 
-        std::stable_sort (events.begin(), events.end(), [] (const Ev& a, const Ev& b) { return a.offset < b.offset; });
+        // in the order they fall, and those of one moment as they came. Nearly sorted already, and no library sort: those
+        // that keep the order ask for memory.
+        for (size_t i = 1; i < events.size(); ++i)
+        {
+            if (events[i].offset >= events[i - 1].offset) continue;
+            const Ev e = events[i]; size_t j = i; for (; j > 0 && events[j - 1].offset > e.offset; --j) events[j] = events[j - 1];
+            events[j] = e;
+        }
 
         // controls that moved reach the effects that are sounding
         if (lv != nullptr && units->activeCount() > 0)
@@ -665,6 +733,7 @@ public:
         jackAbs += n;
 
         cur = nullptr; live = nullptr;
+        tabs->endBlock();
         drumsPublisher.endBlock();
         livePublisher.endBlock();
         publisher.endBlock();
@@ -695,7 +764,6 @@ public:
     std::atomic<int> playStep { -1 }, gridCol { -1 }, playScene { 0 }, queuedScene { -1 }, playLink { -1 };
     std::atomic<double> seqBeat { -1.0 };
     std::array<std::atomic<uint32_t>, kNumPads> cellHits {};
-    int activePlayers() const noexcept { return players->activeCount(); }
     int activeMarks() const noexcept { return marks->activeCount(); }
     int activeUnits() const noexcept { return units->activeCount(); }
     int latency() const noexcept { return engine->latency(); }      // the sound chain's look-ahead, in samples
@@ -732,9 +800,10 @@ private:
     };
     void addEvent (const Ev& e) noexcept { if (events.size() < events.capacity()) events.push_back (e); }
 
-    // The bank on this segment's bus, into the mix ahead of the master. With no send left it keeps
-    // running until its tail has died - half a second of silence - then stops costing anything.
-    void renderBands (int start, int m) noexcept
+    // The bank on this segment's bus, into the mix ahead of the master (or into the Drums tab, when it has effects:
+    // BANDS is part of what that tab plays). With no send left it keeps running until its tail has died - half a
+    // second of silence - then stops costing anything.
+    void renderBands (int start, int m, float* toL, float* toR) noexcept
     {
         std::fill (bandWetL.begin(), bandWetL.begin() + m, 0.0f);
         std::fill (bandWetR.begin(), bandWetR.begin() + m, 0.0f);
@@ -742,7 +811,7 @@ private:
         float pk = 0.0f;
         for (int i = 0; i < m; ++i)
         {
-            scratchL[(size_t) i] += bandWetL[(size_t) i]; scratchR[(size_t) i] += bandWetR[(size_t) i];
+            toL[i] += bandWetL[(size_t) i]; toR[i] += bandWetR[(size_t) i];
             pk = std::max (pk, std::max (std::fabs (bandWetL[(size_t) i]), std::fabs (bandWetR[(size_t) i])));
         }
         if (bandsAny || pk > 1.0e-6f) bandsQuiet = 0;
@@ -757,6 +826,7 @@ private:
             std::fill (scratchL.begin(), scratchL.begin() + m, 0.0f);
             std::fill (scratchR.begin(), scratchR.begin() + m, 0.0f);
             aimStage (start, m);
+            aimTabs (m);
             if (bandsOn)
             {
                 std::fill (bandBusL.begin(), bandBusL.begin() + m, 0.0f);
@@ -769,7 +839,7 @@ private:
             std::fill (markL.begin(), markL.begin() + m, 0.0f);
             std::fill (markR.begin(), markR.begin() + m, 0.0f);
             marks->render (markL.data(), markR.data(), m);
-            const bool matrixPlaced = stageNow && layerBusL[(size_t) kLayerMatrix] != nullptr;
+            const bool matrixPlaced = (stageNow || tabsNow) && layerBusL[(size_t) kLayerMatrix] != nullptr;
             float* mL = matrixPlaced ? layerBusL[(size_t) kLayerMatrix] : scratchL.data();
             float* mR = matrixPlaced ? layerBusR[(size_t) kLayerMatrix] : scratchR.data();
             for (int i = 0; i < m; ++i)
@@ -781,17 +851,27 @@ private:
             units->begin (*engine, m);
             engine->renderVoices (m, tapBuf.data() + start, tapPad);
             units->render (*engine, scratchL.data(), scratchR.data(), m, tapBuf.data() + start, tapPad);
+            const bool drumsThrough = tabsNow && tabs->on (kLayerDrums);
+            if (tabsNow) { tabClock.ppq = blockPpq + start * tabClock.ppqPerSample; runTabs (start, m); }
             if (stageNow) stageLayers (m);
             // the other Drums layers, at their layers' gains; a layer just removed lets its last hits ring out
             for (int c = 0; c < kMaxDrums - 1; ++c)
             {
-                if (! copies[(size_t) c].ready.load (std::memory_order_acquire)) continue;
-                auto& e = *copies[(size_t) c].engine;
+                auto* ready = readyCopy (c);
+                if (ready == nullptr) continue;
+                auto& e = *ready;
+                if (tabsNow && tabs->on (drumsLayer (c + 1))) { runCopyTab (e, c + 1, m); continue; }
                 if (copyOn[(size_t) c] || e.activeVoices() > 0)
                     e.renderAdd (scratchL.data(), scratchR.data(), m, engine->layerGains, drumsLayer (c + 1));
             }
-            if (bandsOn) renderBands (start, m);
+            if (bandsOn && ! drumsThrough) renderBands (start, m, scratchL.data(), scratchR.data());
             if (stageNow) finishStage (m);
+            if (tabsNow && tabs->on (kTabWhole))                 // the whole mix, before the sound chain
+            {
+                engine->takeMix (scratchL.data(), scratchR.data(), m);
+                tabThrough (kTabWhole, scratchL.data(), scratchR.data(), nullptr, nullptr, m);
+                addWet (scratchL.data(), scratchR.data(), m);
+            }
             engine->finishMix (L + start, R + start, m, scratchL.data(), scratchR.data());
             start += m; len -= m;
         }
@@ -817,7 +897,7 @@ private:
         }
         if (stageAny) stageTail = (int) ((stageSeconds (stageSet) + 0.5f) * sr);     // after the last node leaves, until the room has died
         stageNow = stageAny || stageTail > 0;
-        if (! stageNow) { engine->stage = {}; for (auto& c : copies) c.engine->stage = {}; }
+        if (! stageNow) { engine->stage = {}; for (int c = 0; c < kMaxDrums - 1; ++c) if (auto* e = readyCopy (c)) e->stage = {}; }
     }
 
     // Per segment: where each placed node should be when the segment ends, and which buses exist.
@@ -825,7 +905,7 @@ private:
     {
         if (! stageNow) return;
         for (auto* v : { &stageL, &stageR, &stageSendL, &stageSendR }) std::fill (v->begin(), v->begin() + m, 0.0f);
-        layerBusL.fill (nullptr); layerBusR.fill (nullptr);
+        layerBusL.fill (nullptr); layerBusR.fill (nullptr); layerPlaced.fill (false);
         for (auto& lanes : laneStrips) lanes.fill (nullptr);
         const double beats = stageBeats0 + (start + m) * stagePps;
         if (stageAny)
@@ -842,13 +922,97 @@ private:
                 {
                     layerBusL[(size_t) layer] = layerBus.data() + (size_t) (2 * layer) * kSegment;
                     layerBusR[(size_t) layer] = layerBus.data() + (size_t) (2 * layer + 1) * kSegment;
+                    layerPlaced[(size_t) layer] = true;
                 }
             }
         engine->stage = { stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), laneStrips[0].data(),
                           layerBusL.data(), layerBusR.data(), layerBusUsed.data() };
         for (int c = 0; c < kMaxDrums - 1; ++c)
-            copies[(size_t) c].engine->stage = { stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), laneStrips[(size_t) (c + 1)].data(),
-                                                 nullptr, nullptr, nullptr };
+            if (auto* e = readyCopy (c))
+                e->stage = { stageL.data(), stageR.data(), stageSendL.data(), stageSendR.data(), laneStrips[(size_t) (c + 1)].data(), nullptr, nullptr, nullptr };
+    }
+
+    // ---------------------------------------------------------------- the tabs' effects (TabFx.h)
+    // Per segment, after the stage: a tab with effects gets a bus of its own, so that they hear all of it and nothing
+    // else. Drums lanes placed on the stage go to a stage of the tab's own first, for the same reason. Drums 2 to 4
+    // are rendered whole, so they need no bus here.
+    void aimTabs (int m) noexcept
+    {
+        if (! tabsNow) return;
+        if (! stageNow) { layerBusL.fill (nullptr); layerBusR.fill (nullptr); layerPlaced.fill (false); }
+        for (int layer = 0; layer < kNumLayers; ++layer)
+        {
+            if (! tabs->on (layer) || drumsIndex (layer) > 0) continue;
+            layerBusL[(size_t) layer] = layerBus.data() + (size_t) (2 * layer) * kSegment;
+            layerBusR[(size_t) layer] = layerBus.data() + (size_t) (2 * layer + 1) * kSegment;
+        }
+        engine->stage.layerL = layerBusL.data(); engine->stage.layerR = layerBusR.data(); engine->stage.layerUsed = layerBusUsed.data();
+        if (stageNow)
+            for (int d = 0; d < kMaxDrums; ++d)
+            {
+                auto* e = d == 0 ? engine.get() : readyCopy (d - 1);
+                if (e == nullptr || ! tabs->on (drumsLayer (d))) continue;
+                float* l = tabStageL (d); float* r = l + kSegment;
+                std::fill (l, l + m, 0.0f); std::fill (r, r + m, 0.0f);
+                e->stage.L = l; e->stage.R = r;
+            }
+    }
+    float* tabStageL (int drums) noexcept { return tabStage.data() + (size_t) (2 * drums) * kSegment; }
+
+    // A tab through its chains: what comes back is in tabWet, and the tab's own sound stays where it was, at the level
+    // it has beside them. sl/sr: its lanes on the stage, which keep their places.
+    void tabThrough (int tab, float* l, float* r, float* sl, float* sr2, int m) noexcept
+    {
+        const float* inL = l; const float* inR = r;
+        if (sl != nullptr)
+        {
+            for (int i = 0; i < m; ++i) { tabInL[(size_t) i] = l[i] + sl[i]; tabInR[(size_t) i] = r[i] + sr2[i]; }
+            inL = tabInL.data(); inR = tabInR.data();
+        }
+        tabs->process (tab, inL, inR, tabWetL.data(), tabWetR.data(), m, tabClock);
+        tabs->dry (tab, l, r, m);
+        if (sl != nullptr) tabs->dry (tab, sl, sr2, m);
+    }
+    void addWet (float* l, float* r, int m) noexcept { for (int i = 0; i < m; ++i) { l[i] += tabWetL[(size_t) i]; r[i] += tabWetR[(size_t) i]; } }
+    void addTo (std::vector<float>& L, std::vector<float>& R, const float* l, const float* r, int m) noexcept
+    {
+        for (int i = 0; i < m; ++i) { L[(size_t) i] += l[i]; R[(size_t) i] += r[i]; }
+    }
+
+    // The first Drums layer, Matrixxxer, Layermax and the Samplers. A layer that is one node on the stage takes its
+    // effects with it: they come from where it stands.
+    void runTabs (int start, int m) noexcept
+    {
+        for (int layer = 0; layer < kNumLayers; ++layer)
+        {
+            if (! tabs->on (layer) || drumsIndex (layer) > 0) continue;
+            float* l = layerBusL[(size_t) layer]; float* r = layerBusR[(size_t) layer];
+            float* sl = nullptr; float* sr2 = nullptr;
+            if (layer == kLayerDrums)
+            {
+                if (bandsOn) renderBands (start, m, l, r);
+                if (stageNow) { sl = tabStageL (0); sr2 = sl + kSegment; }
+                engine->mixLanes (m);
+            }
+            tabThrough (layer, l, r, sl, sr2, m);
+            addWet (l, r, m);
+            if (layerPlaced[(size_t) layer]) { layerBusUsed[(size_t) layer] = true; continue; }      // onto the stage with the rest (stageLayers)
+            addTo (scratchL, scratchR, l, r, m);
+            if (sl != nullptr) addTo (stageL, stageR, sl, sr2, m);
+            std::fill (l, l + m, 0.0f); std::fill (r, r + m, 0.0f);
+            layerBusUsed[(size_t) layer] = false;
+        }
+    }
+    void runCopyTab (Engine& e, int drums, int m) noexcept
+    {
+        float* l = tabBusL.data(); float* r = tabBusR.data();
+        std::fill (l, l + m, 0.0f); std::fill (r, r + m, 0.0f);
+        e.renderAdd (l, r, m, engine->layerGains, drumsLayer (drums));
+        float* sl = stageNow ? tabStageL (drums) : nullptr; float* sr2 = stageNow ? sl + kSegment : nullptr;
+        tabThrough (drumsLayer (drums), l, r, sl, sr2, m);
+        addWet (l, r, m);
+        addTo (scratchL, scratchR, l, r, m);
+        if (sl != nullptr) addTo (stageL, stageR, sl, sr2, m);
     }
 
     // The layers placed as one node: what their players, units and voices wrote this segment, onto the stage.
@@ -1149,7 +1313,7 @@ private:
                 }
                 if (! real) break;
                 PlayRequest r;
-                if (z.fx.kind != CellFx::None && rz.fxAudio) r.rendered = rz.fxAudio; else r.sample = rz.sample;
+                r.sample = rz.sample;
                 r.gain = dbToGain (z.gainDb) * vel; r.pan = z.pan; r.semis = semis + z.tune + key; r.choke = z.choke;
                 r.layer = zoneLayer (z);
                 if (z.choke > 0) { engine->chokeGroup (z.choke); units->chokeGroup (z.choke); }
@@ -1158,10 +1322,10 @@ private:
             }
             case ZoneSource::Kit:
             {
-                if (! real || cur == nullptr || cur->kitPads.empty()) break;
-                const int k = std::max (0, std::min (z.index, (int) cur->kitPads.size() - 1));
+                if (! real || cur == nullptr || ! cur->kitPads || cur->kitPads->empty()) break;
+                const int k = std::max (0, std::min (z.index, (int) cur->kitPads->size() - 1));
                 const int pad = ((note - z.loKey) % kNumPads + kNumPads) % kNumPads;
-                PadSettings ps = cur->kitPads[(size_t) k][(size_t) pad];
+                PadSettings ps = (*cur->kitPads)[(size_t) k][(size_t) pad];
                 ps.levelDb += z.gainDb; ps.pan = std::max (-1.0f, std::min (1.0f, ps.pan + z.pan));
                 if (ps.choke > 0) { players->chokeGroup (ps.choke); units->chokeGroup (ps.choke); }
                 engine->nextLayer = zoneLayer (z);      // a kit spread across keys is its Sampler layer's
@@ -1173,17 +1337,14 @@ private:
             {
                 if (! real || cur == nullptr || z.index < 0 || z.index >= (int) cur->cells.size()) break;
                 const auto& c = cur->cells[(size_t) z.index];
-                if (c.audio)
-                {
-                    PlayRequest r; r.rendered = c.audio; r.gain = dbToGain (z.gainDb) * vel / 0.8f; r.pan = z.pan; r.semis = semis + z.tune + key; r.pad = c.pad;
-                    players->play (r);
-                }
-                else   // a live node, played from a key: its lane's hit with that node on it
-                    hitPad (c.pad, vel, semis + z.tune + key, z.gainDb, z.pan, true, c.step, 0, note, -1, ppq, c.scene, -1);
+                // a node, played from a key: its lane's hit with that node on it
+                hitPad (c.pad, vel, semis + z.tune + key, z.gainDb, z.pan, true, c.step, 0, note, -1, ppq, c.scene, -1);
                 break;
             }
             case ZoneSource::GridPattern:   // both are started before the key map is reached (the block's MIDI)
             case ZoneSource::Sequence:
+            case ZoneSource::Scene:         // these switch instead of playing (step 9)
+            case ZoneSource::Jack:
                 break;
         }
     }
@@ -1251,22 +1412,31 @@ private:
     LiveSpec nodeSpec (const LiveNode& n, const HitContext& hc, bool& moved) const noexcept
     {
         moved = false;
-        if (n.routes.empty()) return n.spec;
+        if (n.routes.empty() && hc.push == 0.0f) return n.spec;
         float h = n.height;
         for (const auto& r : n.routes) h += r.depth * sourceAtHit (r.src, liveMod, hc);
         LiveSpec s = n.spec;
         n.main.apply (s, std::max (0.0f, std::min (1.0f, h)));
+        n.main.push (s, hc.push);
         moved = true;
         return s;
     }
-    LiveSpec bounceSpec (const LiveBounce& b, const HitContext& hc, bool& moved) const noexcept
+    // a window's effect for this hit, with what modulation does to it. Its level is part of it, so that knob is live too.
+    LiveSpec windowSpec (const LiveWindow& w, const HitContext& hc, bool& moved) const noexcept
     {
-        moved = false;
-        if (b.routes.empty()) return b.spec;
-        LiveSpec s = b.spec;
-        for (const auto& r : b.routes) applyBounceMod (s.bounce, r.param, r.depth * sourceAtHit (r.src, liveMod, hc));
-        moved = true;
+        LiveSpec s = w.spec; moved = ! w.routes.empty() || hc.push != 0.0f;
+        for (const auto& r : w.routes)
+        {
+            const float m = r.depth * sourceAtHit (r.src, liveMod, hc);
+            if (s.kind == 3) applyStretchMod (s.stretch, r.param, m); else applyBounceMod (s.bounce, r.param, m);
+        }
+        w.main.push (s, hc.push);
+        (s.kind == 3 ? s.stretch.wet : s.bounce.wet) *= w.level;
         return s;
+    }
+    static LiveSpec insertSpec (const LiveState& lv, int pad, int k, const HitContext& hc) noexcept
+    {
+        LiveSpec s = lv.inserts[(size_t) pad][(size_t) k]; lv.insertMain[(size_t) pad][(size_t) k].push (s, hc.push); return s;
     }
     // whoever's effect `id` is, as it is set now (for the units that are sounding)
     bool specFor (const LiveState& lv, uint32_t id, const HitContext& hit, LiveSpec& out) const noexcept
@@ -1277,7 +1447,7 @@ private:
         {
             const uint32_t key = id - 0x10000u;
             const LiveNode* n = lv.nodeAt ((int) (key >> 13), (int) ((key >> 9) & 15), (int) (key & 511));
-            if (n == nullptr || n->prepared || ! n->spec.on()) return false;
+            if (n == nullptr || ! n->spec.on()) return false;
             out = nodeSpec (*n, hc, moved); return true;
         }
         if (id >= 0x1000u)
@@ -1289,14 +1459,14 @@ private:
         if (id >= 0x200u)
         {
             const size_t si = id - 0x200u;
-            if (si >= lv.bounce.size() || ! lv.bounce[si].on) return false;
-            out = bounceSpec (lv.bounce[si], hc, moved); return true;
+            if (si >= lv.windows.size() || ! lv.windows[si].on) return false;
+            out = windowSpec (lv.windows[si], hc, moved); return true;
         }
         if (id >= 0x100u)
         {
             const int pad = (int) (id - 0x100u) / 4, k = (int) (id - 0x100u) % 4;
-            if (pad >= kNumPads || k >= kNumInserts || lv.insertMode[(size_t) pad] != 1 || ! lv.inserts[(size_t) pad][(size_t) k].on()) return false;
-            out = lv.inserts[(size_t) pad][(size_t) k]; return true;
+            if (pad >= kNumPads || k >= kNumInserts || ! lv.inserts[(size_t) pad][(size_t) k].on()) return false;
+            out = insertSpec (lv, pad, k, hc); return true;
         }
         return false;
     }
@@ -1341,10 +1511,11 @@ private:
         ps.levelDb += gainDb; ps.pan = std::max (-1.0f, std::min (1.0f, ps.pan + panAdd));
         // IDM Jack: this hit's own offsets, on this copy only. A burst hit brings the offsets it was
         // planned with; any other hit of an included lane gets fresh ones. A pattern hit's are keyed
-        // on where it falls, so the same pass plays the same way twice and the copy an effect
-        // prepares ahead gets the same offsets as the hit. A hit played by hand has no position to
+        // on where it falls, so the same pass plays the same way twice, and an effect that starts on
+        // the hit's warning gets the same offsets as the hit. A hit played by hand has no position to
         // key on - every one arrives at the block's - so it is keyed on the hit count as well, or
         // each key press on a lane would get the same offsets.
+        float fxPush = 0.0f;                                          // ... and how far it pushes this hit's effects
         if (jackScaleNow > 0.0f && ((jackMaskNow >> pad) & 1u))
         {
             float own[nsr::JoCount];
@@ -1356,14 +1527,12 @@ private:
                 jack.hitOffsets (fromSeq ? where : where ^ ((uint64_t) (hitSeed + 1u) << 32), own);
                 o = own; s = jackScaleNow;
             }
-            applyJack (ps, semis, o, s);
+            applyJack (ps, semis, o, s); fxPush = o[nsr::JoEffect] * s;
             if (real) jackSeized.fetch_add (1, std::memory_order_relaxed);
         }
         // a node on this hit
         const LiveNode* node = lv != nullptr && fromSeq && sub == 0 && lv->oneShotOn ? lv->nodeAt (scene, pad, step) : nullptr;
-        int prepared = -1;                                            // a node made ahead (Friction Stretch)
-        if (node != nullptr && node->prepared) { prepared = rt != nullptr ? rt->cellAt (scene, pad, step) : -1; if (prepared >= 0 && ! rt->cells[(size_t) prepared].audio) prepared = -1; }
-        HitContext hc; hc.beats = ppq; hc.bpm = bpm; hc.velocity = vel; hc.key = key; hc.seed = real ? ++hitSeed : hitSeed + 1;
+        HitContext hc; hc.beats = ppq; hc.bpm = bpm; hc.velocity = vel; hc.key = key; hc.seed = real ? ++hitSeed : hitSeed + 1; hc.push = fxPush;
         hc.height = node != nullptr ? node->height : 0.5f;
         hc.step = (float) step / (float) std::max (1, sequencer.sceneLength (scene));
         VoiceMod vm; float tuneMod = 0.0f;
@@ -1375,22 +1544,19 @@ private:
             algoOffset = algo->srcDepth * sourceAtHit (algo->src, liveMod, hc);
         }
         if (real && ps.choke > 0) { players->chokeGroup (ps.choke); units->chokeGroup (ps.choke); }
+        if (real) units->hitLands (pad);
         const float level = dbToGain (ps.levelDb);
         const float pitchHz = engine->lib().sounds.empty() ? 200.0f : engine->lib().sounds[(size_t) std::max (0, std::min (ps.sound, (int) engine->lib().sounds.size() - 1))].pitchHz;
-        auto request = [&] (const RenderedPtr& r, float gain)
-        {
-            PlayRequest q; q.rendered = r; q.gain = gain; q.pan = ps.pan; q.semis = semis + tuneMod; q.pad = pad; q.choke = ps.choke;
-            q.algo = algo; q.algoOffset = algoOffset; q.pitchHz = pitchHz; q.mod = vm;
-            q.layer = engine->nextLayer;   // a lane's hit is Drums, unless a kit zone of the Sampler started it
-            return q;
-        };
         // the lane's own hit, prepared at three strengths (none yet: the voice itself feeds the effects)
         static constexpr float kLayers[3] = { 0.4f, 0.7f, 1.0f };
         const int layer = vel < 0.55f ? 0 : (vel < 0.85f ? 1 : 2);
-        const RenderedPtr* dry = rt != nullptr && rt->padDry[(size_t) pad][(size_t) layer] && rt->padDry[(size_t) pad][(size_t) layer]->size() > 1
+        // A hit that sounds different from the lane (Jack or a modulation has turned its Decay, Hollow, Evolve ...) is played
+        // by the lane's voice too, so the effects get what was turned; unless they need it a frame ahead and nobody saw it coming.
+        const bool hasInserts = lv != nullptr && lv->hasInserts[(size_t) pad];
+        const bool late = (hasInserts && lv->lateInserts[(size_t) pad]) || (node != nullptr && LiveFx::latencyOf (node->spec) > 0);
+        const bool ownSound = ! soundsAlike (ps, engine->pads[(size_t) pad]) && (! late || (fromSeq && jackHitOff == nullptr));
+        const RenderedPtr* dry = ! ownSound && rt != nullptr && rt->padDry[(size_t) pad][(size_t) layer] && rt->padDry[(size_t) pad][(size_t) layer]->size() > 1
                                ? &rt->padDry[(size_t) pad][(size_t) layer] : nullptr;
-        const int insertMode = lv != nullptr ? lv->insertMode[(size_t) pad] : 0;
-        const RenderedPtr* madeInserts = insertMode == 2 && rt != nullptr && rt->insertAudio[(size_t) pad][(size_t) layer] ? &rt->insertAudio[(size_t) pad][(size_t) layer] : nullptr;
         // a request for a unit on this lane's hit: source, then the caller adds the chain
         auto unitFor = [&] (int who)
         {
@@ -1399,7 +1565,7 @@ private:
             else rq.gain = level;
             rq.semis = dry != nullptr ? semis + tuneMod : 0.0f;
             rq.pan = ps.pan; rq.pad = pad; rq.choke = ps.choke; rq.algo = algo; rq.algoOffset = algoOffset; rq.pitchHz = pitchHz;
-            rq.layer = engine->nextLayer;
+            rq.layer = engine->nextLayer;   // a lane's hit is Drums, unless a kit zone of the Sampler started it
             rq.hit = hc; rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm;
             rq.signature = signatureOf (who * 16 + pad, scene, step, sub);
             rq.byHand = ! fromSeq;
@@ -1407,7 +1573,7 @@ private:
         };
         auto addInserts = [&] (UnitRequest& rq)
         {
-            if (insertMode == 1) for (int k = 0; k < kNumInserts; ++k) addFx (rq, lv->inserts[(size_t) pad][(size_t) k], insertFxId (pad, k), false);
+            if (hasInserts) for (int k = 0; k < kNumInserts; ++k) addFx (rq, insertSpec (*lv, pad, k, hc), insertFxId (pad, k), hc.push != 0.0f);
         };
         const int stepSamples = (int) (15.0 / bpm * sr);
         auto addNode = [&] (UnitRequest& rq)
@@ -1425,45 +1591,23 @@ private:
 
         bool replaced = false;
         // the windows that listen to this lane (or to this node)
-        if (real && rt != nullptr)
-        {
-            const int parity = fromSeq ? (step & 1) : 0;
-            auto playSlots = [&] (const std::vector<int>& list)
-            {
-                for (int idx : list)
-                {
-                    const auto& s = rt->slots[(size_t) idx];
-                    const RenderedPtr& a = s.audio[(size_t) parity] ? s.audio[(size_t) parity] : s.audio[0];
-                    if (! a) continue;
-                    PlayRequest q = request (a, s.level * level * vel / 0.85f);
-                    q.choke = 0; q.algo = nullptr; q.bus = 2;
-                    players->play (q);
-                    if (s.replace) replaced = true;
-                }
-            };
-            playSlots (rt->padSlots[(size_t) pad]);
-            if (node != nullptr && node->cellIndex < (int) rt->cellSlots.size()) playSlots (rt->cellSlots[(size_t) node->cellIndex]);
-        }
         if (lv != nullptr)
         {
-            auto bounceOn = [&] (int si, bool onNode)
+            auto hearWindow = [&] (int wi, bool onNode)
             {
-                const LiveBounce& b = lv->bounce[(size_t) si];
+                const LiveWindow& w = lv->windows[(size_t) wi];
                 bool moved = false;
-                const LiveSpec bs = bounceSpec (b, hc, moved);
-                UnitRequest rq = unitFor (2 + si);
-                if (onNode && prepared >= 0) { rq.rendered = rt->cells[(size_t) prepared].audio; rq.gain = level; rq.semis = tune; rq.mod = vm; }
-                else if (onNode && ! node->prepared) addNode (rq);
-                else if (madeInserts != nullptr) { rq.rendered = *madeInserts; rq.gain = level * vel / kLayers[layer]; rq.semis = tune; rq.mod = vm; }
-                else addInserts (rq);
-                addFx (rq, bs, bounceFxId (si), moved);
-                rq.gain *= b.level; rq.choke = 0; rq.algo = nullptr;
-                if (spawn (rq, lead, &ps, pad, vel, tune, vmp) && b.replace) replaced = true;
+                const LiveSpec s = windowSpec (w, hc, moved);
+                UnitRequest rq = unitFor (2 + wi);
+                if (onNode) addNode (rq); else addInserts (rq);
+                addFx (rq, s, windowFxId (wi), moved);
+                rq.choke = 0; rq.algo = nullptr;
+                if (spawn (rq, lead, &ps, pad, vel, tune, vmp) && w.replace) replaced = true;
             };
-            for (int si : lv->padBounce[(size_t) pad]) bounceOn (si, false);
+            for (int wi : lv->padWindows[(size_t) pad]) hearWindow (wi, false);
             if (node != nullptr)
-                for (int si = 0; si < kNumSlots; ++si)
-                    if (lv->bounce[(size_t) si].on && lv->bounce[(size_t) si].kind == SourceKind::Cell && lv->bounce[(size_t) si].cellKey == node->key) bounceOn (si, true);
+                for (int wi = 0; wi < kNumWindows; ++wi)
+                { const LiveWindow& w = lv->windows[(size_t) wi]; if (w.on && w.kind == SourceKind::Cell && w.cellKey == node->key) hearWindow (wi, true); }
         }
         auto counted = [&] (bool cell)
         {
@@ -1477,47 +1621,26 @@ private:
         // the node on this hit
         if (node != nullptr)
         {
-            if (prepared >= 0)
-            {
-                if (real) { players->play (request (rt->cells[(size_t) prepared].audio, level)); counted (true); }
-                return;
-            }
-            if (! node->prepared)
-            {
-                UnitRequest rq = unitFor (0);
-                addNode (rq);
-                const bool voice = ! rq.rendered;
-                if (spawn (rq, lead, &ps, pad, vel, tune, vmp)) { if (real && ! voice) counted (true); else if (real) cellHits[(size_t) pad].fetch_add (1, std::memory_order_relaxed); return; }
-            }
+            UnitRequest rq = unitFor (0);
+            addNode (rq);
+            const bool voice = ! rq.rendered;
+            if (spawn (rq, lead, &ps, pad, vel, tune, vmp)) { if (real && ! voice) counted (true); else if (real) cellHits[(size_t) pad].fetch_add (1, std::memory_order_relaxed); return; }
         }
         // a zone's effect
-        if (zoneIndex >= 0 && lv != nullptr && (size_t) zoneIndex < lv->zoneFx.size())
+        if (zoneIndex >= 0 && lv != nullptr && (size_t) zoneIndex < lv->zoneFx.size() && lv->zoneFx[(size_t) zoneIndex].on())
         {
-            if (lv->zoneFx[(size_t) zoneIndex].on())
-            {
-                UnitRequest rq = unitFor (1);
-                addFx (rq, lv->zoneFx[(size_t) zoneIndex], zoneFxId (zoneIndex), false);
-                const bool voice = ! rq.rendered;
-                if (spawn (rq, lead, &ps, pad, vel, tune, vmp)) { if (real && ! voice) counted (false); return; }
-            }
-            else if (rt != nullptr && (size_t) zoneIndex < rt->zones.size() && rt->zones[(size_t) zoneIndex].fxAudio)
-            {
-                if (real) { players->play (request (rt->zones[(size_t) zoneIndex].fxAudio, level * vel / 0.8f)); counted (false); }
-                return;
-            }
+            UnitRequest rq = unitFor (1);
+            addFx (rq, lv->zoneFx[(size_t) zoneIndex], zoneFxId (zoneIndex), false);
+            const bool voice = ! rq.rendered;
+            if (spawn (rq, lead, &ps, pad, vel, tune, vmp)) { if (real && ! voice) counted (false); return; }
         }
         // the lane's inserts
-        if (insertMode == 1)
+        if (hasInserts)
         {
             UnitRequest rq = unitFor (0);
             addInserts (rq);
             const bool voice = ! rq.rendered;
             if (spawn (rq, lead, &ps, pad, vel, tune, vmp)) { if (real && ! voice) counted (false); return; }
-        }
-        else if (madeInserts != nullptr)
-        {
-            if (real) { players->play (request (*madeInserts, level * vel / kLayers[layer])); counted (false); }
-            return;
         }
         if (real) engine->triggerWith (pad, ps, vel, tune, vmp, algo, algoOffset);
     }
@@ -1564,29 +1687,19 @@ private:
             const float pan = std::max (-1.0f, std::min (1.0f, (GridPattern::green (c) - 128) / 127.0f + panMod));
             const float semis = (GridPattern::blue (c) - 128) / 128.0f * 12.0f + pitchMod + transposeSemis;
             bool replaced = false;
-            if ((GridPattern::flags (c) & GridPattern::kFs) != 0)
-                for (int idx : rt->rowSlots[(size_t) row])
-                {
-                    const auto& s = rt->slots[(size_t) idx];
-                    if (! s.fs) continue;
-                    const RenderedPtr& a = s.audio[(size_t) (col & 1)] ? s.audio[(size_t) (col & 1)] : s.audio[0];
-                    if (! a) continue;
-                    PlayRequest q; q.rendered = a; q.gain = s.level * vol * lv; q.pan = pan; q.semis = semis; q.bus = 2;
-                    q.layer = kLayerGrid;      // a Layermax row's window: bus 2 alone would count it as Drums
-                    players->play (q);
-                    if (s.replace) replaced = true;
-                }
-            if ((GridPattern::flags (c) & GridPattern::kBd) != 0 && live != nullptr && smp)
-                for (int si : live->rowBounce[(size_t) row])
-                {   // the row's Bounce Delay window, live
-                    const LiveBounce& b = live->bounce[(size_t) si];
+            const bool tagged[2] = { (GridPattern::flags (c) & GridPattern::kFs) != 0, (GridPattern::flags (c) & GridPattern::kBd) != 0 };
+            if ((tagged[0] || tagged[1]) && live != nullptr && smp)
+                for (int wi : live->rowWindows[(size_t) row])
+                {   // the windows that listen to the row, for the boxes that carry their tag
+                    if (! tagged[wi / kNumSlots]) continue;
+                    const LiveWindow& w = live->windows[(size_t) wi];
                     bool moved = false;
                     UnitRequest rq; rq.sample = smp; rq.semis = semis; rq.layer = kLayerGrid;
-                    addFx (rq, bounceSpec (b, hc, moved), bounceFxId (si), moved);
-                    rq.gain = b.level * vol * lv; rq.pan = pan;
+                    addFx (rq, windowSpec (w, hc, moved), windowFxId (wi), moved);
+                    rq.gain = vol * lv; rq.pan = pan;
                     rq.hit = hc; rq.bpm = bpm; rq.hitSeconds = ppq * 60.0 / bpm;
-                    rq.signature = signatureOf (0x6000 + row, pi, col, si);
-                    if (spawn (rq, -1, nullptr, 0, 0.0f, 0.0f, nullptr) && b.replace) replaced = true;
+                    rq.signature = signatureOf (0x6000 + row, pi, col, wi);
+                    if (spawn (rq, -1, nullptr, 0, 0.0f, 0.0f, nullptr) && w.replace) replaced = true;
                 }
             if (replaced || ! smp) continue;
             PlayRequest q; q.sample = smp; q.gain = vol * lv; q.pan = pan; q.semis = semis; q.bus = 1;
@@ -1627,7 +1740,8 @@ private:
     {
         auto& cp = copies[(size_t) c];
         cp.ready.store (false, std::memory_order_release);
-        cp.engine->prepare ((float) prepared, false);
+        if (cp.engine == nullptr) cp.engine = std::make_unique<Engine>();        // most presets hold one Drums layer: the others are not there until they are asked for
+        cp.engine->prepare ((float) prepared);
         cp.engine->useLanes = true;
         cp.sequencer.prepare (prepared);
         cp.events.reserve (4096);
@@ -1635,6 +1749,7 @@ private:
         cp.ready.store (true, std::memory_order_release);
     }
     std::array<DrumsCopyRt, kMaxDrums - 1> copies;
+    Engine* readyCopy (int c) const noexcept { const auto& cp = copies[(size_t) c]; return cp.ready.load (std::memory_order_acquire) ? cp.engine.get() : nullptr; }
     std::array<bool, kMaxDrums - 1> copyOn {};
     uint64_t lastDrums = 0, drumsSerial = 0;
     double runPpq = 0.0;            // the clock of a copy in Host mode while NeoBeat plays on its own
@@ -1643,7 +1758,10 @@ private:
     std::unique_ptr<MarkSynth> marks;
     std::unique_ptr<RenderService> renderer;
     std::unique_ptr<FxUnits> units;
+    std::unique_ptr<TabFxRack> tabs;
     Sequencer sequencer;
+    int keyScene = -1, jackKeys = 0;             // step 9: the scene a key holds (-1: none), and the keys that hold IDM Jack
+    bool oneScene = false;                       // one scene goes round instead of the chain
     std::vector<Pattern> scenes;
     std::vector<Ev> events;
     std::vector<SeqEvent> seqEvents;
@@ -1678,8 +1796,11 @@ private:
     std::array<bool, kNumPads> mute {};
     std::array<std::atomic<float>, kNumPads> pendingAudition {};
     std::array<std::array<std::atomic<float>, kNumPads>, kMaxDrums - 1> pendingCopyAudition {};
-    std::atomic<int> pendingNote { -1 }, pendingNoteOff { -1 }, pendingMidiTest { -1 };
-    std::atomic<float> pendingNoteVel { 0.8f };
+    std::atomic<int> pendingMidiTest { -1 };
+    struct EditorNote { int note = -1; float vel = 0.0f, seconds = 0.0f; };      // vel 0: let go
+    struct Tap { int note = -1; int left = 0; };                                 // a note that lets go by itself
+    ShortQueue<EditorNote, 64> editorNotes;
+    std::array<Tap, 8> taps {};
     struct PendingOff { int note = -1; int channel = 1; int samplesLeft = 0; };
     std::array<PendingOff, 128> pendingOffs {};
 
@@ -1698,13 +1819,19 @@ private:
     std::vector<float> stageL, stageR, stageSendL, stageSendR;               // kSegment each
     std::vector<float> layerBus;                                             // [2 * layer + channel][kSegment]
     std::array<float*, kNumLayers> layerBusL {}, layerBusR {};               // null unless the layer is placed as a node
-    std::array<bool, kNumLayers> layerBusUsed {};
+    std::array<bool, kNumLayers> layerBusUsed {}, layerPlaced {};            // placed: a node of its own on the stage
     nsr::RoomVerb stageRoom;
     nsr::BassMono stageMono;
     nsr::Stage stageSet;                       // the room's settings last applied
     bool stageAny = false, stageNow = false;   // any node on; the stage running (a node on, or the room's tail)
     int stageTail = 0;                         // samples the room still rings for after the last node left
     double stageBeats0 = 0.0, stagePps = 0.0, stageHold = 0.0;
+
+    // ---- the tabs' effects, audio thread only (all but setTabFx)
+    std::vector<float> tabBusL, tabBusR, tabInL, tabInR, tabWetL, tabWetR;    // kSegment each
+    std::vector<float> tabStage;                                              // [2 * drums layer + channel][kSegment]
+    TabClock tabClock;
+    bool tabsNow = false;
 
     // ---- IDM Jack, audio thread only
     nsr::JackCore jack;
@@ -1722,11 +1849,12 @@ private:
     bool jackReplacing = false;
     const float* jackHitOff = nullptr;   // set while a burst hit is being played
 
-    // This hit's offsets, onto this copy of its settings. Pitch goes into the hit's transpose and
-    // level and pan into the copy, so they reach every path a hit can take, prepared copies
-    // included. Decay, tone, drive, hollow, evolve and width shape the synthesis itself, so they
-    // reach a live voice only: a lane whose effects are fed a copy prepared in advance hears pitch,
-    // pan and level from Jack and not the rest.
+    // the same sound, but for level, pan and pitch (which an effect's hit is given on its own)
+    static bool soundsAlike (const PadSettings& a, const PadSettings& b) noexcept
+    {
+        return a.decay == b.decay && a.tone == b.tone && a.drive == b.drive && a.hollow == b.hollow && a.evolve == b.evolve && a.width == b.width && a.spaceOffset == b.spaceOffset;
+    }
+    // This hit's offsets, onto this copy of its settings: pitch into the hit's transpose, the rest into the copy.
     static void applyJack (PadSettings& ps, float& semis, const float* o, float s) noexcept
     {
         auto cl = [] (float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };

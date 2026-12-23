@@ -5,6 +5,14 @@
 namespace ui
 {
 // ================================================================== grid
+juce::String gridSoundsText (const nb::GridState& G)
+{
+    int own = 0; if (! G.useKit) for (const auto& f : G.files) own += f.empty() ? 0 : 1;
+    if (own == 0) return "Its rows play the 16 lanes' sounds";
+    if (own == (int) G.files.size()) return G.folder.empty() ? "Its rows play " + juce::String (own) + " sounds" : "Its rows: " + juce::File (G.folder).getFileName();
+    return own == 1 ? juce::String ("One row has a sound of its own") : juce::String (own) + " rows have sounds of their own";
+}
+
 class GridCanvas final : public juce::Component
 {
 public:
@@ -15,9 +23,31 @@ public:
     int tool = 0;   // 0 pencil, 1 line, 2 airbrush, 3 erase, 4 pick
     std::function<void()> onPick;
 
+    // (four thousand boxes: painted once into a picture, and only the column that plays moves over it)
     void paint (juce::Graphics& g) override
     {
-        g.setColour (juce::Colour (0xff07120d)); g.fillRoundedRectangle (getLocalBounds().toFloat().expanded (3), 6.0f);
+        const float scale = g.getInternalContext().getPhysicalPixelScaleFactor(), c = cell(); const auto& p = pat();
+        if (face.isNull() || faceGlass != glass::version() || faceScale != scale || seenLength != p.length || seen != p.cells)
+        {
+            faceGlass = glass::version(); faceScale = scale; seenLength = p.length; seen = p.cells;
+            face = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) getHeight() * scale)), true);
+            juce::Graphics f (face); f.addTransform (juce::AffineTransform::scale (scale)); paintFace (f);
+        }
+        glass::stand (*this);
+        g.drawImage (face, getLocalBounds().toFloat());
+        if (dropRow >= 0) { g.setColour (glass::ink (0).withAlpha (0.35f)); g.fillRect (0.0f, dropRow * c, (float) getWidth(), c); }
+        const int col = ctx.proc.workstation().gridCol.load();
+        if (col >= 0) { g.setColour (C::glow().withAlpha (0.6f)); g.drawRect (col * c, 0.0f, c, (float) getHeight(), 1.5f); }
+        if (lineActive) { g.setColour (glass::ink (0).withAlpha (0.8f)); g.drawLine (lineA.x * c + c / 2, lineA.y * c + c / 2, lineB.x * c + c / 2, lineB.y * c + c / 2, 1.5f); }
+    }
+    void resized() override { face = {}; }
+    void movePlay (int from, int to) { const float c = cell(); for (const int x : { from, to }) if (x >= 0) repaint (juce::Rectangle<float> (x * c, 0.0f, c, (float) getHeight()).getSmallestIntegerContainer().expanded (2, 0)); }
+    int dropRow = -1;                                                       // a sound from outside is over this row
+
+    void paintFace (juce::Graphics& g)
+    {
+        glass::stand (*this);
+        paintWell (g, getLocalBounds().toFloat(), 6.0f);
         const float c = cell();
         auto& p = pat();
         for (int row = 0; row < 64; ++row)
@@ -32,12 +62,9 @@ public:
                     if (nb::GridPattern::flags (v) & nb::GridPattern::kFs) { g.setColour (C::amber()); g.fillRect (r.getX(), r.getY(), 3.0f, 3.0f); }
                     if (nb::GridPattern::flags (v) & nb::GridPattern::kBd) { g.setColour (C::family ("BOUNCE")); g.fillRect (r.getRight() - 3, r.getY(), 3.0f, 3.0f); }
                 }
-                else { g.setColour (col % 4 == 0 ? juce::Colour (0xff12251c) : juce::Colour (0xff0c1912)); g.fillRect (r); }
+                else { g.setColour (glass::veil (col % 4 == 0 ? 0.09f : 0.045f)); g.fillRect (r); }
             }
-        if (p.length < 64) { g.setColour (juce::Colour (0xaa000000)); g.fillRect (p.length * c, 0.0f, (64 - p.length) * c, (float) getHeight()); }
-        const int col = ctx.proc.workstation().gridCol.load();
-        if (col >= 0) { g.setColour (C::glow().withAlpha (0.6f)); g.drawRect (col * c, 0.0f, c, (float) getHeight(), 1.5f); }
-        if (lineActive) { g.setColour (juce::Colours::white.withAlpha (0.7f)); g.drawLine (lineA.x * c + c / 2, lineA.y * c + c / 2, lineB.x * c + c / 2, lineB.y * c + c / 2, 1.5f); }
+        if (p.length < 64) { g.setColour (glass::page().withAlpha (0.72f)); g.fillRect (p.length * c, 0.0f, (64 - p.length) * c, (float) getHeight()); }
     }
 
     juce::Point<int> at (juce::Point<float> p) const { return { juce::jlimit (0, 63, (int) (p.x / cell())), juce::jlimit (0, 63, (int) (p.y / cell())) }; }
@@ -95,15 +122,50 @@ private:
         repaint();
     }
     Ctx& ctx;
+    juce::Image face; int faceGlass = -1, seenLength = 0; float faceScale = 0.0f; decltype (nb::GridPattern::cells) seen {};
     bool lineActive = false;
     juce::Point<int> lineA, lineB;
     juce::Random rnd;
 };
 
-class GridRoom final : public juce::Component, public Part
+class GridRoom final : public juce::Component, public Part, public juce::FileDragAndDropTarget
 {
 public:
-    explicit GridRoom (Ctx& c) : ctx (c), canvas (c), tools ({ "PENCIL", "LINE", "AIR", "ERASE", "PICK" })
+    // sounds from outside: one to a row, from the one under the mouse down; a folder fills all of them
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragMove (const juce::StringArray&, int, int y) override { const int r = rowAt (y); if (r != canvas.dropRow) { canvas.dropRow = r; canvas.repaint(); } }
+    void fileDragExit (const juce::StringArray&) override { canvas.dropRow = -1; canvas.repaint(); }
+    void filesDropped (const juce::StringArray& files, int, int y) override
+    {
+        fileDragExit (files); if (openIfPreset (ctx, files)) return;
+        const juce::File f (files[0]); const int r = rowAt (y);
+        if (files.size() == 1 && f.isDirectory() ? ctx.proc.loadGridFolder (f) > 0 : ctx.proc.addGridSounds (NeoBeatProcessor::soundsIn (files), r) > 0) { ctx.gridRow = r; ctx.commit(); }
+        if (ctx.refreshAll) ctx.refreshAll();
+    }
+    // a row's name, right-clicked: a sound of its own, or its lane's again
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu() || e.x >= canvas.getX() || e.y < canvas.getY() || e.y >= canvas.getBottom()) return;
+        const int r = rowAt (e.y); ctx.gridRow = r; const auto& G = ctx.P().grid;
+        const bool own = ! G.useKit && ! G.files.empty() && ! G.files[(size_t) (r % (int) G.files.size())].empty();
+        juce::PopupMenu m; m.addSectionHeader ("Row " + juce::String (r + 1) + ": " + rowName (r));
+        m.addItem (1, "Load a sound for this row..."); m.addItem (2, "Back to the sound of lane " + juce::String (r % 16 + 1), own);
+        const juce::Component::SafePointer<GridRoom> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options(), [safe, r] (int id)
+        {
+            if (safe == nullptr || id <= 0) return;
+            auto& c = safe->ctx;
+            if (id == 2) { c.proc.rowBackToLane (r); c.commit(); if (c.refreshAll) c.refreshAll(); return; }
+            safe->chooser = std::make_unique<juce::FileChooser> ("A sound for row " + juce::String (r + 1) + " (several: one to a row, downwards)", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [safe, r] (const juce::FileChooser& fc)
+            {
+                if (safe == nullptr || safe->ctx.proc.addGridSounds (fc.getResults(), r) == 0) return;
+                safe->ctx.commit(); if (safe->ctx.refreshAll) safe->ctx.refreshAll();
+            });
+        });
+    }
+    int rowAt (int y) const { return juce::jlimit (0, 63, (int) ((float) (y - canvas.getY()) / (float) canvas.getHeight() * 64.0f)); }
+    explicit GridRoom (Ctx& c) : ctx (c), canvas (c)
     {
         for (int i = 0; i < 16; ++i)
         {
@@ -128,8 +190,6 @@ public:
         fsTag.setClickingTogglesState (true); bdTag.setClickingTogglesState (true);
         fsTag.onClick = bdTag.onClick = [this] { applyFlags(); };
         addAndMakeVisible (canvas);
-        addAndMakeVisible (tools);
-        tools.onSelect = [this] (int i) { canvas.tool = i; };
         canvas.onPick = [this] { syncSliders(); };
         const char* names[] = { "VOL", "PAN", "PITCH" };
         for (int i = 0; i < 3; ++i)
@@ -182,53 +242,53 @@ public:
     juce::String rowName (int row) const
     {
         auto& G = ctx.P().grid;
-        if (G.useKit || G.files.empty()) return ctx.proc.padName (row % 16);
-        return juce::File (G.files[(size_t) (row % (int) G.files.size())]).getFileNameWithoutExtension();
+        const auto file = G.useKit || G.files.empty() ? std::string() : G.files[(size_t) (row % (int) G.files.size())];
+        return file.empty() ? ctx.proc.padName (row % 16) : juce::File (file).getFileNameWithoutExtension() + (ctx.proc.files.count (file) == 0 ? " (not found)" : "");
     }
 
     void paint (juce::Graphics& g) override
     {
-        paintPearl (g, getLocalBounds().toFloat(), 18.0f);
+        glass::on (glass::On::Page);
         const auto cb = canvas.getBounds();
         const float c = cb.getHeight() / 64.0f;
-        g.setFont (font (std::min (9.5f, c)));
-        for (int row = 0; row < 64; row += (c < 8 ? 2 : 1))
+        // sixty-four names in a small space: the rows that play stand out, the rest are there to be looked up
+        g.setFont (font (8.8f));
+        const auto& pattern = ctx.P().grid.patterns[(size_t) ctx.P().grid.current];
+        for (int row = 0; row < 64; row += 1)
         {
-            g.setColour (row % 16 == 0 ? C::text() : C::dim());
+            bool plays = false; for (int x = 0; x < pattern.length && ! plays; ++x) plays = (pattern.cells[(size_t) (row * nb::GridPattern::kSize + x)] & nb::GridPattern::kOn) != 0;
+            g.setColour (glass::ink (plays ? 0 : 2));
             g.drawText (juce::String (row + 1) + " " + rowName (row), 8, (int) (cb.getY() + row * c), cb.getX() - 12, (int) c + 1, juce::Justification::centredRight, true);
         }
         auto panel = juce::Rectangle<int> (cb.getRight() + 12, cb.getY(), getWidth() - cb.getRight() - 22, cb.getHeight());
         paintWell (g, panel.toFloat(), 12.0f);
-        paintLabel (g, "TOOL", { panel.getX() + 8, panel.getY() + 6, 80, 12 }, juce::Justification::centredLeft, 7.5f);
-        paintLabel (g, "COLOUR", { panel.getX() + 8, panel.getY() + 214, 80, 12 }, juce::Justification::centredLeft, 7.5f);
-        for (int i = 0; i < 3; ++i) paintLabel (g, sliderNames[i], sliders[i]->getBounds().withY (sliders[i]->getBottom() + 2).withHeight (12), juce::Justification::centred, 6.5f);
-        const auto sw = juce::Rectangle<int> (panel.getX() + 8, panel.getY() + 384, panel.getWidth() - 16, 22);
+        const int px = panel.getX() + 10, py = panel.getY();
+        paintLabel (g, "Colour", { px, py + 172, 80, 16 }, juce::Justification::centredLeft, 8.0f, C::label());
+        for (int i = 0; i < 3; ++i) paintLabel (g, sliderNames[i], sliders[i]->getBounds().withY (sliders[i]->getBottom() + 1).withHeight (16), juce::Justification::centred, 6.5f, C::label());
+        const auto sw = juce::Rectangle<int> (px, py + 334, panel.getWidth() - 20, 18);
         g.setColour (juce::Colour ((juce::uint8) nb::GridPattern::red (canvas.colour), (juce::uint8) nb::GridPattern::green (canvas.colour), (juce::uint8) nb::GridPattern::blue (canvas.colour)));
-        g.fillRoundedRectangle (sw.toFloat(), 5.0f);
-        paintLabel (g, "TAG FOR WINDOWS", { panel.getX() + 8, panel.getY() + 414, panel.getWidth(), 12 }, juce::Justification::centredLeft, 6.5f);
+        g.fillRoundedRectangle (sw.toFloat(), 7.0f);
+        paintLabel (g, "For the windows", { px, py + 360, panel.getWidth(), 16 }, juce::Justification::centredLeft, 7.5f, C::label());
         auto& G = ctx.P().grid;
-        paintLabel (g, G.useKit || G.files.empty() ? "ROWS: THE KIT" : "ROWS: " + juce::File (G.folder).getFileName(), { 14, 50, 500, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        g.setColour (C::label()); g.setFont (font (12.0f)); g.drawText (gridSoundsText (G), 150, 38, 528, 18, juce::Justification::centredLeft, true);
     }
 
     void resized() override
     {
-        auto top = juce::Rectangle<int> (12, 10, getWidth() - 24, 32);
-        for (auto* b : patButtons) b->setBounds (top.removeFromLeft (30).reduced (1, 2));
+        auto top = juce::Rectangle<int> (12, 4, getWidth() - 24, 30);
+        for (auto* b : patButtons) b->setBounds (top.removeFromLeft (31).reduced (1, 2));
         top.removeFromLeft (8);
-        play.setBounds (top.removeFromLeft (64).reduced (1, 2));
-        folder.setBounds (top.removeFromLeft (74).reduced (1, 2));
-        useKit.setBounds (top.removeFromLeft (70).reduced (1, 2));
-        canvas.setBounds (150, 66, 576, 576);
-        const int px = canvas.getRight() + 12, pw = getWidth() - canvas.getRight() - 22;
-        tools.setBounds (px + 4, 66 + 20, pw - 8, 0);
-        for (int i = 0; i < 5; ++i) {}
-        tools.setVisible (false);
-        for (int i = 0; i < toolButtons.size(); ++i) toolButtons[i]->setBounds (px + 6, 66 + 22 + i * 36, pw - 12, 30);
-        for (int i = 0; i < 3; ++i) sliders[i]->setBounds (px + 6 + i * (pw - 12) / 3, 66 + 232, (pw - 12) / 3, 130);
-        fsTag.setBounds (px + 6, 66 + 430, (pw - 16) / 2, 28);
-        bdTag.setBounds (px + 10 + (pw - 16) / 2, 66 + 430, (pw - 16) / 2, 28);
-        fill.setBounds (px + 6, 66 + 474, pw - 12, 30);
-        clear.setBounds (px + 6, 66 + 510, pw - 12, 30);
+        play.setBounds (top.removeFromLeft (72).reduced (1, 2));
+        folder.setBounds (top.removeFromLeft (72).reduced (1, 2));
+        useKit.setBounds (top.removeFromLeft (72).reduced (1, 2));
+        canvas.setBounds (150, 60, 532, 532);
+        const int px = canvas.getRight() + 18, pw = getWidth() - canvas.getRight() - 28, py = canvas.getY();
+        for (int i = 0; i < toolButtons.size(); ++i) toolButtons[i]->setBounds (px, py + 10 + i * 31, pw, 27);
+        for (int i = 0; i < 3; ++i) sliders[i]->setBounds (px + i * pw / 3, py + 192, pw / 3, 122);
+        fsTag.setBounds (px, py + 380, pw / 2 - 2, 27);
+        bdTag.setBounds (px + pw / 2 + 2, py + 380, pw / 2 - 2, 27);
+        fill.setBounds (px, py + 452, pw, 28);
+        clear.setBounds (px, py + 486, pw, 28);
     }
 
     void refresh() override
@@ -257,12 +317,11 @@ public:
         repaint(); canvas.repaint();
     }
 
-    void tick() override { const int c = ctx.proc.workstation().gridCol.load(); if (c != lastCol) { lastCol = c; canvas.repaint(); } }
+    void tick() override { const int c = ctx.proc.workstation().gridCol.load(); if (c != lastCol) { canvas.movePlay (lastCol, c); lastCol = c; } }
 
 private:
     Ctx& ctx;
     GridCanvas canvas;
-    Segmented tools;
     juce::OwnedArray<Pill> patButtons, toolButtons;
     juce::OwnedArray<juce::Slider> sliders;
     juce::StringArray sliderNames;
@@ -272,9 +331,41 @@ private:
 };
 
 // ================================================================== key map
-class ZoneGrid final : public juce::Component
+// a sample zone of one key for each sound, from this key upwards; how many there were
+int addKeySounds (Ctx& ctx, const juce::Array<juce::File>& sounds, int key, int layer)
+{
+    auto& zs = ctx.P().keymap.zones; int made = 0;
+    for (const auto& f : sounds)
+    {
+        if (key > 127 || zs.size() >= 128) break;
+        if (ctx.proc.loadFile (f) == nullptr) continue;
+        nb::Zone z; z.name = f.getFileNameWithoutExtension().toStdString(); z.src = nb::ZoneSource::Sample; z.file = f.getFullPathName().toStdString();
+        z.loKey = z.hiKey = z.root = key++; z.keytrack = true; z.sampler = ctx.sampler; z.layer = juce::jlimit (0, std::max (0, (int) ctx.P().keymap.layers.size() - 1), layer);
+        zs.push_back (z); ++made;
+    }
+    return made;
+}
+
+class ZoneGrid final : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
+    // sounds from outside: one dropped on a sample's zone takes its place; otherwise each gets a key of its own, from the one
+    // under the mouse upwards
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragMove (const juce::StringArray&, int x, int) override { const int k = keyAtX (x); if (k != dropKey) { dropKey = k; repaint(); } }
+    void fileDragExit (const juce::StringArray&) override { dropKey = -1; repaint(); }
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        fileDragExit (files); if (openIfPreset (ctx, files)) return;
+        const auto sounds = NeoBeatProcessor::soundsIn (files); auto& zs = ctx.P().keymap.zones;
+        if (const int hit = zoneAt ({ (float) x, (float) y }); sounds.size() == 1 && hit >= 0 && zs[(size_t) hit].src == nb::ZoneSource::Sample)
+        {
+            if (ctx.proc.loadFile (sounds[0]) == nullptr) return;
+            zs[(size_t) hit].file = sounds[0].getFullPathName().toStdString(); zs[(size_t) hit].name = sounds[0].getFileNameWithoutExtension().toStdString();
+            ctx.changed(); ctx.commit(); ctx.select ({ Sel::Zone, hit }, 0); return;
+        }
+        if (addKeySounds (ctx, sounds, keyAtX (x), layer) > 0) { ctx.changed(); ctx.commit(); ctx.select ({ Sel::Zone, (int) zs.size() - 1 }, 0); }
+    }
     explicit ZoneGrid (Ctx& c) : ctx (c) {}
     static constexpr int kLo = 12, kKeys = 96;   // C-1 .. B6 (C3 = 60)
     int layer = 0;
@@ -296,15 +387,16 @@ public:
     juce::Colour layerColour (int l) const
     {
         auto& L = ctx.P().keymap.layers;
-        return l >= 0 && l < (int) L.size() ? juce::Colour (L[(size_t) l].colour) : juce::Colour (0xffc7d3ff);
+        return glass::tone (l >= 0 && l < (int) L.size() ? juce::Colour (L[(size_t) l].colour) : juce::Colour (0xffc7d3ff));
     }
 
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         auto grid = juce::Rectangle<float> (0, 0, (float) getWidth(), (float) gridH());
         paintWell (g, grid, 8.0f);
-        for (int k = 0; k <= kKeys; k += 12) { g.setColour (juce::Colour (0x401f2925)); g.drawVerticalLine ((int) (k * keyW()), 0, grid.getBottom()); }
-        for (int v : { 32, 64, 96 }) { g.setColour (juce::Colour (0x201f2925)); g.drawHorizontalLine ((int) (gridH() * (1 - v / 127.0f)), 0, grid.getRight()); }
+        for (int k = 0; k <= kKeys; k += 12) { g.setColour (glass::veil (0.16f)); g.drawVerticalLine ((int) (k * keyW()), 0, grid.getBottom()); }
+        for (int v : { 32, 64, 96 }) { g.setColour (glass::veil (0.08f)); g.drawHorizontalLine ((int) (gridH() * (1 - v / 127.0f)), 0, grid.getRight()); }
         auto& zs = ctx.P().keymap.zones;
         auto& L = ctx.P().keymap.layers;
         for (int i = 0; i < (int) zs.size(); ++i)
@@ -313,10 +405,10 @@ public:
             auto r = zoneRect (z).reduced (0.5f);
             const bool on = z.layer < 0 || z.layer >= (int) L.size() || L[(size_t) z.layer].on;
             const bool sel = ctx.sel.kind == Sel::Zone && ctx.sel.index == i;
-            g.setColour (layerColour (z.layer).withAlpha (on ? 0.85f : 0.25f)); g.fillRoundedRectangle (r, 3.0f);
-            g.setColour (sel ? C::teal() : juce::Colour (0x701f2925)); g.drawRoundedRectangle (r, 3.0f, sel ? 2.5f : 0.8f);
+            g.setColour (layerColour (z.layer).withAlpha (on ? 0.3f : 0.1f)); g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (sel ? glass::ink (0) : layerColour (z.layer).withAlpha (on ? 0.9f : 0.35f)); g.drawRoundedRectangle (r, 3.0f, sel ? 1.8f : 1.0f);
             if (z.fx.kind != nb::CellFx::None) { g.setColour (C::fxColour (z.fx)); g.fillRect (r.getX() + 2, r.getY() + 2, std::min (r.getWidth() - 4, 10.0f), 3.0f); }
-            g.setColour (C::text()); g.setFont (font (10.0f, true));
+            g.setColour (C::text()); g.setFont (font (11.0f, true));
             const juce::String label = z.name.empty() ? juce::String ("Zone ") + juce::String (i + 1) : juce::String (z.name);
             auto lr = r.getIntersection (getLocalBounds().toFloat()).reduced (3);
             if (lr.getWidth() > 30) g.drawFittedText (label, lr.toNearestInt(), juce::Justification::topLeft, 2, 0.8f);
@@ -324,19 +416,21 @@ public:
             if (z.keytrack && rx >= r.getX() && rx <= r.getRight()) { g.setColour (C::text()); g.fillEllipse (rx - 3, r.getBottom() - 8, 6, 6); }
         }
         if (drawing) { g.setColour (layerColour (layer)); g.drawRect (juce::Rectangle<float> (dragA, dragB), 1.5f); }
+        if (dropKey >= 0) { g.setColour (glass::ink (0).withAlpha (0.35f)); g.fillRect ((float) (dropKey - kLo) * keyW(), 0.0f, keyW(), (float) gridH()); }
         // the keyboard
         auto kb = juce::Rectangle<float> (0, (float) gridH() + 8, (float) getWidth(), 60);
         for (int k = 0; k < kKeys; ++k)
         {
             const int note = kLo + k, pc = note % 12;
             const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-            auto kr = juce::Rectangle<float> (k * keyW(), kb.getY(), keyW() - 0.5f, black ? 38.0f : 60.0f);
+            auto kr = juce::Rectangle<float> (k * keyW(), kb.getY(), keyW() - 0.5f, black ? 29.0f : 46.0f);
             juce::Colour cover = juce::Colours::transparentBlack;
             for (const auto& z : zs) if (note >= z.loKey && note <= z.hiKey) { cover = layerColour (z.layer); break; }
-            g.setColour (black ? juce::Colour (0xff1c2620) : juce::Colours::white); g.fillRect (kr);
-            if (! cover.isTransparent()) { g.setColour (cover); g.fillRect (kr.removeFromBottom (5)); }
-            if (note == lastNote) { g.setColour (C::glow().withAlpha (0.6f)); g.fillRect (juce::Rectangle<float> (k * keyW(), kb.getY(), keyW(), 60)); }
-            if (pc == 0) { g.setColour (C::dim()); g.setFont (font (9.0f)); g.drawText (noteName (note), (int) (k * keyW()) + 1, (int) kb.getY() + 44, 30, 12, juce::Justification::centredLeft); }
+            const bool day = glass::darkInk();
+            g.setColour (black ? (day ? glass::veil (0.72f) : glass::veil (0.10f)) : (day ? juce::Colours::white : glass::veil (0.42f))); g.fillRoundedRectangle (kr, 1.5f);
+            if (! cover.isTransparent()) { g.setColour (cover); g.fillRoundedRectangle (kr.removeFromBottom (4.0f), 1.0f); }
+            if (note == held) { g.setColour (C::glow().withAlpha (0.6f)); g.fillRoundedRectangle (juce::Rectangle<float> (k * keyW(), kb.getY(), keyW() - 0.5f, 46.0f), 1.5f); }
+            if (pc == 0) { g.setColour (glass::ink (1)); g.setFont (font (11.0f)); g.drawText (noteName (note), (int) (k * keyW()), (int) kb.getY() + 47, 34, 13, juce::Justification::centredLeft); }
         }
     }
 
@@ -345,9 +439,7 @@ public:
         auto& zs = ctx.P().keymap.zones;
         if (e.y > gridH())
         {
-            lastNote = kLo + juce::jlimit (0, kKeys - 1, (int) (e.x / keyW()));
-            ctx.proc.auditionNote (lastNote, 0.85f);
-            repaint();
+            press (keyAt (e));
             return;
         }
         const int hit = zoneAt (e.position);
@@ -366,6 +458,7 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (held >= 0) { if (keyAt (e) != held) press (keyAt (e)); return; }       // along the keys, one after the other
         if (drawing) { dragB = e.position; repaint(); return; }
         auto& zs = ctx.P().keymap.zones;
         if (drag < 0 || drag >= (int) zs.size()) return;
@@ -392,6 +485,7 @@ public:
     }
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (held >= 0) { press (-1); return; }
         auto& zs = ctx.P().keymap.zones;
         if (drawing)
         {
@@ -416,9 +510,22 @@ public:
     }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
 
-    int lastNote = -1;
+    ~ZoneGrid() override { press (-1); }
+
 private:
+    // the keyboard under the map: one key down at a time, and let go like any key (-1: none)
+    int keyAtX (int x) const { return kLo + juce::jlimit (0, kKeys - 1, (int) ((float) x / keyW())); }
+    int keyAt (const juce::MouseEvent& e) const { return keyAtX (e.x); }
+    void press (int note)
+    {
+        const int before = held; held = note;
+        if (note >= 0) ctx.proc.auditionNote (note, 0.85f);
+        if (before >= 0) ctx.proc.auditionNoteOff (before);
+        if (before != note) repaint();
+    }
+
     Ctx& ctx;
+    int held = -1, dropKey = -1;
     bool drawing = false;
     juce::Point<float> dragA, dragB;
     int drag = -1, mode = 0;
@@ -433,7 +540,7 @@ public:
         addAndMakeVisible (tools);
         tools.onSelect = [this] (int i) { grid.drawMode = i == 1; };
         addAndMakeVisible (layouts);
-        layouts.setTextWhenNothingSelected ("LAYOUTS...");
+        layouts.setTextWhenNothingSelected ("Layouts...");
         int id = 1;
         for (const auto& n : nb::keyMapNames()) layouts.addItem (n, id++);
         layouts.onChange = [this]
@@ -451,9 +558,7 @@ public:
         };
         save.onClick = [this]
         {
-            auto* w = new juce::AlertWindow ("Save the key map", "A name (kept with its samples):", juce::MessageBoxIconType::NoIcon);
-            w->addTextEditor ("name", "My key map"); w->addButton ("SAVE", 1); w->addButton ("CANCEL", 0);
-            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r) { if (r == 1) ctx.proc.saveUserPreset ("KeyMap", w->getTextEditorContents ("name")); }), true);
+            askName (*this, "Save the key map", "A name (kept with its samples):", "My key map", [this] (const juce::String& name) { ctx.proc.saveUserPreset ("KeyMap", name); });
         };
         load.onClick = [this]
         {
@@ -469,23 +574,23 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        paintPearl (g, getLocalBounds().toFloat(), 18.0f);
-        paintLabel (g, "LAYERS", { 14, 54, 60, 14 }, juce::Justification::centredLeft, 7.5f);
-        paintLabel (g, "VELOCITY ^  KEYS >  |  BOXES ARE ZONES | COLOUR IS THE LAYER | DOT IS THE ROOT | DRAG A ZONE'S EDGES TO RESIZE", { 14, 84, 790, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "CLICK THE KEYS TO PLAY | EVERY NOTE (MIDI, SEQUENCER, PADS) LANDS HERE", { 14, getHeight() - 20, 790, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        glass::on (glass::On::Page);
+        paintLabel (g, "Layers", { 14, 44, 60, 24 }, juce::Justification::centredLeft, 8.0f, C::label());
+        g.setColour (C::label()); g.setFont (font (12.0f));
+        g.drawText ("Each box answers the keys under it, soft at its foot, hard at its top. The dot is the key that plays it as it is. Drag its edges to resize it.", 14, 72, getWidth() - 28, 18, juce::Justification::centredLeft, true);
     }
 
     void resized() override
     {
-        auto top = juce::Rectangle<int> (12, 10, getWidth() - 24, 34);
-        tools.setBounds (top.removeFromLeft (220));
+        auto top = juce::Rectangle<int> (12, 4, getWidth() - 24, 34);
+        tools.setBounds (top.removeFromLeft (200).reduced (0, 3));
         layouts.setBounds (top.removeFromLeft (280).reduced (8, 3));
         addLayer.setBounds (top.removeFromLeft (100).reduced (2, 3));
         save.setBounds (top.removeFromLeft (70).reduced (2, 3));
         load.setBounds (top.removeFromLeft (70).reduced (2, 3));
         int x = 74;
-        for (auto* b : layerButtons) { const int w = (int) textW (caps (8.0f), b->getButtonText()) + 30; b->setBounds (x, 50, w, 24); x += w + 6; }
-        grid.setBounds (14, 100, getWidth() - 28, getHeight() - 126);
+        for (auto* b : layerButtons) { const int w = (int) textW (glass::sans (12.0f), b->getButtonText()) + 26; b->setBounds (x, 44, w, 24); x += w + 6; }
+        grid.setBounds (14, 94, getWidth() - 28, getHeight() - 100);
     }
 
     void refresh() override
@@ -505,7 +610,7 @@ public:
             };
             addAndMakeVisible (b);
         }
-        for (int i = 0; i < layerButtons.size(); ++i) layerButtons[i]->setButtonText ((i == grid.layer ? "> " : "") + juce::String (L[(size_t) i].name) + (L[(size_t) i].on ? "" : " (off)"));
+        for (int i = 0; i < layerButtons.size(); ++i) layerButtons[i]->setButtonText ((i == grid.layer ? juce::String::charToString ((juce::juce_wchar) 0x2022) + " " : juce::String()) + juce::String (L[(size_t) i].name) + (L[(size_t) i].on ? "" : " (off)"));
         resized(); repaint(); grid.repaint();
     }
 

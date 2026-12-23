@@ -19,36 +19,35 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintWell (g, getLocalBounds().toFloat(), 12.0f);
         famRects.clear(); fxRects.clear();
         const auto cur = fxFamily (fxFromIndex (ctx.brush));
-        paintLabel (g, "BRUSH", { 10, 8, 56, 14 }, juce::Justification::centredLeft, 8.0f);
-        int x = 66;
+        paintLabel (g, "Send to", { 12, 8, 56, 18 }, juce::Justification::centredLeft, 8.0f, C::label());
+        int x = 66; const auto f0 = glass::sans (12.0f);
         for (const auto& f : families())
         {
-            const int w = (int) textW (caps (8.0f), f) + 30;
+            const int w = (int) textW (f0, glass::say (f)) + 28;
             juce::Rectangle<int> r (x, 6, w, 22);
             famRects.add (r);
             const bool on = f == cur;
-            paintTile (g, r.toFloat(), on ? C::family (f) : juce::Colour (0xffeef2f0), {}, on);
-            g.setColour (C::family (f)); g.fillEllipse ((float) r.getX() + 7, (float) r.getCentreY() - 4, 8, 8);
-            g.setColour (juce::Colour (0x701f2925)); g.drawEllipse ((float) r.getX() + 7, (float) r.getCentreY() - 4, 8, 8, 0.8f);
-            paintLabel (g, f, r.withTrimmedLeft (19), juce::Justification::centredLeft, 7.0f);
-            x += w + 4;
+            if (on) { g.setColour (glass::veil (0.13f)); g.fillRoundedRectangle (r.toFloat(), 11.0f); }
+            g.setColour (glass::tone (C::family (f))); g.fillEllipse ((float) r.getX() + 8, (float) r.getCentreY() - 3.5f, 7, 7);
+            g.setColour (glass::ink (on ? 0 : 1)); g.setFont (f0); g.drawText (glass::say (f), r.withTrimmedLeft (20), juce::Justification::centredLeft, false);
+            x += w + 2;
         }
-        paintLabel (g, cur, { 10, 36, 56, 14 }, juce::Justification::centredLeft, 7.0f, C::dim());
         x = 66;
         for (int i : members (cur))
         {
             const auto name = fxShort (fxFromIndex (i));
-            const int w = (int) textW (caps (8.0f), name) + 20;
+            const int w = (int) textW (f0, glass::say (name)) + 20;
             juce::Rectangle<int> r (x, 34, w, 22);
             fxRects.push_back ({ r, i });
             const bool on = i == ctx.brush;
-            paintTile (g, r.toFloat(), on ? C::fxColour (fxFromIndex (i)) : juce::Colour (0xffeef2f0), name, on);
+            paintTile (g, r.toFloat(), on ? C::fxColour (fxFromIndex (i)) : glass::veil (0.08f), name, on);
             x += w + 4;
         }
-        g.setColour (C::dim()); g.setFont (font (11.0f));
+        g.setColour (C::label()); g.setFont (font (12.0f));
         g.drawText (hint, juce::Rectangle<int> (x + 8, 34, getWidth() - x - 14, 22), juce::Justification::centredLeft, true);
     }
     void mouseDown (const juce::MouseEvent& e) override
@@ -89,9 +88,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         auto r = getLocalBounds().toFloat();
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff11251c), r.getCentreX(), 0, juce::Colour (0xff040a07), r.getCentreX(), r.getBottom(), false));
-        g.fillRoundedRectangle (r, 14.0f);
+        paintWell (g, r, 12.0f);
         auto& P = S();
         const float rh = rowH(), sw = stepW();
         const int stepsPerBar = juce::roundToInt (4.0 / nb::gridBeats (P.grid));
@@ -126,8 +125,8 @@ public:
             const auto& m = P.marks[(size_t) i];
             auto mr = markRect (m);
             const bool sel = ctx.sel.kind == Sel::Mark && ctx.sel.index == i;
-            const juce::Colour col = m.type == nb::MarkType::Warble ? juce::Colour (0xffffd1f3) : m.type == nb::MarkType::Spray ? juce::Colour (0xffc7d3ff)
-                                   : m.type == nb::MarkType::Tick ? juce::Colour (0xfffff1b3) : C::lcdText();
+            const juce::Colour col = m.type == nb::MarkType::Warble ? glass::tone (juce::Colour (0xffffd1f3)) : m.type == nb::MarkType::Spray ? glass::tone (juce::Colour (0xffc7d3ff))
+                                   : m.type == nb::MarkType::Tick ? glass::tone (juce::Colour (0xfffff1b3)) : C::lcdText();
             g.setColour (col.withAlpha (0.25f + 0.6f * m.level));
             switch (m.type)
             {
@@ -159,7 +158,7 @@ public:
                     break;
                 }
             }
-            if (sel) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (mr.expanded (2, 2), 3.0f, 1.2f); }
+            if (sel) { g.setColour (glass::ink (0)); g.drawRoundedRectangle (mr.expanded (2, 2), 3.0f, 1.2f); }
         }
         const double beat = ctx.proc.workstation().seqBeat.load();
         if (beat >= 0.0) { g.setColour (C::glow().withAlpha (0.7f)); g.drawVerticalLine ((int) (kLabel + beat / gb * sw), 2.0f, r.getBottom() - 2); }
@@ -248,27 +247,28 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         const int len = length();
         const float sw = stepW(), lh = laneH();
         for (int s = 0; s < len; s += 4)
         {
-            if ((s / 4) % 2 == 0) { g.setColour (juce::Colour (0x10304840)); g.fillRect ((float) kLabel + s * sw, 16.0f, sw * 4, (float) getHeight() - 16); }
-            paintLabel (g, juce::String ((first() + s) / 16 + 1) + "." + juce::String (((first() + s) / 4) % 4 + 1), juce::Rectangle<int> (kLabel + (int) (s * sw) + 2, 0, 40, 14), juce::Justification::centredLeft, 7.0f, C::dim());
+            if ((s / 4) % 2 == 0) { g.setColour (glass::veil (0.03f)); g.fillRect ((float) kLabel + s * sw, 16.0f, sw * 4, (float) getHeight() - 16); }
+            paintLabel (g, juce::String ((first() + s) / 16 + 1) + "." + juce::String (((first() + s) / 4) % 4 + 1), juce::Rectangle<int> (kLabel + (int) (s * sw) + 2, 0, 40, 14), juce::Justification::centredLeft, 7.0f, C::label());
         }
         auto& cells = ctx.P().matrix.oneShot.cells;
         const int play = ctx.proc.playScene.load() == ctx.scene() ? ctx.proc.playStep.load() - first() : -1;
         for (int t = 0; t < 16; ++t)
         {
             const float y = 16 + t * lh;
-            g.setColour (C::text()); g.setFont (font (11.0f, t == ctx.pad));
-            g.drawText (juce::String (t + 1).paddedLeft ('0', 2) + " " + ctx.proc.padName (t), juce::Rectangle<int> (4, (int) y, kLabel - 8, (int) lh), juce::Justification::centredLeft, true);
+            g.setColour (glass::ink (t == ctx.pad ? 0 : 1)); g.setFont (font (12.5f, t == ctx.pad));
+            g.drawText (ctx.proc.padName (t), juce::Rectangle<int> (4, (int) y, kLabel - 8, (int) lh), juce::Justification::centredLeft, true);
             for (int s = 0; s < len; ++s)
             {
                 const auto st = ctx.proc.pattern.get (t, first() + s);
                 const float cx = kLabel + (s + 0.5f) * sw, cy = y + lh * 0.82f;
-                if (st.vel == 0) { g.setColour (juce::Colour (0x30586560)); g.fillEllipse (cx - 1.5f, cy - 1.5f, 3, 3); continue; }
+                if (st.vel == 0) { g.setColour (glass::veil (0.2f)); g.fillEllipse (cx - 1.0f, cy - 1.0f, 2, 2); continue; }
                 const float sz = std::min (sw, lh) * (st.vel > 110 ? 0.42f : 0.32f);
-                g.setColour (st.vel > 110 ? C::teal() : juce::Colour (0xff6d7a74)); g.fillEllipse (cx - sz * 0.5f, cy - sz * 0.5f, sz, sz);
+                g.setColour (st.vel > 110 ? glass::ink (0) : glass::ink (1).withMultipliedAlpha (0.75f)); g.fillEllipse (cx - sz * 0.5f, cy - sz * 0.5f, sz, sz);
             }
         }
         for (int i = 0; i < (int) cells.size(); ++i)
@@ -282,7 +282,7 @@ public:
             for (const auto& rt : ctx.P().mod.routes) if (juce::String (rt.dest) == "cell/" + juce::String (i) + "/main") ring = C::mod (rt.src);
             paintTile (g, r, C::fxColour (c.fx).withAlpha (hasHit ? 1.0f : 0.45f), fxShort (c.fx), sel, ring);
             // the height (main control) as a meter at the tile's left
-            g.setColour (C::text().withAlpha (0.55f));
+            g.setColour (juce::Colour (0xff101614).withAlpha (0.6f));
             g.fillRoundedRectangle (r.getX() + 2, r.getBottom() - 2 - (r.getHeight() - 4) * c.height, 3.0f, (r.getHeight() - 4) * c.height, 1.5f);
         }
         if (play >= 0 && play < len) { g.setColour (C::teal().withAlpha (0.5f)); g.drawRect (kLabel + play * sw, 16.0f, sw, (float) getHeight() - 16, 1.5f); }
@@ -300,8 +300,10 @@ public:
                 const int lane = cs[(size_t) hit].pad, step = cs[(size_t) hit].step;
                 juce::PopupMenu m; addSendMenu (m, 100, fxIndex (cs[(size_t) hit].fx));
                 m.addItem (40, "Copy"); m.addItem (41, "Paste", ctx.clipHas); m.addItem (31, "Clear (back to Init)");
-                m.showMenuAsync (juce::PopupMenu::Options(), [this, lane, step] (int r)
+                const juce::Component::SafePointer<OneShotLanes> safe (this);
+                m.showMenuAsync (juce::PopupMenu::Options(), [this, safe, lane, step] (int r)
                 {
+                    if (safe == nullptr || r <= 0) return;   // dismissed (also what an editor closing with the menu open sends)
                     if (r >= 100) sendNode (ctx, lane, step, r - 101);
                     if (r == 40) copyNode (ctx, lane, step);
                     if (r == 41) pasteNode (ctx, lane, step);
@@ -323,7 +325,8 @@ public:
         if (e.mods.isPopupMenu())
         {   // an empty node: where to send it
             juce::PopupMenu m; addSendMenu (m, 100, -1); m.addItem (41, "Paste", ctx.clipHas);
-            m.showMenuAsync (juce::PopupMenu::Options(), [this, t, s] (int r) { if (r >= 100) sendNode (ctx, t, s, r - 101); if (r == 41) pasteNode (ctx, t, s); repaint(); });
+            const juce::Component::SafePointer<OneShotLanes> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, safe, t, s] (int r) { if (safe == nullptr || r <= 0) return; if (r >= 100) sendNode (ctx, t, s, r - 101); if (r == 41) pasteNode (ctx, t, s); repaint(); });
             return;
         }
         if (cs.size() >= 2048) return;
@@ -380,11 +383,10 @@ public:
 
     void updateImage (const nb::RenderedPtr& src)
     {
-        if (src.get() == shownSrc && image.isValid() && image.getWidth() == getWidth()) return;
-        shownSrc = src.get();
-        image = juce::Image (juce::Image::RGB, std::max (8, getWidth()), std::max (8, getHeight()), true);
-        juce::Graphics g (image);
-        g.fillAll (juce::Colour (0xff07120d));
+        if (src == shownSrc && image.isValid() && image.getWidth() == getWidth() && glassSeen == glass::version()) return;
+        shownSrc = src; glassSeen = glass::version();
+        image = juce::Image (juce::Image::ARGB, std::max (8, getWidth()), std::max (8, getHeight()), true);
+        const auto deep = glass::tint (nb::kLayerMatrix), bright = glass::ink (0);         // loud parts in the lettering's own colour, quiet ones in the layer's
         if (! src || src->size() < 256) return;
         const int W = image.getWidth(), H = image.getHeight();
         constexpr int N = 2048;
@@ -403,24 +405,22 @@ public:
                 const int bin = juce::jlimit (1, N / 2 - 1, (int) (f / src->sampleRate * N));
                 const float db = 20.0f * std::log10 (buf[(size_t) bin] + 1.0e-6f);
                 const float v = juce::jlimit (0.0f, 1.0f, (db + 50.0f) / 60.0f);
-                image.setPixelAt (x, y, juce::Colour::fromFloatRGBA (0.25f * v + 0.05f * v * v, 0.95f * v, 0.65f * v, 1.0f));
+                image.setPixelAt (x, y, deep.interpolatedWith (bright, v * v).withAlpha (0.9f * v));
             }
         }
     }
 
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         auto d = ctx.proc.renderer().display();
         updateImage (d ? d->sampleIn : nullptr);
         auto r = getLocalBounds().toFloat();
-        g.saveState();
-        juce::Path clip; clip.addRoundedRectangle (r, 14.0f); g.reduceClipRegion (clip);
-        g.drawImageAt (image, 0, 0);
-        g.restoreState();
-        for (int c = 0; c <= 32; ++c) { g.setColour (juce::Colours::white.withAlpha (c % 4 == 0 ? 0.25f : 0.08f)); g.drawVerticalLine ((int) xOf (c), 4.0f, r.getBottom() - 4); }
+        paintWell (g, r, 12.0f); g.setOpacity (1.0f); g.drawImageAt (image, 0, 0);
+        for (int c = 0; c <= 32; ++c) { g.setColour (glass::veil (c % 4 == 0 ? 0.22f : 0.08f)); g.drawVerticalLine ((int) xOf (c), 4.0f, r.getBottom() - 4); }
         for (float f : { 100.0f, 300.0f, 1000.0f, 3000.0f, 10000.0f })
         {
-            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawHorizontalLine ((int) yOf (f), 4.0f, r.getRight() - 4);
+            g.setColour (glass::veil (0.12f)); g.drawHorizontalLine ((int) yOf (f), 4.0f, r.getRight() - 4);
             g.setColour (C::lcdDim()); g.setFont (font (10.0f)); g.drawText (f >= 1000 ? juce::String (f / 1000, 0) + "k" : juce::String (f, 0), 8, (int) yOf (f) - 13, 40, 12, juce::Justification::centredLeft);
         }
         auto& ops = ctx.P().matrix.sample.ops;
@@ -428,14 +428,14 @@ public:
         {
             auto o = opRect (ops[(size_t) i]);
             const bool sel = ctx.sel.kind == Sel::SampleOp && ctx.sel.index == i;
-            const auto col = C::fxColour (ops[(size_t) i].fx);
+            const auto col = glass::tone (C::fxColour (ops[(size_t) i].fx));
             g.setColour (col.withAlpha (0.22f)); g.fillRoundedRectangle (o, 6.0f);
-            g.setColour (sel ? juce::Colours::white : col); g.drawRoundedRectangle (o, 6.0f, sel ? 2.4f : 1.6f);
+            g.setColour (sel ? glass::ink (0) : col); g.drawRoundedRectangle (o, 6.0f, sel ? 2.0f : 1.4f);
             auto tag = o.reduced (4).removeFromTop (16).withWidth (std::min (o.getWidth() - 8, 140.0f));
-            g.setColour (juce::Colour (0xcc0a1611)); g.fillRoundedRectangle (tag, 5.0f);
-            g.setColour (col); g.setFont (caps (7.5f)); g.drawText (fxShort (ops[(size_t) i].fx), tag.reduced (4, 0).toNearestInt(), juce::Justification::centredLeft, true);
+            g.setColour (glass::page().withAlpha (0.8f)); g.fillRoundedRectangle (tag, 6.0f);
+            g.setColour (col); g.setFont (glass::sans (11.5f)); g.drawText (glass::say (fxShort (ops[(size_t) i].fx)), tag.reduced (4, 0).toNearestInt(), juce::Justification::centredLeft, true);
         }
-        if (drawing) { g.setColour (C::fxColour (fxFromIndex (ctx.brush))); g.drawRoundedRectangle (juce::Rectangle<float> (dragA, dragB), 6.0f, 1.5f); }
+        if (drawing) { g.setColour (glass::tone (C::fxColour (fxFromIndex (ctx.brush)))); g.drawRoundedRectangle (juce::Rectangle<float> (dragA, dragB), 6.0f, 1.5f); }
         if (! d || ! d->sampleIn) { g.setColour (C::lcdDim()); g.setFont (font (14.0f)); g.drawText ("Rendering the sample...", getLocalBounds(), juce::Justification::centred); }
     }
 
@@ -502,7 +502,8 @@ public:
 private:
     Ctx& ctx;
     juce::Image image;
-    const void* shownSrc = nullptr;
+    int glassSeen = 0;
+    std::shared_ptr<const void> shownSrc;       // held, not only its address: a later render could be put in the same place
     bool drawing = false;
     juce::Point<float> dragA, dragB;
     int drag = -1, mode = 0;
@@ -572,37 +573,34 @@ public:
     }
     void saveUser()
     {
-        auto* w = new juce::AlertWindow ("Save this " + section(), "A name (kept in your NeoBeat presets, with its samples):", juce::MessageBoxIconType::NoIcon);
         auto& M = ctx.P().matrix;
-        w->addTextEditor ("name", juce::String (M.view == 0 ? M.seq.name : M.view == 1 ? M.oneShot.name : M.sample.name) + " (mine)");
-        w->addButton ("SAVE", 1); w->addButton ("CANCEL", 0);
-        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r)
+        askName (*this, "Save this " + section(), "A name (kept in your NeoBeat presets, with its samples):",
+                 juce::String (M.view == 0 ? M.seq.name : M.view == 1 ? M.oneShot.name : M.sample.name) + " (mine)", [this] (const juce::String& name)
         {
-            if (r != 1) return;
-            const auto name = w->getTextEditorContents ("name");
             auto& M2 = ctx.P().matrix;
             (M2.view == 0 ? M2.seq.name : M2.view == 1 ? M2.oneShot.name : M2.sample.name) = name.toStdString();
             ctx.proc.saveUserPreset (section(), name);
             ctx.changed();
-        }), true);
+        });
     }
 
     void paint (juce::Graphics& g) override
     {
-        paintPearl (g, getLocalBounds().toFloat(), 18.0f);
-        if (ctx.P().matrix.view == 0) paintLabel (g, "BRUSH", { 14, 58, 90, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
+        glass::on (glass::On::Page);
+        if (ctx.P().matrix.view == 0) paintLabel (g, "Draw with", { 14, 46, 90, 18 }, juce::Justification::centredLeft, 8.0f, C::label());
         if (ctx.P().matrix.view == 2)
         {
             auto& S = ctx.P().matrix.sample;
-            paintLabel (g, "TIME | 32 SLICES  >  |  BAND (HEIGHT = MAIN CONTROL)  ^  |  PLAYS ON LANE " + juce::String (S.pad + 1) + (S.file.empty() ? " | ITS OWN HIT" : " | " + juce::File (S.file).getFileName()),
-                        { 14, 54, 700, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+            g.setColour (C::label()); g.setFont (font (12.0f));
+            g.drawText ("32 slices of time, left to right, and the pitch bands, low to high. A box's height is its effect's main control. Plays on lane " + juce::String (S.pad + 1) + (S.file.empty() ? ", its own hit" : ", " + juce::File (S.file).getFileName()),
+                        14, 42, getWidth() - 28, 18, juce::Justification::centredLeft, true);
         }
     }
 
     void resized() override
     {
-        auto top = juce::Rectangle<int> (12, 10, getWidth() - 24, 36);
-        views.setBounds (top.removeFromLeft (300));
+        auto top = juce::Rectangle<int> (12, 4, getWidth() - 24, 34);
+        views.setBounds (top.removeFromLeft (240).reduced (0, 3));
         presets.setBounds (top.removeFromLeft (230).reduced (6, 3));
         prev.setBounds (top.removeFromLeft (32).reduced (1, 3)); next.setBounds (top.removeFromLeft (32).reduced (1, 3));
         save.setBounds (top.removeFromLeft (58).reduced (2, 3)); init.setBounds (top.removeFromLeft (52).reduced (2, 3));
@@ -610,13 +608,13 @@ public:
         const int v = ctx.P().matrix.view;
         if (v == 0)
         {
-            for (int i = 0; i < markTools.size(); ++i) markTools[i]->setBounds (12, 74 + i * 38, 92, 32);
-            seq.setBounds (112, 56, getWidth() - 124, getHeight() - 68);
+            for (int i = 0; i < markTools.size(); ++i) markTools[i]->setBounds (12, 68 + i * 34, 92, 28);
+            seq.setBounds (112, 46, getWidth() - 124, getHeight() - 54);
         }
-        lanes.setBounds (8, 54, getWidth() - 16, getHeight() - 54 - 74);
+        lanes.setBounds (8, 44, getWidth() - 16, getHeight() - 44 - 72);
         brush.setBounds (8, getHeight() - 70, getWidth() - 16, 62);
-        sample.setBounds (12, 70, getWidth() - 24, getHeight() - 70 - 120);
-        play.setBounds (getWidth() - 140, getHeight() - 112, 124, 32);
+        sample.setBounds (12, 64, getWidth() - 24, getHeight() - 64 - 110);
+        play.setBounds (getWidth() - 140, getHeight() - 104, 124, 28);
     }
 
     void refresh() override
@@ -628,9 +626,7 @@ public:
         for (int i = 0; i < (int) names.size() && i < 33; ++i) presets.addItem ((i == 0 ? juce::String ("INIT") : juce::String (i).paddedLeft ('0', 2) + "  " + names[(size_t) i]), i + 1);
         const auto user = ctx.proc.userPresets (section());
         if (! user.isEmpty()) { presets.addSeparator(); for (int i = 0; i < user.size(); ++i) presets.addItem ("MINE | " + user[i], 1001 + i); }
-        const int idx = M.view == 0 ? M.seqIndex : M.view == 1 ? M.oneShotIndex : M.sampleIndex;
         presets.setText (juce::String (M.view == 0 ? M.seq.name : M.view == 1 ? M.oneShot.name : M.sample.name), juce::dontSendNotification);
-        juce::ignoreUnused (idx);
         const bool on = M.view == 0 ? M.seqOn : M.view == 1 ? M.oneShotOn : M.sampleOn;
         onOff.setToggleState (on, juce::dontSendNotification);
         onOff.setButtonText (on ? "ON" : "OFF");
@@ -639,7 +635,7 @@ public:
         lanes.setVisible (M.view == 1);
         sample.setVisible (M.view == 2);
         play.setVisible (M.view == 2);
-        play.setButtonText ("PLAY LANE " + juce::String (M.sample.pad + 1));
+        play.setButtonText ("Play lane " + juce::String (M.sample.pad + 1));
         brush.setVisible (M.view != 0);
         brush.hint = M.view == 1 ? "click a node to send it here" : "drag on the spectrogram to draw a box";
         resized();
@@ -654,7 +650,7 @@ public:
         if (v == 2)
         {
             auto d = ctx.proc.renderer().display();
-            const void* now = d ? (const void*) d->sampleIn.get() : nullptr;
+            const auto now = d ? std::shared_ptr<const void> (d->sampleIn) : std::shared_ptr<const void>();
             if (now != lastSample) { lastSample = now; sample.repaint(); }
         }
     }
@@ -670,7 +666,7 @@ private:
     SampleCanvas sample;
     Brush brush;
     int lastStep = -2;
-    const void* lastSample = nullptr;
+    std::shared_ptr<const void> lastSample;
 };
 
 std::unique_ptr<juce::Component> makeMatrixRoom (Ctx& c) { return std::make_unique<MatrixRoom> (c); }

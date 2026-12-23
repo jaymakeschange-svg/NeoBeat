@@ -21,6 +21,7 @@
 #pragma once
 
 #include "../neobeat/dsp/Butterworth.h"
+#include "../neobeat/shared/PlainText.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,7 +64,7 @@ inline std::string parseFrictionMaterial (const std::string& text, FrictionMater
         ++lineNo;
         const auto hash = line.find ('#');
         if (hash != std::string::npos) line = line.substr (0, hash);
-        std::istringstream ls (line);
+        nsr::PlainIn ls (line);
         std::string key;
         if (! (ls >> key)) continue;
         if (key == "body.f") { readList (ls, m.bf); continue; }
@@ -84,7 +85,7 @@ inline std::string parseFrictionMaterial (const std::string& text, FrictionMater
         std::getline (ls, value);
         const auto a0 = value.find_first_not_of (' ');
         value = a0 == std::string::npos ? "" : value.substr (a0);
-        const float v = (float) std::atof (value.c_str());
+        const float v = (float) nsr::plainNumber (value.c_str());
         if (key == "name") m.name = value;
         else if (key == "pull_length") m.pull_length = v; else if (key == "release_s") m.release_s = v;
         else if (key == "tab_norm") m.tab_norm = v; else if (key == "v_median") m.v_median = v; else if (key == "out_gain") m.out_gain = v;
@@ -225,7 +226,6 @@ public:
     void stop() noexcept { active = false; }
 
     // seconds from the note-on to the release (the snap), or a negative value if it never lets go
-    float snapTime() const noexcept { return releaseOs >= 0 ? (float) releaseOs / fsOs : -1.0f; }
 
     void start (const FrictionMaterial& mat, const StretchPlay& play, const StretchPrep* prep = nullptr)
     {
@@ -458,7 +458,7 @@ private:
         // strip: pitch and activity follow the pull
         for (int i = 0; i < Ms; ++i)
         {
-            float a;
+            float a = 0.0f;
             if (! released || releaseActivity[i] < 0)
             {
                 const float up = std::min (1.0f, std::max (0.0f, (d - (sOn[i] - 0.05f)) / 0.05f));

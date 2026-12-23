@@ -19,9 +19,14 @@
 // The learner's own variation laws (tools/variations_v2.py) and the strike
 // law (gesture.py: faster impacts shorten the contact, which brings out the
 // higher modes) are applied to the parameters at note-on.
+//
+// A hop is worked out in one go, four modes at a time (one sample of every mode after the other cost seven times as much:
+// a kit of these took a third of a core).
 #pragma once
 
 #include "../neobeat/dsp/Butterworth.h"
+#include "../neobeat/dsp/FastMath.h"
+#include "../neobeat/shared/PlainText.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -65,7 +70,7 @@ inline std::string parseEngine2Material (const std::string& text, Engine2Materia
         ++lineNo;
         const auto hash = line.find ('#');
         if (hash != std::string::npos) line = line.substr (0, hash);
-        std::istringstream ls (line);
+        nsr::PlainIn ls (line);
         std::string key;
         if (! (ls >> key)) continue;
         auto err = [&] (const std::string& s) { return "line " + std::to_string (lineNo) + ": " + s; };
@@ -88,7 +93,7 @@ inline std::string parseEngine2Material (const std::string& text, Engine2Materia
         std::getline (ls, value);
         const auto a0 = value.find_first_not_of (' ');
         value = a0 == std::string::npos ? "" : value.substr (a0);
-        const float v = (float) std::atof (value.c_str());
+        const float v = (float) nsr::plainNumber (value.c_str());
         if (key == "name") m.name = value;
         else if (key == "samples") m.samples = (int) v;
         else if (key == "b1") m.b1 = v; else if (key == "b3") m.b3 = v; else if (key == "C") m.C = v;
@@ -231,24 +236,24 @@ class MaterialBody
 {
 public:
     static constexpr int kHop = 64;
-    static constexpr int kMax = 160;
+    static constexpr int kMax = 160, kRoom = 256;
     static constexpr int kBands = Engine2Material::kBands;
 
     void prepare (float sampleRate, std::shared_ptr<const MaterialNoise> sharedNoise)
     {
         fs = sampleRate;
         noise = std::move (sharedNoise);
+        for (auto* v : { &m.f, &m.a, &m.rho, &m.delta, &m.beta, &m.eps, &m.glide, &m.tau_g }) v->reserve (kRoom);       // room for any body, so that start() never asks for memory
+        m.name.reserve (64);
         active = false;
     }
 
     bool isActive() const noexcept { return active; }
     void stop() noexcept { active = false; }
-    // pitch bend while ringing (semitones), e.g. a gesture lane
-    void setBend (float semis) noexcept { bendRatio = std::exp2 (semis / 12.0f); }
 
     void start (const Engine2Material& learned, const BodyPlay& play)
     {
-        m = learned;                                     // the copy the laws act on (no allocation once warmed up)
+        m = learned;                                     // the copy the laws act on (prepare has made room for it)
         applyVariation (m, play.variation);
         applyStrike (m, play.speed, play.pitch);
         if (play.decay != 1.0f) { const float d = 1.0f / std::max (play.decay, 0.05f); m.b1 *= d; m.b3 *= d; }
@@ -263,10 +268,20 @@ public:
             cxGain[i] = m.cx_amt * sigmoid ((m.cx_f - f0) / (0.25f * m.cx_f));
             gain[i] = m.C * std::pow (f0 / 1000.0f, m.gamma) * std::exp (m.eps[(size_t) i]);
             low[i] = sigmoid ((m.lb_f - f0) / (0.2f * m.lb_f));
-            logf0[i] = std::log (f0);
+            tuned[i] = f0;
             decayAcc[i] = 0.0f; casc[i] = 0.0f;
             // the two oscillators of the doublet start in cosine phase (strike_phases)
             z1r[i] = 0.0f; z1i[i] = 1.0f; z2r[i] = 0.0f; z2i[i] = 1.0f;
+            aMode[i] = m.a[(size_t) i]; glide[i] = m.glide[(size_t) i]; glideRate[i] = 1.0f / m.tau_g[(size_t) i];
+            betaK[i] = m.beta[(size_t) i]; half[i] = 0.5f * m.delta[(size_t) i];
+        }
+        // the places left over in the last group of four: silent
+        rows = (k + 3) & ~3;
+        for (int i = k; i < rows; ++i)
+        {
+            sigma[i] = cxGain[i] = gain[i] = low[i] = tuned[i] = decayAcc[i] = casc[i] = 0.0f;
+            z1r[i] = z2r[i] = 0.0f; z1i[i] = z2i[i] = 1.0f;
+            aMode[i] = glide[i] = glideRate[i] = betaK[i] = half[i] = wl[i] = wr[i] = 0.0f;
         }
         // listening points (spatial.pickup_weights; any seeded normal draw)
         std::mt19937 rng (21u + play.seed * 7919u);
@@ -314,6 +329,7 @@ public:
         computeBodyEnv (0.0f, envB0); computeBodyEnv (dt, envB1);
         maxSamples = (int64_t) (fs * 12.0f);
         setRotations();
+        renderHop();
         active = true;
     }
 
@@ -322,98 +338,60 @@ public:
     {
         outL = outR = 0.0f;
         if (! active) return;
-        if (pos == kHop) advance();
-        const float fr = (float) pos / (float) kHop;
-        float l = 0.0f, r = 0.0f;
-        for (int i = 0; i < k; ++i)
-        {
-            // rotate both oscillators of the doublet; the rotation itself turns a little each sample,
-            // because the learner's frequency ramps linearly through the block
-            const float a1 = z1r[i], b1 = z1i[i];
-            z1r[i] = a1 * c1[i] - b1 * s1[i]; z1i[i] = a1 * s1[i] + b1 * c1[i];
-            const float a2 = z2r[i], b2 = z2i[i];
-            z2r[i] = a2 * c2[i] - b2 * s2[i]; z2i[i] = a2 * s2[i] + b2 * c2[i];
-            const float cc = c1[i], ss = s1[i];
-            c1[i] = cc * dc[i] - ss * ds[i]; s1[i] = cc * ds[i] + ss * dc[i];
-            const float cc2 = c2[i], ss2 = s2[i];
-            c2[i] = cc2 * dc[i] - ss2 * ds[i]; s2[i] = cc2 * ds[i] + ss2 * dc[i];
-            const float amp = ampA[i] + (ampB[i] - ampA[i]) * fr;
-            const float w = amp * ((1.0f - betaK[i]) * z1i[i] + betaK[i] * z2i[i]);
-            l += w * wl[i]; r += w * wr[i];
-        }
-        // contact click: shared by both points; near-instant onset
-        // envelopes at t = n / fs, then step them on
-        const float envN = (1.0f - clickA) * clickD;
-        const float att = 1.0f - attB;
-        clickA *= clickAttMul; clickD *= clickDecMul; attB *= bodyAttMul;
-        const int ic = (offClick + (int) n) & (MaterialNoise::kLen - 1);
-        const int ia = (offA + (int) n) & (MaterialNoise::kLen - 1);
-        const int ib = (offB + (int) n) & (MaterialNoise::kLen - 1);
-        float click = 0.0f, bl = 0.0f, bs = 0.0f;
-        const bool clickOn = envN > 1.0e-7f;
-        for (int b = 0; b < kBands; ++b)
-        {
-            const float* row = noise->band (b);
-            if (clickOn) click += m.noise[(size_t) b] * row[ic];
-            const float eb = (envB0[(size_t) b] + (envB1[(size_t) b] - envB0[(size_t) b]) * fr) * att * m.dn[(size_t) b];
-            if (eb != 0.0f)
-            {
-                const float av = row[ia], bv = row[ib];
-                bl += eb * av;
-                bs += eb * bodySide[(size_t) b] * bv;
-            }
-        }
-        click *= envN;
-        outL = (l + click + bl + bs) * level;
-        outR = (r + click + bl - bs) * level;
+        if (pos == kHop) { advance(); renderHop(); }
+        outL = hopL[(size_t) pos]; outR = hopR[(size_t) pos];
         ++pos; ++n;
         if (n > maxSamples) active = false;
     }
 
-    int64_t samplesPlayed() const noexcept { return n; }
-
 private:
     static float sigmoid (float x) noexcept { return 1.0f / (1.0f + std::exp (-x)); }
     static float softplus (float x) noexcept { return x > 20.0f ? x : std::log1p (std::exp (x)); }
+
+    static F4 sigmoid (F4 x) noexcept { return F4 (1.0f) / (F4 (1.0f) + quick::exp (F4 (0.0f) - x)); }
+    static float sumOf (F4 x) noexcept { float v[4]; x.store (v); return (v[0] + v[1]) + (v[2] + v[3]); }
 
     // the learner's control-rate state for frame index fi (t = fi * dt); advances the scans by one frame
     void frameState (int fi, std::array<float, kMax>& amp, std::array<float, kMax>& fpath) noexcept
     {
         const float t = (float) fi * dt;
         const float cxs = sigmoid ((t - m.cx_t) / 0.004f);
-        double sumD2 = 0.0;
-        for (int i = 0; i < k; ++i)
+        F4 sum;
+        for (int i = 0; i < rows; i += 4)
         {
-            const float sigT = sigma[i] + cxGain[i] * cxs;
-            sigNow[i] = sigT;
-            if (fi > 0) decayAcc[i] += sigT * dt;      // cumsum(sig_t) dt - sig_t[0] dt
-            direct[i] = m.a[(size_t) i] * std::exp (-decayAcc[i]);
-            sumD2 += (double) direct[i] * direct[i];
+            const F4 sigT = F4::load (&sigma[i]) + F4::load (&cxGain[i]) * F4 (cxs);
+            sigT.store (&sigNow[i]);
+            F4 acc = F4::load (&decayAcc[i]);
+            if (fi > 0) { acc += sigT * F4 (dt); acc.store (&decayAcc[i]); }      // cumsum(sig_t) dt - sig_t[0] dt
+            const F4 d = F4::load (&aMode[i]) * quick::exp (F4 (0.0f) - acc);
+            d.store (&direct[i]);
+            sum += d * d;
         }
-        const float source = (float) std::sqrt (sumD2 + 1.0e-20) * (1.0f - std::exp (-t / m.tau_c));
+        const float sumD2 = sumOf (sum);
+        const float source = std::sqrt (sumD2 + 1.0e-20f) * (1.0f - std::exp (-t / m.tau_c));
         // Bounded, because the reference can vanish: transposed far enough up (about +72 st, found
         // by NeoBeat's host test in KEY mode), every mode is damped to nothing by frame 1, energy1
         // floors at 1e-20, this ratio runs to 1e19, and with a negative G log1p is handed less
         // than -1 - NaN, through the whole mix. In range neither bound does anything: frame 0
         // carries at most about 1.3x frame 1's energy, and no learned G comes near -0.9.
-        const float energy = std::min (4.0f, (float) sumD2 / (energy1 + 1.0e-20f));
+        const float energy = std::min (4.0f, sumD2 / (energy1 + 1.0e-20f));
         const float elastic = 0.5f * std::log1p (std::max (-0.95f, std::min (3.0f, std::max (-0.9f, m.G)) * energy));
         const float strike = 1.0f - std::exp (-t / m.tau_a);
-        const float rockPhase = std::cos (6.28318530718f * m.lb_rate * t);
-        bool alive = false;
-        for (int i = 0; i < k; ++i)
+        const float rock = m.lb_m * std::cos (6.28318530718f * m.lb_rate * t);
+        const F4 one (1.0f), top (0.46f * fs), edge (1.0f / (0.005f * fs)), feed (source * dt);
+        F4 loud;
+        for (int i = 0; i < rows; i += 4)
         {
-            casc[i] = casc[i] * std::exp (-sigNow[i] * dt) + gain[i] * source * dt;
-            float a = (direct[i] + casc[i]) * strike;
-            a *= (1.0f + m.lb_m * low[i] * rockPhase) / (1.0f + m.lb_m * low[i]);
-            const float lf = logf0[i] + m.glide[(size_t) i] * std::exp (-t / m.tau_g[(size_t) i]) + elastic;
-            const float f = std::exp (lf) * bendRatio;
-            a *= sigmoid ((0.46f * fs - f) / (0.005f * fs));
-            amp[i] = a;
-            fpath[i] = f;
-            if (a > 1.0e-6f || t < 0.05f) alive = true;
+            const F4 c = F4::load (&casc[i]) * quick::exp (F4::load (&sigNow[i]) * F4 (-dt)) + F4::load (&gain[i]) * feed;
+            c.store (&casc[i]);
+            const F4 lw = F4::load (&low[i]);
+            F4 a = (F4::load (&direct[i]) + c) * F4 (strike) * (one + F4 (rock) * lw) / (one + F4 (m.lb_m) * lw);
+            const F4 f = F4::load (&tuned[i]) * quick::exp (F4::load (&glide[i]) * quick::exp (F4::load (&glideRate[i]) * F4 (-t)) + F4 (elastic));
+            a *= sigmoid ((top - f) * edge);
+            a.store (&amp[i]); f.store (&fpath[i]);
+            loud = F4::most (loud, a);
         }
-        aliveModes = alive;
+        aliveModes = t < 0.05f || F4::any (loud > F4 (1.0e-6f));
     }
 
     void computeBodyEnv (float t, std::array<float, kBands>& env) noexcept
@@ -442,36 +420,100 @@ private:
         if (! aliveModes && ! aliveBody && n > (int64_t) (0.1f * fs)) active = false;
     }
 
+    // how far each oscillator turns per sample, and how much that turning itself changes from one sample to the next (the
+    // learner's frequency at sample j of the block is fA + (fB - fA) j / 64)
     void setRotations() noexcept
     {
-        const float w = 6.28318530718f / fs;
-        for (int i = 0; i < k; ++i)
+        const F4 w (6.28318530718f / fs), step (6.28318530718f / fs / (float) kHop), pi (quick::kPi);
+        for (int i = 0; i < rows; i += 4)
         {
-            // the learner's frequency at sample j of the block is fA + (fB - fA) j / 64
-            const float f = fA[i];
-            const float half = 0.5f * m.delta[(size_t) i];
-            c1[i] = (float) std::cos ((double) w * (f - half)); s1[i] = (float) std::sin ((double) w * (f - half));
-            c2[i] = (float) std::cos ((double) w * (f + half)); s2[i] = (float) std::sin ((double) w * (f + half));
-            const double dw = (double) w * (fB[i] - fA[i]) / (double) kHop;
-            dc[i] = (float) std::cos (dw); ds[i] = (float) std::sin (dw);
-            betaK[i] = m.beta[(size_t) i];
+            const F4 f = F4::load (&fA[i]), h = F4::load (&half[i]); F4 s, c;
+            quick::sinCosFine (F4::least (pi, w * (f - h)), s, c); s.store (&s1[i]); c.store (&c1[i]);
+            quick::sinCosFine (F4::least (pi, w * (f + h)), s, c); s.store (&s2[i]); c.store (&c2[i]);
+            quick::sinCosFine (F4::most (F4 (0.0f) - pi, F4::least (pi, step * (F4::load (&fB[i]) - f))), s, c); s.store (&ds[i]); c.store (&dc[i]);
             // keep both phasors on the unit circle
-            const float g1 = 1.5f - 0.5f * (z1r[i] * z1r[i] + z1i[i] * z1i[i]);
-            const float g2 = 1.5f - 0.5f * (z2r[i] * z2r[i] + z2i[i] * z2i[i]);
-            z1r[i] *= g1; z1i[i] *= g1; z2r[i] *= g2; z2i[i] *= g2;
+            F4 r = F4::load (&z1r[i]), q = F4::load (&z1i[i]), g = F4 (1.5f) - F4 (0.5f) * (r * r + q * q); (r * g).store (&z1r[i]); (q * g).store (&z1i[i]);
+            r = F4::load (&z2r[i]); q = F4::load (&z2i[i]); g = F4 (1.5f) - F4 (0.5f) * (r * r + q * q); (r * g).store (&z2r[i]); (q * g).store (&z2i[i]);
+        }
+    }
+
+    // the next kHop samples: every group of four modes from the first sample to the last, then the noise, band by band
+    void renderHop() noexcept
+    {
+        static const std::array<float, kHop> ramp = [] { std::array<float, kHop> x {}; for (int j = 0; j < kHop; ++j) x[(size_t) j] = (float) j / (float) kHop; return x; }();
+        std::array<F4, kHop> sumL {}, sumR {};
+        const F4 one (1.0f), nothing (1.0e-8f);
+        for (int i = 0; i < rows; i += 4)
+        {
+            const F4 a0 = F4::load (&ampA[i]), a1 = F4::load (&ampB[i]);
+            if (! F4::any (F4::size (a0) > nothing) && ! F4::any (F4::size (a1) > nothing)) continue;      // rung out, 160 dB down
+            F4 r1 = F4::load (&z1r[i]), i1 = F4::load (&z1i[i]), r2 = F4::load (&z2r[i]), i2 = F4::load (&z2i[i]);
+            F4 co1 = F4::load (&c1[i]), si1 = F4::load (&s1[i]), co2 = F4::load (&c2[i]), si2 = F4::load (&s2[i]);
+            const F4 dco = F4::load (&dc[i]), dsi = F4::load (&ds[i]), rise = a1 - a0, b = F4::load (&betaK[i]), keep = one - b, left = F4::load (&wl[i]), right = F4::load (&wr[i]);
+            for (size_t j = 0; j < (size_t) kHop; ++j)
+            {
+                // both oscillators of the doublet turn, and the turning itself turns a little
+                F4 x = r1 * co1 - i1 * si1; i1 = r1 * si1 + i1 * co1; r1 = x;
+                x = r2 * co2 - i2 * si2; i2 = r2 * si2 + i2 * co2; r2 = x;
+                x = co1 * dco - si1 * dsi; si1 = co1 * dsi + si1 * dco; co1 = x;
+                x = co2 * dco - si2 * dsi; si2 = co2 * dsi + si2 * dco; co2 = x;
+                const F4 y = (a0 + rise * F4 (ramp[j])) * (keep * i1 + b * i2);
+                sumL[j] += y * left; sumR[j] += y * right;
+            }
+            r1.store (&z1r[i]); i1.store (&z1i[i]); r2.store (&z2r[i]); i2.store (&z2i[i]);
+        }
+
+        // contact click: shared by both points; middle-instant onset. Under it the body's own noise, decaying by the same law.
+        std::array<float, kHop> snap {}, att {}, click {}, middle {}, wide {};
+        float most = 0.0f;
+        for (size_t j = 0; j < (size_t) kHop; ++j)
+        {
+            snap[j] = (1.0f - clickA) * clickD; att[j] = 1.0f - attB; most = std::max (most, snap[j]);
+            clickA *= clickAttMul; clickD *= clickDecMul; attB *= bodyAttMul;
+        }
+        std::array<float, kHop> cut[3];
+        auto row = [&] (int b, int offset, std::array<float, kHop>& spare) -> const float*      // 64 values on, round the end of the table if need be
+        {
+            constexpr int mask = MaterialNoise::kLen - 1; const float* from = noise->band (b); const int at = (offset + (int) n) & mask;
+            if (at + kHop <= MaterialNoise::kLen) return from + at;
+            for (int j = 0; j < kHop; ++j) spare[(size_t) j] = from[(at + j) & mask];
+            return spare.data();
+        };
+        for (int b = 0; b < kBands; ++b)
+        {
+            if (most > 1.0e-7f)
+            {
+                const float* x = row (b, offClick, cut[0]); const float g = m.noise[(size_t) b];
+                for (size_t j = 0; j < (size_t) kHop; ++j) click[j] += g * x[j];
+            }
+            const float e0 = envB0[(size_t) b] * m.dn[(size_t) b], rise = envB1[(size_t) b] * m.dn[(size_t) b] - e0;
+            if (e0 == 0.0f && rise == 0.0f) continue;
+            const float* x = row (b, offA, cut[1]); const float* y = row (b, offB, cut[2]); const float side = bodySide[(size_t) b];
+            for (size_t j = 0; j < (size_t) kHop; ++j)
+            {
+                const float e = (e0 + rise * ramp[j]) * att[j];
+                middle[j] += e * x[j]; wide[j] += e * side * y[j];
+            }
+        }
+        for (size_t j = 0; j < (size_t) kHop; ++j)
+        {
+            const float mid = click[j] * snap[j] + middle[j];
+            hopL[j] = (sumOf (sumL[j]) + mid + wide[j]) * level;
+            hopR[j] = (sumOf (sumR[j]) + mid - wide[j]) * level;
         }
     }
 
     using Arr = std::array<float, kMax>;
     Engine2Material m;
     std::shared_ptr<const MaterialNoise> noise;
-    Arr sigma {}, cxGain {}, gain {}, low {}, logf0 {}, decayAcc {}, casc {}, direct {}, sigNow {};
+    Arr sigma {}, cxGain {}, gain {}, low {}, tuned {}, decayAcc {}, casc {}, direct {}, sigNow {}, aMode {}, glide {}, glideRate {}, half {};
     Arr ampA {}, ampB {}, fA {}, fB {}, wl {}, wr {}, betaK {};
     Arr z1r {}, z1i {}, z2r {}, z2i {}, c1 {}, s1 {}, c2 {}, s2 {}, dc {}, ds {};
     std::array<float, kBands> bodySide {}, sigB {}, cxB {}, envB0 {}, envB1 {};
-    int k = 0, frame = 0, pos = 0, offClick = 0, offA = 0, offB = 0;
+    std::array<float, kHop> hopL {}, hopR {};        // the hop being played
+    int k = 0, rows = 0, frame = 0, pos = 0, offClick = 0, offA = 0, offB = 0;
     int64_t n = 0, maxSamples = 0;
-    float fs = 48000.0f, dt = 64.0f / 48000.0f, level = 1.0f, energy1 = 1.0f, bendRatio = 1.0f;
+    float fs = 48000.0f, dt = 64.0f / 48000.0f, level = 1.0f, energy1 = 1.0f;
     float clickA = 1, clickD = 1, attB = 1, clickAttMul = 0, clickDecMul = 0, bodyAttMul = 0;
     bool active = false, aliveModes = true, aliveBody = true;
 };

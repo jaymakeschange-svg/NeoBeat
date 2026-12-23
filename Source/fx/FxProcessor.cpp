@@ -1,5 +1,6 @@
 #include "FxProcessor.h"
 #include "FxEditor.h"
+#include "../neobeat/shared/NumberIn.h"
 
 namespace nbfx
 {
@@ -28,6 +29,7 @@ const std::vector<ParamDef>& paramDefs()
         { "creep", "CREEP", 0, 1, 0.15f, false, 0, U::Percent },
         { "slip", "YANK", 1, 200, 70, true, 0, U::Ms },
         { "grit", "GRIT", 0, 1, 0.25f, false, 0, U::Percent },
+        { "tear", "TEAR", 0, 1, 0.4f, false, 0, U::Percent },
         { "holdFade", "HOLD FADE", 0, 1, 0, false, 0, U::Percent },
         { "snap", "SNAP", 0, 1, 0, false, 0, U::Percent },
         { "tape", "TAPE", 0, 1, 0, false, 0, U::Percent },
@@ -205,14 +207,14 @@ Settings FxProcessor::settingsNow() const
     {
         auto& p = s.fs;
         p.rate.tempo = tempo; p.rate.beats = divisionBeats (value ("rateDiv")); p.rate.ms = value ("rateMs"); p.rate.swing = value ("swing");
-        p.stretch = value ("stretch"); p.creep = value ("creep"); p.slipMs = value ("slip"); p.grit = value ("grit"); p.holdFade = value ("holdFade");
+        p.stretch = value ("stretch"); p.creep = value ("creep"); p.slipMs = value ("slip"); p.grit = value ("grit"); p.tear = value ("tear"); p.holdFade = value ("holdFade");
         p.snap = value ("snap"); p.tape = value ("tape"); p.attackMs = value ("attack");
         p.peel = value ("peel"); p.freeze = value ("freeze"); p.screechHz = value ("screech"); p.adhesive = value ("adhesive"); p.grainMs = value ("grain");
         p.rasp = value ("rasp"); p.width = value ("width");
         p.roll = value ("roll"); p.rollBody = juce::roundToInt (value ("rollBody")); p.rollSize = value ("rollSize"); p.strip = value ("strip");
         p.gateBeats = value ("gateBeats"); p.gateMs = value ("gateMs"); p.decayMs = value ("decay"); p.wet = value ("wet");
         p.seed = (uint32_t) juce::roundToInt (value ("seed"));
-        p.lines = lines;
+        p.lines.take (lines);
     }
     else
     {
@@ -234,7 +236,7 @@ void FxProcessor::timerCallback()
     const double bpm = std::round (displayBpm.load() * 100.0) / 100.0;
     nb::Hasher h;
     if (isFriction()) hashStretch (h, s.fs); else { hashBounce (h, s.bd); h.i (s.place); }
-    h.d (bpm).p (hit.get()).u (lineVersion);
+    h.d (bpm).u (nb::SampleData::of (hit)).u (lineVersion);
     stepBeats.store (isFriction() ? (s.fs.rate.tempo ? s.fs.rate.beats : 0.0) : (s.bd.rate.tempo ? s.bd.gridBeats : 0.0));
     if (h.h != pendingHash) { pendingHash = h.h; stableTicks = 0; return; }
     if (++stableTicks < 4 || pendingHash == submittedHash) return;
@@ -375,7 +377,7 @@ void FxProcessor::setStateInformation (const void* data, int size)
     auto root = getXmlFromBinary (data, size);
     if (root == nullptr || ! root->hasTagName (isFriction() ? "NEOBEAT_FRICTION" : "NEOBEAT_BOUNCE")) return;
     program = juce::jlimit (0, std::max (0, getNumPrograms() - 1), root->getIntAttribute ("program", 0));
-    if (auto* params = root->getChildByName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*params));
+    if (auto* params = root->getChildByName (apvts.state.getType())) { nsr::dropLostNumbers (*params); apvts.replaceState (juce::ValueTree::fromXml (*params)); }
     lines.clear();
     if (auto* ls = root->getChildByName ("LINES"))
         for (auto* e : ls->getChildIterator())
@@ -383,10 +385,10 @@ void FxProcessor::setStateInformation (const void* data, int size)
             if (lines.size() >= 6) break;
             nb::StretchLine l;
             l.on = e->getIntAttribute ("on", 1) != 0;
-            l.fLo = juce::jlimit (20.0f, 18000.0f, (float) e->getDoubleAttribute ("lo", l.fLo)); l.fHi = juce::jlimit (30.0f, 20000.0f, (float) e->getDoubleAttribute ("hi", l.fHi));
-            l.offset = juce::jlimit (-0.5f, 0.5f, (float) e->getDoubleAttribute ("offset", 0.0)); l.tilt = juce::jlimit (-0.5f, 0.5f, (float) e->getDoubleAttribute ("tilt", 0.0));
-            l.spray = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("spray", l.spray)); l.edge = juce::jlimit (0.0f, 2.0f, (float) e->getDoubleAttribute ("edge", l.edge));
-            l.level = juce::jlimit (0.0f, 2.0f, (float) e->getDoubleAttribute ("level", l.level)); l.pan = juce::jlimit (-1.0f, 1.0f, (float) e->getDoubleAttribute ("pan", 0.0));
+            l.fLo = juce::jlimit (20.0f, 18000.0f, (float) nsr::numberIn (*e, "lo", l.fLo)); l.fHi = juce::jlimit (30.0f, 20000.0f, (float) nsr::numberIn (*e, "hi", l.fHi));
+            l.offset = juce::jlimit (-0.5f, 0.5f, (float) nsr::numberIn (*e, "offset", 0.0)); l.tilt = juce::jlimit (-0.5f, 0.5f, (float) nsr::numberIn (*e, "tilt", 0.0));
+            l.spray = juce::jlimit (0.0f, 1.0f, (float) nsr::numberIn (*e, "spray", l.spray)); l.edge = juce::jlimit (0.0f, 2.0f, (float) nsr::numberIn (*e, "edge", l.edge));
+            l.level = juce::jlimit (0.0f, 2.0f, (float) nsr::numberIn (*e, "level", l.level)); l.pan = juce::jlimit (-1.0f, 1.0f, (float) nsr::numberIn (*e, "pan", 0.0));
             lines.push_back (l);
         }
     linesChanged();

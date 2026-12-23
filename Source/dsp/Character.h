@@ -10,7 +10,6 @@
 //                sound's pitch and fed by the hit itself: dense, short modal
 //                body under the partials (IronHead feeds its oscillators into
 //                FDNs the same way; that is where its depth comes from).
-//   KitBus       glue compression and a touch of saturation on the whole kit.
 #pragma once
 
 #include "Filters.h"
@@ -97,42 +96,4 @@ private:
     int64_t w = 0;
 };
 
-// Glue compression (stereo-linked, RMS detector) and gentle saturation.
-class KitBus
-{
-public:
-    void prepare (float sampleRate) noexcept
-    {
-        sr = sampleRate;
-        env = 0.0f; gainDb = 0.0f;
-        att = std::exp (-1.0f / (0.008f * sr));
-        rel = std::exp (-1.0f / (0.140f * sr));
-        rmsCoef = 1.0f - std::exp (-1.0f / (0.005f * sr));
-    }
-
-    // amount 0..1: 0 = bypass; 0.5 = about 3 dB of glue on a busy pattern.
-    void process (float& l, float& r, float amount) noexcept
-    {
-        if (amount <= 0.001f) return;
-        const float x2 = 0.5f * (l * l + r * r);
-        ms += rmsCoef * (x2 - ms);
-        const float levelDb = 10.0f * std::log10 (ms + 1.0e-12f);
-        const float threshold = -22.0f + 8.0f * (1.0f - amount), ratio = 1.0f + 3.0f * amount;
-        const float over = levelDb - threshold;
-        const float target = over > 0.0f ? -over * (1.0f - 1.0f / ratio) : 0.0f;
-        gainDb = target < gainDb ? att * gainDb + (1.0f - att) * target : rel * gainDb + (1.0f - rel) * target;
-        const float g = ls::dbToGain (gainDb + 2.5f * amount);
-        l = sat (l * g, amount);
-        r = sat (r * g, amount);
-    }
-
-private:
-    static float sat (float x, float amount) noexcept
-    {
-        const float k = 1.0f + 1.5f * amount;
-        return std::tanh (k * x) / k;
-    }
-
-    float sr = 48000.0f, env = 0.0f, gainDb = 0.0f, att = 0.99f, rel = 0.999f, ms = 0.0f, rmsCoef = 0.01f;
-};
 } // namespace nb

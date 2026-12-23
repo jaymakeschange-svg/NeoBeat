@@ -2,6 +2,7 @@
 // thread reads, and a content hasher for the render cache.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +13,25 @@
 
 namespace nb
 {
+// A short queue from one thread to one other, without locks: the notes the editor plays, in the order they were played.
+template <class T, int N> struct ShortQueue
+{
+    bool push (const T& x) noexcept
+    {
+        const int w = to.load (std::memory_order_relaxed), next = (w + 1) % N;
+        if (next == from.load (std::memory_order_acquire)) return false;          // full: nobody is taking them out
+        items[(size_t) w] = x; to.store (next, std::memory_order_release); return true;
+    }
+    bool pop (T& x) noexcept
+    {
+        const int r = from.load (std::memory_order_relaxed);
+        if (r == to.load (std::memory_order_acquire)) return false;
+        x = items[(size_t) r]; from.store ((r + 1) % N, std::memory_order_release); return true;
+    }
+private:
+    std::array<T, N> items {}; std::atomic<int> from { 0 }, to { 0 };
+};
+
 // BANDS: where a lane's send goes. Read at the one place each sound path adds its output to the
 // mix - a live voice, a prepared copy, a live effect unit - because that is where the lane is
 // still known. A lane at send s puts s of itself on the bus and keeps `duck` of its direct path:
@@ -71,25 +91,29 @@ struct LayerGains
 // hits and its effect units all sum there, so the designer hears the whole lane; the engine works each
 // bus once per segment, before the sound chain. A lane without one goes straight into the mix.
 // From step 6 a lane on the Stereoroom's stage has a bus too, and so does a layer placed there as one node
-// (Matrixxxer, Layermax, a Sampler): a sound of such a layer goes to its layer's bus first.
+// (Matrixxxer, Layermax, a Sampler): a sound of such a layer goes to its layer's bus first. A tab with effects has
+// one as well (TabFx.h), Drums included.
 struct LaneOut
 {
     float* const* L = nullptr;            // per lane; null for a lane that goes straight into the mix
     float* const* R = nullptr;
     bool* used = nullptr;
     int lanes = 0;
-    float* const* layerL = nullptr;       // per layer (kNumLayers); null for a layer that is not on the stage
+    float* const* layerL = nullptr;       // per layer (kNumLayers); null for a layer with no place on the stage and no effects
     float* const* layerR = nullptr;
     bool* layerUsed = nullptr;
     // points l/r at the layer's bus or the lane's bus when there is one, and leaves them as given otherwise
     void pick (int pad, int layer, float*& l, float*& r) const noexcept
     {
-        if (layerL != nullptr && layer >= 0 && layer < kNumLayers && layerL[layer] != nullptr)
+        const bool lane = L != nullptr && pad >= 0 && pad < lanes && L[pad] != nullptr;
+        // a Drums lane keeps its own bus (its transient designer, its place on the stage) when its whole tab has one
+        // too, for the tab's effects: the lane's bus is put into the tab's afterwards (Engine::mixLanes)
+        if (layerL != nullptr && layer >= 0 && layer < kNumLayers && layerL[layer] != nullptr && ! (layer == kLayerDrums && lane))
         {
             l = layerL[layer]; r = layerR[layer]; layerUsed[layer] = true;
             return;
         }
-        if (L == nullptr || pad < 0 || pad >= lanes || L[pad] == nullptr) return;
+        if (! lane) return;
         l = L[pad]; r = R[pad]; used[pad] = true;
     }
 };
@@ -174,6 +198,5 @@ struct Hasher
     Hasher& i (int64_t v) noexcept { return bytes (&v, sizeof v); }
     Hasher& u (uint64_t v) noexcept { return bytes (&v, sizeof v); }
     Hasher& s (const std::string& v) noexcept { i ((int64_t) v.size()); return bytes (v.data(), v.size()); }
-    Hasher& p (const void* ptr) noexcept { const auto v = (uint64_t) (uintptr_t) ptr; return u (v); }
 };
 } // namespace nb

@@ -383,10 +383,11 @@ Nov because it writes parameters back.
 | Micro-timing 1–100 ms | TIMING sets the latest a hit may land |
 | Capture in Ableton | ON is also the host parameter **"IDM Jack"** - map it to a pad or a key, or automate it, and record the output |
 
-**What reaches which lane.** Pitch, pan and level reach every hit. Decay, tone, drive, hollow,
+~~**What reaches which lane.** Pitch, pan and level reach every hit. Decay, tone, drive, hollow,
 evolve and width shape the synthesis, so they reach live voices only: a lane whose effects need its
 sound **prepared ahead** (Friction Stretch, the spectral library effects) hears pitch, pan and level
-from Jack and not the rest. Said in the PARAM axis's tooltip.
+from Jack and not the rest. Said in the PARAM axis's tooltip.~~ *Superseded 22 December 2026: a hit Jack or a
+lever has reshaped is played by the lane's own voice into its effects, so everything reaches every lane.*
 
 **Burst hits enter as played hits, not as pattern hits.** Two consequences. A burst hit on a lane
 whose spectral effect has no prepared copy of the sound yet can be late by up to 43 ms per effect,
@@ -395,9 +396,10 @@ same as for a key press. And hits played by hand (KEY, PADS) get their offsets k
 count as well as the position: they all arrive at the block's position, so without it every press
 on a lane would get the same offsets (found reading the code, 27 Nov, before testing).
 
-**The EFFECT axis is off in NeoBeat.** Lane effects are prepared ahead of the hit, so there is no
+~~**The EFFECT axis is off in NeoBeat.** Lane effects are prepared ahead of the hit, so there is no
 per-hit effect parameter for Jack to move; the switch is left off the panel rather than shown doing
-nothing. In MidiJaQ it has things to act on.
+nothing. In MidiJaQ it has things to act on.~~ *Superseded 22 December 2026: every effect runs live now, and the
+Effect axis turns its main control hit by hit. A project saved before that opens with it off, as it sounded.*
 
 **Output limiting** (asked 26 Nov: *"Limiting on the output"*): `nsr::PeakLimiter` in
 `Ceiling.h` - zero latency, instant attack, 120 ms release - sits in front of the safety knee in
@@ -451,7 +453,8 @@ nothing. In MidiJaQ it has things to act on.
 
 - **MidiJaQ's Jack** still runs on `nsr::Chaos`, which writes back - the flaw recorded above. It is
   to move onto `JackCore` next; not touched here, so MidiJaQ is unchanged by this build.
-- The EFFECT axis in NeoBeat, and offsets on lanes with prepared effects beyond pitch, pan and level.
+- ~~The EFFECT axis in NeoBeat, and offsets on lanes with prepared effects beyond pitch, pan and level.~~ *(Built
+  22 December 2026.)*
 - The panel is a test panel, per the user.
 
 ---
@@ -612,6 +615,238 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | The chain at its defaults, against no chain | Level +0.4 dB, crest +1.1 dB; it costs 0.9% of one core (1.2% with the EQ boosted) |
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
+
+## 23 December 2026 — NeoBeat 3.1: Bounce Delay and Friction Stretch, made again
+
+**Asked (22 Dec, 20:19 to 20:24):** *"Did we ever improve bounce delay?"* (no), *"Friction stretch also needs an update at some
+point"*, *"Bounce delay needs smoother operation in the ui, quick and snappy response in panning and parameter operations and
+editing"*, and then the order: *"judge past work on bounce delay and friction stretch, and based on what I like, improve them on
+your own … auto improve old features, and auto improve friction stretch and bounce delay."* At 21:36 he asked what would make
+them sound better still; seven additions were named, and he answered *"Continue"* (21:38), so all seven are in.
+
+What he likes, from his own words: the Friction Stretch he asked for is *"not like a tape machine, but like a roll of duck tape
+being pulled, and this sounds of adhesive coming off. Its also very industrial in a way"*, up to *"64x stretch"*; a bounce is
+*"the "delay" effect of the plugin … the effect of stereo widening and frequency modulation as it bounces closer or further
+away"*, with *"every hit of the bounce hits somewhere in the stereo field. Full rand equals far pan"*. What he disliked: a rubber
+model that sounded distorted and lo-fi.
+
+Code: `Source/neobeat/dsp/LiveBounce.h`, `BounceDelay.h`, `BounceSurface.h`, `LiveFriction.h`, `RollBody.h`; the windows
+`Source/ui/Windows.cpp`. Tests: `tools/test_livefx.cpp`, section 22 of `tools/HostTest.cpp`, section 10 of `tools/test_jack.cpp`,
+section 8 of `tools/test_chain.cpp`.
+
+### What was wrong, and what was done
+
+| Judged | Now |
+|---|---|
+| **Bounce Delay read every setting raw**: turning Pan or Wet clicked, Speed stepped the pitch, and First gap, Bounciness or Division moved bounces that were already ringing | Bounces that have landed keep their moment and slide to their new level, side, width, dullness and pitch within milliseconds; those still in the air are laid again. Every knob is heard at once. |
+| Two sides of one mono hit were the same sound | 3D: the far ear hears it up to 0.6 ms later and duller, and a mono sound opens out as it comes close, by short echoes that cancel when the sides are added up. |
+| The window had numbers and a list | The bounces lie on a floor seen from above, with the listener in front. Any of the first 32 can be taken by the hand and put somewhere else, the floor moves all of them, a double click gives one back to the ball. |
+| **Friction Stretch was a frozen loop with noise over it, made ahead of time**, so knobs were heard only after a pause | One model of a hand pulling tape, live: the hand yanks on the swung grid, the glue lets go in lumps and inside them in tiny slips, and each slip is a grain of the hit, a dry snap, a knock on the roll's hollow core and a pluck of the loose strip. The roll can be any of the learned bodies (basketball, bucket, can, clank, pan, PVC, tube). |
+| It could not be moved: levers, IDM Jack and routes did not reach it | Every knob of both effects can be a target; IDM Jack's Effect axis turns them hit by hit. |
+| The lines in the picture were hard to read | The rip drawn as it sounds, the yanks on the grid under it, a line for each hand. |
+
+### The seven additions
+
+1. **Surface** (Bounce): every landing makes what it hits ring: rubber, latex, water, bucket, can, metal, pan, PVC, tube. Seven are
+   the bodies the learner heard from his own recordings; latex is a skin whose pitch slides, water is made of bubbles.
+2. **Climb** (Bounce): every bounce some semitones above or below the last.
+3. **Low cut and Duck** (Bounce): the bounces leave the bass to the hit, and step back when the lane's next hit lands.
+4. **More tape on dull sounds** (Friction): a kick gets more glue and a sharper edge on every slip. What is above 1.5 kHz in the rip
+   of a kick is now 7 dB below all of it; there was next to nothing.
+5. **Pan random** (Friction): every yank thrown somewhere else, his own idea for the bounce, for the tape.
+6. **Rush** (Friction): the yanks go from sixteenths to 32nds to 64ths as the tape runs out, or the other way round, on the swung grid.
+7. **Drive** (Friction): the whole rip pushed into saturation, at about the same loudness.
+
+### Claude's calls - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| A new Bounce Delay starts with 3D 60 %, Room 15 %, Low cut 90 Hz, Duck 35 %; a new Friction Stretch with Pan random 30 %, Drive 20 %, Low cut 45 Hz | They sound finished from the first hit. A project saved before keeps the sound it had. |
+| Surface starts at None | It changes what the effect is; it should be chosen. |
+| A hit is stretched to 24 seconds at the most | At 64x a long sample would go on for minutes. |
+
+### Measured
+
+| What | Result |
+|---|---|
+| A knob's change is heard after | 5 ms at the most (Friction, eight knobs), at once (Bounce) |
+| The sharpest corner while a knob turns, against a knob left alone | 1.4 times at the most: no clicks |
+| Yanks and landings on the swung grid | within 0.7 ms |
+| Everything turned at random, twenty times a second | 40 hits, all of them end, the loudest moment 1.17 |
+| What they cost | Bounce Delay 0.6 % of a core here with everything on, Friction Stretch 1 %, with three lines 3 % |
+| Bounce Delay's window while the ball flies | a third of the drawing it needed the evening before |
+
+## 23 December 2026 — NeoBeat 3.1: the audit
+
+**Asked (22 Dec, 20:24):** *"before you give the download, do a thorough check of all code … I'm asking you to audit yourself and
+the code … Maximize cpu efficiency, and save all changes and fixes to implement in other plugins. Clean the code and smooth out any
+wrinkles."* What the other plug-ins need from it is in `CARRY-OVER.md`.
+
+### Found and fixed
+
+- **Seven rooms worked for nothing.** The rooms of the MaterialLab places ran through five seconds of silence each time NeoBeat
+  started or Ableton changed its settings: a sixth of a core here with nothing playing, for each Drums layer. An empty room now
+  rests from the start, and a room in use costs a ninth of what it did (at 48 kHz).
+- **One NeoBeat took 439 MB of memory.** Now 156, and about 80 more once there are effects in it. Three more engines were made for Drums layers that
+  were not there, every engine had its own copy of every table and room, and hits were kept in buffers made for eight seconds.
+- **A MaterialLab kit took a third of a core or more**, and single moments of it three quarters of the time there is. Now a fifth of
+  that.
+- **Notes from NeoBeat's own keyboard ran on**: a key clicked in the key map, or PLAY ROOT, was never let go.
+- **Comb Filterbank could run away** at extreme settings and send out something that is not a number, which silences a track.
+- **A damaged preset could do the same.** Every number read from a file is now checked, in the shared code too: what is no number
+  takes its default, and what is far outside its knob's range is brought back into it. And should one ever be lost on the way all the
+  same, that block is silent and the sound path starts afresh by itself, where before the track stayed silent until it was loaded again.
+- **More than ten effects playing the hit again at the same moment brought the program down.** This one came with the new Bounce Delay
+  and never left this computer. Each of them records the hit it plays again, and the eleventh found no recorder. There are sixteen now,
+  and a hit that finds none is played plain. It was found by letting the random test run longer and on more seeds, which it does from now on.
+- **Two of IDM Jack's knobs did nothing in their upper part**: MEMORY goes to 16 and stopped at 8, RETRIG goes to 8 and stopped at 7.
+- **The sound thread waited for memory or for a lock in five places** (sorting its events, a table made on first use, the first hit
+  of a learned body, a copy at every hit, and fetching a lane's sample). None is left.
+- **The window's own threads could read a table while it was being made again** at a new sample rate.
+- **Levers and IDM Jack did not reach the tone of a lane that has an effect.**
+- **The whole preset was written out twice a second to look for something to undo.** Now only when something has been touched.
+- **NeoBeat's own export did not play what is heard.** Muted lanes were in the WAV and in the MIDI file, the levers stood in the
+  middle, wherever they were, and the Drums layers after the first were in the WAV alone. Both files now have what you hear, the
+  swing as the levers leave it included, and the later layers have their tracks in the MIDI file and their stems.
+- **An export wrote over the one before it** when the name was the same, also while Ableton was playing that very file. Every export
+  now gets a number of its own.
+- **A sound from a folder with an "&", an accent or a "^" in its name was left out of a saved preset**, silently: the preset was
+  whole only on the computer it was made on.
+- **A set opened while a drive was not plugged in lost its sounds for good.** The stock sounds played instead, and saving the set
+  forgot the names. A lane now keeps the name and says "(not found)", NeoBeat looks inside the preset the set came from, and the
+  file is taken up again when the window is opened.
+- **Numbers were read with the computer's language settings.** With Italian ones switched on, by Ableton or by any other plug-in,
+  "0.35" was read as 0: 40 of the 84 stock sounds were gone and the others were different ones. Tested with Italian settings on.
+- **Every sound ever tried stayed in memory** until NeoBeat was closed: each preset that was only auditioned, each folder that was
+  only listened to. What nothing names any more is let go after a few seconds.
+- **Removing a Drums layer left its keys behind** in the key map, playing the layer that moved up into its place.
+- **The key map, pattern and Matrixxxer presets wrote over one of the same name**, and two different `kick.wav` in them became one.
+  They are numbered now, as the presets are (his rule of 22 December: *"Always save as a numbered file"*).
+- **Two menus and three questions could bring Ableton down**: they touched their part of the window after it had been closed.
+- **A host's export could run through its first bars before the prepared sounds were made.** Its first block waits for them now.
+- **A set saved or restored by a host from a thread of its own** read the project while the window was changing it.
+- **A preset lost its stars when it was renamed**, and a new one with the name of a deleted one inherited them.
+- Code nothing used is gone, about fifteen hundred lines with the old tools.
+
+### Smoothed out
+
+- **Sounds can be dropped wherever they make sense.** On the lanes, several at once: one to a lane, downwards. On Layermax: one to
+  a row, and the other rows go on playing the lanes. On the key map: one to a key, or in place of a zone's sound. Beside the lanes:
+  on the lane that is chosen. A preset opens wherever it is dropped, and a folder on the lanes asks how it should be used.
+- **A layer can be taken out again**, not only added: right-click its plate. Adding it again brings it back as it was.
+- **A row of Layermax can have a sound of its own** while the others play the lanes: drop one on it, or right-click its name.
+- **Copy and Paste for a single hit** work on every Drums layer, not only on the first.
+- **ROLL** reaches the new Friction Stretch settings: the glue, the rasp, the strip, Rush, and what the tape is on.
+- Layermax's grid is painted once, and only the column that plays moves over it.
+
+### Measured
+
+See the table in `CARRY-OVER.md`, part 4.
+
+## 22 December 2026 — NeoBeat 3.1: the glass look
+
+Asked 22 Dec, 10:12 to 11:53, approved 12:46 (*"This look is perfect. Absolutely perfect. Add as many colors as youd like."*);
+his words are in `PROPOSED-FEATURES.md`, "The interface: glass". The approved drawings: *NeoBeat glass interface*
+(https://claude.ai/artifact/HKBHyWzoyBNAH9XTE47wRo). It is a new wrapper: every control, room and window NeoBeat had is there and
+does what it did.
+
+**How it is made.** The box is a 3D model of a clear plastic case with a green and gold circuit board in it, rendered four ways
+(night and day, clear and frosted) for two layouts (`tools/glass`, with its own README). The plugin holds the finished pictures
+(`Resources/glass`, 2.3 MB) and mixes them by how clear the glass is set; a colour is laid over the picture by how many faces of
+plastic the light has crossed at each point, the way coloured plastic colours things. Everything that moves or is written is drawn
+over that. Code: `Source/ui/Glass.h/.cpp` (the glass, the lettering, the hand the shared drawing code draws with),
+`Source/ui/Blocks.h/.cpp` (sounds as blocks), `Source/ui/UI.h` (`lay`: where everything is), the rooms and windows. The shared
+drawing code (`Source/neobeat/shared/Ui.h`) only gained a hook: Batchcut and MidiJaQ install nothing and look as before.
+
+### What moved
+
+| Before | Now |
+|---|---|
+| Buttons in capitals along the top bar, a console for the name | Text on the glass: tempo and swing (drag them), the preset's name (click it for the browser), Home, Undo, Redo, Tone, Skins, Save. The master volume is text beside play. |
+| The seven stages of the sound chain only in the TONE window | Also the seven chips along the top; a click on one opens Tone. |
+| Layer cards | Glass plates that blur the board behind them, each with a small picture of what it plays, where it is, and its level as the line along its foot (drag it). |
+| The 4 x 4 pads, the lanes under the Drums card, the step boxes | The lanes stand beside the sequencer, each with a lamp that lights when it plays; every hit is drawn as its own sound, in blocks. Click to add or remove one, drag for its velocity, across to paint or clear. |
+| The kit, pattern, scene, chain and key settings in rows over the grid | In the display, over and under the waves of the bars shown: the waves stand still, a line runs over them (his 11:53). |
+| The rooms in the layer panel | One line of words: over the lanes in the Drums room, at the top of the display in every other. |
+| An inspector of boxes | Text and knobs on the glass. A lane's thirteen knobs stand where the board's gold wires run to them; its five effects are switched by a click on their names. |
+| Fold buttons for the inspector and the keyboard strip | Gone: nothing needs folding. |
+| C0 to C6 on the keyboard strip | C1 to C6, five octaves of glass keys, each lit in the colour of the layer it plays. |
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| Skins: night or day, transparency from frosted to clear, 24 colours | Night and day each remember a transparency of their own. One choice for every NeoBeat on the computer, kept beside its settings, not in the preset. |
+| Night starts clear, day starts frosted | As in the approved drawings. |
+| The lettering takes its colour from what is behind it | Light on dark, dark on light, with a set contrast (10 for what is chosen, 7 for the rest, 4.8 for what is empty), so it can be read on every colour of glass. |
+| Words, not capitals | Every button, title and value is written as a sentence would write it. Names keep their own capitals. |
+| What moves | The play line and the lights sixty times a second; switches and tabs slide on a spring; light runs along the gold from the lane that plays through the chain. The waves stand still. |
+| Windows stand on frosted glass | Friction, Bounce, Tone, Effect chains, the browser: the colour of the box shows through, not what they cover. |
+| Fonts | Funnel Sans and Funnel Display (SIL Open Font License), inside the plugin. |
+
+## 22 December 2026 — NeoBeat 3.1, step 9: Preset Design
+
+The plan's step 9, with his two answers of 22 Dec (10:07): the folder `D:\01TxtSamplerSounds\Learner` may be used, and the ten
+best save themselves. Code: `Source/neobeat/shared/Vibes.h` (what a vibe is, and the fourteen as text),
+`Source/neobeat/shared/PresetDesign.h` (the designer), `Source/neobeat/engine/DesignPatterns.h` (22 new patterns),
+`Source/plugin/PresetDesigner.h/.cpp` (reading a folder, trying, opening, saving, rating), `Source/ui/DesignRoom.cpp` (the
+room). Tests: `tools/test_design.cpp`, section 21 of `tools/HostTest.cpp`. Clips: `tools/DesignPresets.cpp`.
+
+**What he said of the clips** (16:46): *"They are all great. These are meant to just be starting points. As that, they work
+perfectly."* So the vibes, the patterns and the levels stay as they are.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| Each vibe is a short text | One statement a line: tempo, swing, the pattern families it starts from, what it looks for in a sound, its effects, its lever. VIBE FILES in the room writes them to a folder and opens it; a file changed there is used instead of the built-in one, a deleted one falls back to it. |
+| 22 new patterns | The plan asked for Jungle breakbeats (16, "Breakbeat") and Flux's 7-beat accent cycle (6, "Flux", 28 steps). They are in the pattern list for everything else too: 166 patterns in all. |
+| Every sound is listened to | Its part of the kit comes from the learner's measurements and from words in its file name; what cannot be used is set aside with the reason in plain words. Nothing in the folder is changed. |
+| Long recordings are cut into their hits | City always uses those cut hits; the other vibes only when a switch is on, or when the folder has fewer than 30 one-shots. |
+| A part the folder lacks | NeoBeat's own sound takes its place, set level with the folder's. |
+| Levels by what is heard | Every lane of a candidate is struck once with all its settings, and the levels are set from that: drive, hollow and an algorithm change how loud a sound is by more than can be guessed. |
+| Two scenes, order and chaos | A candidate's scenes play in turn; its scene lever and the keys just above the lanes' keys choose between them, and the key after them is IDM Jack. |
+| While something is only tried | It plays the way the browser tries presets: Ableton is told nothing, and what Ableton saves is what was there before, not the try. Leaving the room puts it back; the row stays until sixty new ones are made. |
+| The keys in the room | Left and right step and play, Space stops, Return opens, 1 to 5 rates. |
+| Batchcut | Gets the shared code, not the room (the plan). |
+
+### Measured
+
+| What | Result |
+|---|---|
+| The Learner folder | 164 files, 126 of use as one-shots, 201 hits cut out of the long ones, in about 10 s here |
+| Sixty candidates | 2.5 to 6 s here, the ten best saved |
+
+## 22 December 2026 — NeoBeat 3.1: effect chains on tabs
+
+Asked 22 Dec, 11:56 to 12:16 (his words are in `PROPOSED-FEATURES.md`, "Effect chains on tabs"). Code: `Source/engine/TabFx.h/.cpp`,
+`Source/dsp/GameSpace.h`, 13 ports in `Source/dsp/airwindows`, `Source/ui/ChainsWindow.cpp`; saved by `ProjectIO.h`. Tests:
+`tools/test_tabfx.cpp`, section 20 of `tools/HostTest.cpp`, `tools/airwindows/null_test.sh`.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| Where it is | Right-click a layer's tab (or the master, for the whole mix) > Send to a reverb, Send to a delay, Effect chains. One click puts the effect on, the same click again takes it off. |
+| What goes through it | Everything that tab plays, its lanes' transient designers, its places on the stage and its Friction and Bounce windows included. "The whole mix" takes all the tabs added up; both are ahead of the tone chain, so the peak control still has the last word. |
+| Side by side, and one after another | Up to four chains a tab, each up to three effects in a row. Every effect chosen from the menu gets a chain of its own beside the others; the Effect chains window is where they are arranged, each chain with a level and a switch, and the sound as it is with a level of its own. |
+| The Airwindows effects | Reverbs: CloudCoat, ClearCoat, CrunchCoat, Galactic3, Verbity2, Infinity2, kCathedral5, kPlate140, kWoodRoom. Delays: TapeDelay2, PitchDelay, PurestEcho, Echojam. Their own code (MIT), sample-identical to the originals in the null test. |
+| The game rooms | The link is GPL code with parts taken from Valve's by decompiling, so none of it was read or used. Those engines' room method is widely described: a very low sample rate, two short delays feeding back whose lengths wander, one long echo that grows duller, the left side late. `GameSpace.h` is that method written new, with 16 rooms of NeoBeat's own and an echo. |
+| Levels | Each effect is set so that it gives back about as much as goes in, and a new chain starts at a level that suits its kind. |
+| A delay's time | A note value in step with Ableton, or milliseconds; switching keeps the time that is heard. |
+| No effect, no cost | With nothing on any tab this code does not run and every factory render is bit-identical to step 8's. |
+
+### Found and fixed on the way
+
+- The WAV export left out the Drums layers after the first; it now plays everything the project holds, and waits for a
+  long echo's last repeats.
+
+### Measured
+
+| What | Result |
+|---|---|
+| Host test | Passes on seeds 7, 2026, 31337, 5 and 1234 with the effects in it |
+| Renders against step 8 | 32 of 32, 32 of 32 and 6 of 6 the same |
 
 ## 22 December 2026 — NeoBeat 3.1 after the first tries: every key, at once, and an empty start
 

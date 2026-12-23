@@ -31,11 +31,11 @@ public:
           travel ({ "STILL", "SWAY", "SWING", "CIRCLE", "DRIFT", "PATH" })
     {
         auto pct = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
-        kPlace.toText = [] (float v) { const int q = juce::roundToInt (v * 100.0f); return q == 0 ? juce::String ("MIDDLE") : juce::String (std::abs (q)) + (q < 0 ? "% L" : "% R"); };
-        kDist.toText = [] (float v) { return v < 0.005f ? juce::String ("FRONT") : juce::String (juce::roundToInt (v * 100.0f)) + "% BACK"; };
-        kWidth.toText = [] (float v) { return std::abs (v - 0.5f) < 0.005f ? juce::String ("AS RECORDED") : v < 0.005f ? juce::String ("A POINT") : juce::String (juce::roundToInt (v * 200.0f)) + "%"; };
-        kBars.toText = [] (float v) { return v < 0.99f ? juce::String (juce::roundToInt (v * 4.0f)) + " BEAT" + (juce::roundToInt (v * 4.0f) > 1 ? "S" : "") : juce::String (v, v < 9.95f ? 1 : 0) + " BAR" + (v > 1.05f ? "S" : ""); };
-        kMono.toText = [] (float v) { return v < 20.0f ? juce::String ("OFF") : juce::String (juce::roundToInt (v)) + " HZ"; };
+        kPlace.toText = [] (float v) { const int q = juce::roundToInt (v * 100.0f); return q == 0 ? juce::String ("middle") : juce::String (std::abs (q)) + (q < 0 ? "% L" : "% R"); };
+        kDist.toText = [] (float v) { return v < 0.005f ? juce::String ("front") : juce::String (juce::roundToInt (v * 100.0f)) + "% back"; };
+        kWidth.toText = [] (float v) { return std::abs (v - 0.5f) < 0.005f ? juce::String ("as recorded") : v < 0.005f ? juce::String ("a point") : juce::String (juce::roundToInt (v * 200.0f)) + "%"; };
+        kBars.toText = [] (float v) { return v < 0.99f ? juce::String (juce::roundToInt (v * 4.0f)) + (juce::roundToInt (v * 4.0f) > 1 ? " beats" : " beat") : juce::String (v, v < 9.95f ? 1 : 0) + (v > 1.05f ? " bars" : " bar"); };
+        kMono.toText = [] (float v) { return v < 20.0f ? juce::String ("off") : juce::String (juce::roundToInt (v)) + " Hz"; };
         for (auto* k : { &kReach, &kStart, &kSize, &kDecay, &kDamp, &kLevel }) k->toText = pct;
 
         kPlace.setTooltip ("Where it stands, left to right. Moving it does not change how loud it is.");
@@ -67,8 +67,8 @@ public:
         kMono.onChange = room ([] (nsr::Stage& s, float v) { s.monoBelowHz = v < 20.0f ? 0.0f : v; });
         for (auto* k : { &kPlace, &kDist, &kWidth, &kBars, &kReach, &kStart, &kSize, &kDecay, &kDamp, &kLevel, &kMono }) addAndMakeVisible (*k);
 
-        travel.setTooltip ("How it moves. STILL stays where it is put; SWAY and SWING go left and right, smoothly or evenly; CIRCLE walks round the stage; "
-                           "DRIFT goes somewhere new each lap; PATH follows the path you draw. Every one keeps time with the song.");
+        travel.setTooltip ("How it moves. Still stays where it is put; Sway and Swing go left and right, smoothly or evenly; Circle walks round the stage; "
+                           "Drift goes somewhere new each lap; Path follows the path you draw. Every one keeps time with the song.");
         travel.onSelect = [this] (int t)
         {
             auto* p = node();
@@ -143,9 +143,9 @@ public:
 
     // ---------------------------------------------------------------- layout
     // the list on the left, the chosen node's controls on the right, the stage between them with the room under it
-    juce::Rectangle<int> listArea() const { return { 12, 50, 176, getHeight() - 50 - 12 }; }
-    juce::Rectangle<int> sideArea() const { return { getWidth() - 12 - 250, 12, 250, getHeight() - 24 }; }
-    juce::Rectangle<int> middle() const { const auto l = listArea(), s = sideArea(); return { l.getRight() + 14, 50, s.getX() - 14 - l.getRight() - 14, getHeight() - 50 - 12 }; }
+    juce::Rectangle<int> listArea() const { return { 12, 30, 176, getHeight() - 30 - 8 }; }
+    juce::Rectangle<int> sideArea() const { return { getWidth() - 12 - 250, 8, 250, getHeight() - 16 }; }
+    juce::Rectangle<int> middle() const { const auto l = listArea(), s = sideArea(); return { l.getRight() + 14, 30, s.getX() - 14 - l.getRight() - 14, getHeight() - 30 - 8 }; }
     juce::Rectangle<int> stageArea() const { const auto m = middle(); return m.withHeight (std::min (m.getHeight() - 230, juce::roundToInt (m.getWidth() * 0.95f))); }
 
     void resized() override
@@ -214,9 +214,7 @@ public:
     // ---------------------------------------------------------------- painting
     void paint (juce::Graphics& g) override
     {
-        paintPearl (g, getLocalBounds().toFloat(), 18.0f);
-        g.setFont (caps (13.0f)); g.setColour (C::text());
-        g.drawText ("STEREOROOM", 16, 12, 200, 20, juce::Justification::centredLeft);
+        glass::on (glass::On::Page);
         paintList (g);
         paintStage (g);
         paintSide (g);
@@ -237,41 +235,41 @@ public:
             if (row.getBottom() < la.getY() || row.getY() > la.getBottom()) continue;
             if (r.head) { paintLabel (g, r.name, row.withTrimmedTop (6), juce::Justification::centredLeft, 7.5f, C::dim()); continue; }
             const auto& p = ctx.P().stereo.places[(size_t) r.node];
-            if (r.node == sel) { g.setColour (C::teal().withAlpha (0.18f)); g.fillRoundedRectangle (row.toFloat(), 4.0f); }
+            if (r.node == sel) { g.setColour (glass::veil (0.14f)); g.fillRoundedRectangle (row.toFloat(), (float) row.getHeight() * 0.5f); }
             g.setColour (layerColour (r.layer).withAlpha (p.on ? 1.0f : 0.35f));
             g.fillEllipse (juce::Rectangle<float> ((float) row.getX() + 3.0f, (float) row.getCentreY() - 4.0f, 8.0f, 8.0f));
-            g.setColour (p.on ? C::text() : C::dim()); g.setFont (font (10.5f));
+            g.setColour (glass::ink (r.node == sel ? 0 : p.on ? 1 : 2)); g.setFont (font (11.5f));
             g.drawText (r.name, row.withTrimmedLeft (16).withTrimmedRight (44), juce::Justification::centredLeft, true);
-            g.setFont (caps (7.5f));
+            g.setFont (font (11.0f));
             g.setColour (! p.on ? C::dim() : (p.locked ? C::amber() : C::teal()));
-            g.drawText (! p.on ? "OFF" : p.locked ? "MONO" : (p.travels() ? (p.drawn() ? "PATH" : "MOVES") : "ON"), row.withTrimmedRight (4), juce::Justification::centredRight, false);
+            g.drawText (! p.on ? "off" : p.locked ? "mono" : (p.travels() ? (p.drawn() ? "path" : "moves") : "on"), row.withTrimmedRight (4), juce::Justification::centredRight, false);
         }
-        paintLabel (g, "ON THE STAGE | CLICK TO CHOOSE, DOUBLE-CLICK ON OR OFF", { la.getX(), la.getY() - 14, 260, 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        g.setColour (C::label()); g.setFont (font (11.5f)); g.drawFittedText ("Double-click: on or off the stage", { la.getX() + 2, la.getY() - 20, la.getWidth(), 18 }, juce::Justification::centredLeft, 1, 0.8f);
     }
 
     void paintStage (juce::Graphics& g)
     {
         const auto area = stageArea();
-        g.setColour (juce::Colour (0xff0d1413)); g.fillRoundedRectangle (area.toFloat(), 8.0f);
+        paintWell (g, area.toFloat(), 10.0f);
         // the floor: lines running away from you, and across
         for (int i = 0; i <= 8; ++i)
         {
             const float x = -1.0f + 0.25f * (float) i;
             const auto a = toScreen (x, 0.0f), b = toScreen (x, 1.0f);
-            g.setColour (C::teal().withAlpha (i == 4 ? 0.22f : 0.09f)); g.drawLine (a.x, a.y, b.x, b.y, 1.0f);
+            g.setColour (glass::veil (i == 4 ? 0.3f : 0.13f)); g.drawLine (a.x, a.y, b.x, b.y, 1.0f);
         }
         for (int i = 0; i <= 4; ++i)
         {
             const float y = 0.25f * (float) i;
             const auto a = toScreen (-1.0f, y), b = toScreen (1.0f, y);
-            g.setColour (C::teal().withAlpha (0.09f)); g.drawLine (a.x, a.y, b.x, b.y, 1.0f);
+            g.setColour (glass::veil (0.13f)); g.drawLine (a.x, a.y, b.x, b.y, 1.0f);
         }
-        g.setColour (C::dim()); g.setFont (caps (7.5f));
+        g.setColour (C::label()); g.setFont (font (11.0f));
         const auto fl = toScreen (-1.0f, 0.0f), fr = toScreen (1.0f, 0.0f), bk = toScreen (0.0f, 1.0f);
         g.drawText ("L", (int) fl.x - 4, (int) fl.y + 4, 12, 12, juce::Justification::centred);
         g.drawText ("R", (int) fr.x - 8, (int) fr.y + 4, 12, 12, juce::Justification::centred);
-        g.drawText ("BACK", (int) bk.x - 30, (int) bk.y - 18, 60, 12, juce::Justification::centred);
-        g.drawText ("YOU", (int) area.getCentreX() - 30, area.getBottom() - 18, 60, 12, juce::Justification::centred);
+        g.drawText ("Back", (int) bk.x - 30, (int) bk.y - 18, 60, 12, juce::Justification::centred);
+        g.drawText ("You", (int) area.getCentreX() - 30, area.getBottom() - 18, 60, 12, juce::Justification::centred);
 
         // the chosen node's path for one lap
         if (auto* p = node(); p != nullptr && p->on && p->travels())
@@ -308,10 +306,10 @@ public:
         if (sel >= 0) paintNode (g, sel, true);
 
         if (drawing)
-            paintLabel (g, "DRAW THE PATH: PRESS ON THE STAGE AND DRAW, THEN LET GO", area.reduced (12).removeFromTop (14), juce::Justification::centred, 7.5f, C::amber());
+            paintLabel (g, "Draw the path: press on the stage and draw, then let go", area.reduced (12).removeFromTop (16), juce::Justification::centred, 9.0f, C::amber());
         else if (hint.isNotEmpty())
-            paintLabel (g, hint, area.reduced (12).removeFromTop (14), juce::Justification::centred, 7.5f, C::amber());
-        paintLabel (g, "DRAG A SOUND TO PLACE IT. MOVING IT DOES NOT CHANGE HOW LOUD IT IS.", { area.getX(), area.getY() - 14, area.getWidth(), 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+            paintLabel (g, hint, area.reduced (12).removeFromTop (16), juce::Justification::centred, 9.0f, C::amber());
+        g.setColour (C::label()); g.setFont (font (12.0f)); g.drawFittedText ("Drag a sound to place it. Moving it does not change how loud it is", { area.getX() + 2, area.getY() - 20, area.getWidth(), 18 }, juce::Justification::centredLeft, 1, 0.8f);
     }
 
     void paintNode (juce::Graphics& g, int k, bool chosen)
@@ -330,25 +328,28 @@ public:
         g.setColour (col.withAlpha (p.on ? 0.95f : 0.25f));
         g.fillEllipse (c.x - r, c.y - r, 2.0f * r, 2.0f * r);
         if (p.locked) { g.setColour (C::amber()); g.drawEllipse (c.x - r - 2.0f, c.y - r - 2.0f, 2.0f * r + 4.0f, 2.0f * r + 4.0f, 1.5f); }
-        if (chosen) { g.setColour (juce::Colours::white.withAlpha (0.9f)); g.drawEllipse (c.x - r - 4.0f, c.y - r - 4.0f, 2.0f * r + 8.0f, 2.0f * r + 8.0f, 1.5f); }
+        if (chosen) { g.setColour (glass::ink (0)); g.drawEllipse (c.x - r - 4.0f, c.y - r - 4.0f, 2.0f * r + 8.0f, 2.0f * r + 8.0f, 1.5f); }
         // a lane's number inside it (the first letter for a layer); the chosen one's name over it
-        g.setColour (juce::Colour (0xff0d1413).withAlpha (p.on ? 0.9f : 0.5f)); g.setFont (caps (r > 8.0f ? 8.0f : 7.0f));
+        g.setColour (glass::page().withAlpha (p.on ? 1.0f : 0.5f)); g.setFont (font (r > 8.0f ? 10.5f : 8.5f, true));
         g.drawText (badge (k), juce::Rectangle<float> (c.x - r, c.y - r, 2.0f * r, 2.0f * r).toNearestInt(), juce::Justification::centred, false);
         if (chosen)
         {
-            g.setColour (C::text()); g.setFont (font (10.5f));
-            g.drawText (shortName (k), (int) (c.x - 80.0f), (int) (c.y - r - 17.0f), 160, 12, juce::Justification::centred, true);
+            // its name, on a small sheet of the display so that the nodes behind it do not run through it
+            const auto f = font (12.0f); const float w = std::min (170.0f, nsui::textW (f, shortName (k)) + 16.0f);
+            const auto on = juce::Rectangle<float> (w, 18.0f).withCentre ({ juce::jlimit ((float) stageArea().getX() + 0.5f * w + 4.0f, (float) stageArea().getRight() - 0.5f * w - 4.0f, c.x), c.y - r - 13.0f });
+            g.setColour (glass::page().withAlpha (0.88f)); g.fillRoundedRectangle (on, 9.0f); g.setColour (glass::veil (0.25f)); g.drawRoundedRectangle (on, 9.0f, 1.0f);
+            g.setColour (C::text()); g.setFont (f); g.drawText (shortName (k), on.toNearestInt().reduced (6, 0), juce::Justification::centred, true);
         }
     }
 
     void paintSide (juce::Graphics& g)
     {
         const auto s = sideArea();
-        juce::String title = "NOTHING CHOSEN";
+        juce::String title = "Nothing chosen";
         if (sel >= 0) title = rowName (sel);
-        paintLabel (g, title.toUpperCase(), { s.getX(), s.getY(), s.getWidth(), 14 }, juce::Justification::centredLeft, 9.0f, C::text());
-        paintLabel (g, "HOW IT TRAVELS", { s.getX(), travel.getY() - 16, s.getWidth(), 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
-        paintLabel (g, "THE ROOM AROUND THE STAGE, AND THE LOW END IN THE MIDDLE", { stageArea().getX(), roomTop, stageArea().getWidth(), 12 }, juce::Justification::centredLeft, 7.0f, C::dim());
+        g.setColour (C::text()); g.setFont (glass::display (15.0f)); g.drawFittedText (title, { s.getX(), s.getY() - 2, s.getWidth(), 18 }, juce::Justification::centredLeft, 1, 0.8f);
+        g.setColour (C::label()); g.setFont (font (12.0f)); g.drawText ("How it travels", s.getX() + 2, travel.getY() - 19, s.getWidth(), 18, juce::Justification::centredLeft);
+        g.drawText ("The room around the stage, and the low end in the middle", stageArea().getX() + 2, roomTop - 4, stageArea().getWidth(), 18, juce::Justification::centredLeft);
     }
 
     // ---------------------------------------------------------------- the mouse
@@ -389,7 +390,7 @@ public:
         auto& p = ctx.P().stereo.places[(size_t) dragging];
         if (! moved && e.position.getDistanceFrom (dragFrom) < 2.0f) return;
         moved = true;
-        if (p.locked) { hint = "LOCKED TO THE MIDDLE. UNLOCK IT TO MOVE IT."; repaint (stageArea()); return; }
+        if (p.locked) { hint = "Locked to the middle. Unlock it to move it"; repaint (stageArea()); return; }
         float x = 0.0f, y = 0.0f;
         fromScreen (e.position, x, y);
         p.on = true; p.x = x; p.y = y;
@@ -480,7 +481,7 @@ private:
     {
         const int layer = nb::layerOfStageNode (sel);
         const int d = nb::drumsIndex (layer);
-        if (d < 0) { hint = "SPREAD IS FOR THE LANES OF A DRUMS LAYER: CHOOSE ONE OF ITS LANES."; repaint(); return; }
+        if (d < 0) { hint = "Spread is for the lanes of a Drums layer: choose one of its lanes"; repaint(); return; }
         for (int lane = 0; lane < nb::kNumPads; ++lane)
         {
             auto& p = ctx.P().stereo.places[(size_t) nb::stageNodeOfLane (d, lane)];

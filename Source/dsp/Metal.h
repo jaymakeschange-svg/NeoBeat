@@ -14,9 +14,12 @@
 // Delay lengths come from inharmonic ratios against baseHz, so the network
 // rings as a dense, clangy cluster rather than a comb. The lengths can follow
 // the hit's pitch gesture (rubbery metal) and wobble slowly (liquid metal).
+//
+// All eight lines are worked out side by side, four at a time; the lines a sound does not use carry nothing.
 #pragma once
 
 #include "Core.h"
+#include "../neobeat/dsp/FastMath.h"
 #include <array>
 #include <vector>
 
@@ -44,6 +47,7 @@ struct MetalSpec
 
 class MetalNetwork
 {
+    using F4 = nb::F4;
 public:
     static constexpr int kMaxLines = 8;
 
@@ -53,17 +57,16 @@ public:
         // Enough for a 12 Hz loop, so the lowest lines can still be swept down.
         size = 1;
         while (size < (int) (sampleRate / 12.0f) + 8) size <<= 1;
-        for (auto& b : buffer) b.assign ((size_t) size, 0.0f);
+        line.assign ((size_t) (kMaxLines * size), 0.0f);
         reset();
     }
 
     void reset() noexcept
     {
-        for (auto& b : buffer) std::fill (b.begin(), b.end(), 0.0f);
+        std::fill (line.begin(), line.end(), 0.0f);
         lp.fill (0.0f);
         write = 0;
-        dcIn = dcOutL = dcOutR = 0.0f;
-        dcInR = 0.0f;
+        dcOutL = dcOutR = 0.0f;
     }
 
     void configure (const MetalSpec& s, uint32_t seed) noexcept
@@ -96,6 +99,11 @@ public:
             outRight[(size_t) i] = lerp (l, rr, clampf (s.width, 0.0f, 1.0f));
             mixSign[(size_t) i] = s.invert > 0.5f ? (float) inSign[(i + 3) % kMaxLines] : 1.0f;
         }
+        for (int i = n; i < kMaxLines; ++i)
+        {
+            whole[(size_t) i] = 1;
+            inGain[(size_t) i] = outLeft[(size_t) i] = outRight[(size_t) i] = mixSign[(size_t) i] = loss[(size_t) i] = part[(size_t) i] = 0.0f;
+        }
         lpCoef = smoothingCoefficient (1.0f / (kTwoPi * clampf (s.brightHz, 200.0f, 0.45f * sampleRate)), sampleRate);
         dcCoef = smoothingCoefficient (1.0f / (kTwoPi * 25.0f), sampleRate);
         setPitch (0.0f, 0.0f, 0.0f);
@@ -114,7 +122,8 @@ public:
             if (spec.modCents != 0.0f)
                 semis += 0.01f * spec.modCents * std::sin (modPhase[(size_t) i] + kTwoPi * spec.modHz * modRate[(size_t) i] * timeSeconds);
             const float len = clampf (lengths[(size_t) i] / semitonesToRatio (semis), 2.0f, (float) size - 4.0f);
-            current[(size_t) i] = len;
+            // read between two samples, so the lengths can move smoothly: (whole + 1) and whole back
+            whole[(size_t) i] = (int) len; part[(size_t) i] = 1.0f - (len - (float) whole[(size_t) i]);
             loss[(size_t) i] = std::exp (-6.907755f * len / (std::max (spec.t60, 0.01f) * sampleRate));
         }
     }
@@ -122,59 +131,58 @@ public:
     // Per sample: excite with `input` (mono) and return the stereo ring.
     void process (float input, float& left, float& right) noexcept
     {
-        std::array<float, kMaxLines> out {};
-        float sum = 0.0f;
-        for (int i = 0; i < n; ++i)
+        const int mask = size - 1;
+        std::array<float, kMaxLines> older, newer;
+        for (int i = 0; i < kMaxLines; ++i)
         {
-            // Fractional read (linear interpolation) so the lengths can move smoothly.
-            const float pos = (float) write - current[(size_t) i];
-            const float fl = std::floor (pos);
-            const float frac = pos - fl;
-            const int i0 = ((int) fl) & (size - 1), i1 = (i0 + 1) & (size - 1);
-            const auto& b = buffer[(size_t) i];
-            const float o = b[(size_t) i0] + frac * (b[(size_t) i1] - b[(size_t) i0]);
-            out[(size_t) i] = o;
-            lp[(size_t) i] += lpCoef * (o - lp[(size_t) i]);
-            const float v = lp[(size_t) i] * loss[(size_t) i];
-            sum += v;
+            const int at = write - whole[(size_t) i];
+            older[(size_t) i] = line[(size_t) (kMaxLines * ((at - 1) & mask) + i)];
+            newer[(size_t) i] = line[(size_t) (kMaxLines * (at & mask) + i)];
+        }
+        std::array<F4, 2> out, ring;
+        F4 all;
+        for (size_t h = 0; h < 2; ++h)
+        {
+            const F4 from = F4::load (&older[4 * h]);
+            out[h] = from + F4::load (&part[4 * h]) * (F4::load (&newer[4 * h]) - from);
+            F4 low = F4::load (&lp[4 * h]); low += F4 (lpCoef) * (out[h] - low); low.store (&lp[4 * h]);
+            ring[h] = low * F4::load (&loss[4 * h]); all += ring[h];
         }
         // Householder reflection: y = v - (2/n) * sum(v), then the sign pattern. Orthogonal.
-        const float k = 2.0f / (float) n;
-        float l = 0.0f, r = 0.0f;
-        for (int i = 0; i < n; ++i)
+        const F4 mirror (2.0f / (float) n * sumOf (all));
+        F4 l, r;
+        for (size_t h = 0; h < 2; ++h)
         {
-            const float v = lp[(size_t) i] * loss[(size_t) i];
-            float y = mixSign[(size_t) i] * (v - k * sum) + inGain[(size_t) i] * input;
-            y = safety (y);
-            buffer[(size_t) i][(size_t) write] = flushTiny (y);
-            l += outLeft[(size_t) i] * out[(size_t) i];
-            r += outRight[(size_t) i] * out[(size_t) i];
+            safety (F4::load (&mixSign[4 * h]) * (ring[h] - mirror) + F4::load (&inGain[4 * h]) * F4 (input)).store (&line[(size_t) (kMaxLines * write) + 4 * h]);
+            l += F4::load (&outLeft[4 * h]) * out[h];
+            r += F4::load (&outRight[4 * h]) * out[h];
         }
-        write = (write + 1) & (size - 1);
+        write = (write + 1) & mask;
         // Remove any slow offset so the layer sits cleanly over the sub.
-        dcOutL += dcCoef * (l - dcOutL);
-        dcOutR += dcCoef * (r - dcOutR);
-        left = l - dcOutL;
-        right = r - dcOutR;
+        const float sumL = sumOf (l), sumR = sumOf (r);
+        dcOutL += dcCoef * (sumL - dcOutL);
+        dcOutR += dcCoef * (sumR - dcOutR);
+        left = sumL - dcOutL;
+        right = sumR - dcOutR;
     }
 
-    int lineCount() const noexcept { return n; }
-
 private:
-    // Straight line below 0.9; above that it bends smoothly towards 1.8. Never reached at normal levels.
-    static float safety (float x) noexcept
+    static float sumOf (F4 x) noexcept { float v[4]; x.store (v); return (v[0] + v[1]) + (v[2] + v[3]); }
+    // Straight line below 0.9; above that it bends smoothly towards 1.8. Never reached at normal levels. What is too small
+    // to matter is taken as nothing.
+    static F4 safety (F4 x) noexcept
     {
-        const float a = std::fabs (x);
-        if (a <= 0.9f) return x;
-        const float over = a - 0.9f;
-        return (x > 0.0f ? 1.0f : -1.0f) * (0.9f + over / (1.0f + over / 0.9f));
+        const F4 a = F4::size (x), knee (0.9f), over = F4::most (F4 (0.0f), a - knee);
+        const F4 y = F4::withSign (knee + over / (F4 (1.0f) + over * F4 (1.0f / 0.9f)), F4::signOf (x));
+        return F4::pick (a > knee, y, x) & (a > F4 (1.0e-20f));
     }
 
     MetalSpec spec;
     float sampleRate = 48000.0f;
     int n = 6, size = 4096, write = 0;
-    std::array<std::vector<float>, kMaxLines> buffer;
-    std::array<float, kMaxLines> lengths {}, current {}, loss {}, lp {}, inGain {}, outLeft {}, outRight {}, mixSign {}, modPhase {}, modRate {};
-    float lpCoef = 0.5f, dcCoef = 0.001f, dcIn = 0.0f, dcInR = 0.0f, dcOutL = 0.0f, dcOutR = 0.0f;
+    std::vector<float> line;                      // sample after sample, all eight lines beside each other
+    std::array<int, kMaxLines> whole {};
+    std::array<float, kMaxLines> lengths {}, part {}, loss {}, lp {}, inGain {}, outLeft {}, outRight {}, mixSign {}, modPhase {}, modRate {};
+    float lpCoef = 0.5f, dcCoef = 0.001f, dcOutL = 0.0f, dcOutR = 0.0f;
 };
 } // namespace ls

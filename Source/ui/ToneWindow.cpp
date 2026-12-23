@@ -73,41 +73,40 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0x55000000));
-        paintPlate (g, getLocalBounds().toFloat(), 20.0f);
-        paintLabel (g, "TONE | THE SOUND CHAIN EVERY SOUND PASSES THROUGH", { 22, 18, 560, 18 }, juce::Justification::centredLeft, 11.0f);
-        paintLabel (g, "LANES  >  COLOUR  >  COMPRESSOR  >  TRANSIENT  >  DISPERSER  >  EQ  >  MASTER  >  PEAK CONTROL",
-                    { 22, 42, 900, 14 }, juce::Justification::centredLeft, 7.5f, C::dim());
+        glass::on (glass::On::Page); glass::sheet (g, *this, getLocalBounds().toFloat().reduced (3.0f), 20.0f);
+        g.setColour (glass::ink (0)); g.setFont (glass::display (20.0f)); g.drawText ("Tone", 22, 12, 200, 26, juce::Justification::centredLeft);
+        g.setColour (glass::ink (1)); g.setFont (glass::sans (12.5f));
+        g.drawText ("What every sound passes through, in this order: the lanes, Colour, the bus compressor, the transient designer, the disperser, the mastering EQ, the master, and the peak control.", 22, 38, getWidth() - 280, 20, juce::Justification::centredLeft, true);
         for (const auto& gr : groups)
         {
             paintWell (g, gr.area.toFloat());
-            paintLabel (g, gr.title, gr.area.withHeight (22).withTrimmedLeft (10), juce::Justification::centredLeft, 8.0f);
+            g.setColour (glass::ink (0)); g.setFont (glass::display (14.5f)); g.drawText (glass::say (gr.title), gr.area.withHeight (28).withTrimmedLeft (12), juce::Justification::centredLeft, true);
         }
     }
 
     void resized() override
     {
-        close.setBounds (getWidth() - 100, 20, 80, 30);
-        defaults.setBounds (getWidth() - 236, 20, 128, 30);
+        close.setBounds (getWidth() - 100, 18, 80, 28);
+        defaults.setBounds (getWidth() - 246, 18, 138, 28);
         groups.clear();
         const int top = 70, h = getHeight() - top - 16;
         int x = 16;
         auto group = [&] (const juce::String& title, int w) { groups.push_back ({ title, { x, top, w, h } }); x += w + 10; return juce::Rectangle<int> (x - w - 10, top, w, h); };
         // Colour: the modes in two rows of four, the amount under them
-        auto a = group ("COLOUR", 256);
-        for (int m = 0; m < modes.size(); ++m) modes[m]->setBounds (a.getX() + 8 + (m % 4) * 60, a.getY() + 30 + (m / 4) * 34, 56, 28);
-        colour->setBounds (a.getCentreX() - 39, a.getY() + 104, 78, 92);
-        auto b = group ("BUS COMPRESSOR", 246);
-        compOn->setBounds (b.getRight() - 66, b.getY() + 3, 58, 20);
-        for (int i = 0; i < 5; ++i) comp[i]->setBounds (b.getX() + 6 + (i % 3) * 78, b.getY() + 28 + (i / 3) * 96, 76, 92);
-        auto t = group ("TRANSIENT DESIGNER", 246);
-        pointOn->setBounds (t.getRight() - 66, t.getY() + 3, 58, 20);
-        for (int i = 0; i < 3; ++i) point[i]->setBounds (t.getX() + 6 + i * 78, t.getY() + 28, 76, 92);
-        auto d = group ("DISPERSER", 246);
-        dispOn->setBounds (d.getRight() - 66, d.getY() + 3, 58, 20);
-        for (int i = 0; i < 3; ++i) disp[i]->setBounds (d.getX() + 6 + i * 78, d.getY() + 28, 76, 92);
-        auto e = group ("MASTERING EQ", 324);
-        for (int i = 0; i < 4; ++i) eq[i]->setBounds (e.getX() + 6 + i * 78, e.getY() + 28, 76, 92);
+        auto a = group ("COLOUR", 248);
+        for (int m = 0; m < modes.size(); ++m) modes[m]->setBounds (a.getX() + 8 + (m % 4) * 58, a.getY() + 34 + (m / 4) * 34, 56, 28);
+        colour->setBounds (a.getCentreX() - 39, a.getY() + 108, 78, 90);
+        auto b = group ("BUS COMPRESSOR", 234);
+        compOn->setBounds (b.getRight() - 58, b.getY() + 5, 48, 20);
+        for (int i = 0; i < 5; ++i) comp[i]->setBounds (b.getX() + 4 + (i % 3) * 76, b.getY() + 34 + (i / 3) * 94, 74, 90);
+        auto t = group ("TRANSIENT DESIGNER", 234);
+        pointOn->setBounds (t.getRight() - 58, t.getY() + 5, 48, 20);
+        for (int i = 0; i < 3; ++i) point[i]->setBounds (t.getX() + 4 + i * 76, t.getY() + 34, 74, 90);
+        auto d = group ("DISPERSER", 234);
+        dispOn->setBounds (d.getRight() - 58, d.getY() + 5, 48, 20);
+        for (int i = 0; i < 3; ++i) disp[i]->setBounds (d.getX() + 4 + i * 76, d.getY() + 34, 74, 90);
+        auto e = group ("MASTERING EQ", 312);
+        for (int i = 0; i < 4; ++i) eq[i]->setBounds (e.getX() + 4 + i * 76, e.getY() + 34, 74, 90);
     }
 
     void refresh() override

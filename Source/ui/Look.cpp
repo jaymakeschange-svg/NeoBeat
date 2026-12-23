@@ -1,4 +1,5 @@
-// NeoBeat 2.0 — the Chrome Pearl look: chassis, plates, wells, pearl, LCDs, gems, knobs.
+// NeoBeat 3.1 — what is NeoBeat's own among the widgets: the colours of its effects and sources, its knob, and the words
+// for what things move and where hits are sent. The drawing itself is in Glass.cpp.
 #include "UI.h"
 
 namespace ui
@@ -25,7 +26,8 @@ juce::Colour C::mod (nb::ModSrc s)
     // the dock's ten sources, then the eight levers (step 5): warm metals, apart from the dock's colours
     static const juce::uint32 c[] = { 0xff14907f, 0xffc63c86, 0xffc9620e, 0xff5d52c9, 0xff2f6fc4, 0xff8a5a00, 0xff5f7010, 0xff2f7a46, 0xffb8322a, 0xff9a3d3d,
                                       0xffd98c2b, 0xff3a8fb0, 0xffc0502f, 0xff7a6fd0, 0xff4c9a5a, 0xffb0739a, 0xffa08a2a, 0xff2f8f9a };
-    return juce::Colour (c[(size_t) juce::jlimit (0, (int) nb::ModSrc::Count - 1, (int) s)]);
+    const juce::Colour base (c[(size_t) juce::jlimit (0, (int) nb::ModSrc::Count - 1, (int) s)]);
+    return glass::darkInk() ? base : base.interpolatedWith (juce::Colours::white, 0.42f);          // dark ink on light; its light on dark
 }
 
 
@@ -63,8 +65,8 @@ juce::String fxFamily (const nb::CellFx& fx)
 }
 nb::CellFx fxFromIndex (int i)
 {
-    if (i == 24) return nb::CellFx::friction (nb::StretchParams());
-    if (i == 25) return nb::CellFx::bouncing (nb::BounceParams());
+    if (i == 24) return nb::CellFx::friction (nb::StretchParams::fresh());
+    if (i == 25) return nb::CellFx::bouncing (nb::BounceParams::fresh());
     return nb::CellFx::library ((nb::MatrixFx) juce::jlimit (0, 23, i));
 }
 int fxIndex (const nb::CellFx& fx)
@@ -86,11 +88,6 @@ juce::String noteName (int note)
     static const char* n[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     return juce::String (n[(size_t) ((note % 12 + 12) % 12)]) + juce::String (note / 12 - 2);   // Ableton naming: C3 = 60
 }
-
-// The drawing itself, the look and feel, and Segmented now live in Source/shared/Ui.h, which all three
-// plugins draw with. What is left here is NeoBeat's own: the colours of its effect families and mod
-// sources, the names of its effects, its Knob - which is a mod destination as well as a control - and its
-// LcdBox.
 
 // ------------------------------------------------------------------ the knob
 Knob::Knob (Ctx& c, juce::String l, float lo, float hi, float def, bool logScale)
@@ -130,75 +127,37 @@ void Knob::syncFromParam()
 
 void Knob::paint (juce::Graphics& g)
 {
-    auto b = getLocalBounds();
-    paintLabel (g, label, b.removeFromTop (12), juce::Justification::centred, 7.5f, main ? C::text() : C::label());
-    auto valueArea = b.removeFromBottom (15);
-    const float size = (float) std::min (b.getWidth(), b.getHeight()) - 2.0f;
-    auto area = juce::Rectangle<float> (size, size).withCentre (b.toFloat().getCentre());
-    const float cx = area.getCentreX(), cy = area.getCentreY();
-    const float rKnob = size * 0.5f - 7.0f;
-    const float a0 = -2.356f, a1 = 2.356f;
+    glass::stand (*this);
+    const auto r = getLocalBounds().toFloat(); const auto L = nsui::knobFace (r); const auto c = L.centre; const float k = L.scale;
     float norm = param != nullptr ? param->getValue() : toNorm (value);
     if (param != nullptr && isLog) norm = toNorm (value);
-    const float ang = a0 + (a1 - a0) * juce::jlimit (0.0f, 1.0f, norm);
-    // track and value arc
-    auto arc = [&] (float r, float s, float e, juce::Colour col, float w)
-    {
-        juce::Path p; p.addCentredArc (cx, cy, r, r, 0.0f, std::min (s, e), std::max (s, e), true);
-        g.setColour (col); g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    };
-    arc (rKnob + 4.0f, a0, a1, juce::Colour (0x40586560), 2.5f);
-    arc (rKnob + 4.0f, a0, ang, juce::Colour (0xa01f2925), 2.5f);
-    // mod rings: the routes that reach this knob
-    int ring = 0;
-    if (dest.isNotEmpty())
-        for (const auto& r : ctx.P().mod.routes)
-        {
-            const juce::String d (r.dest);
-            bool hit = d == dest;
-            if (! hit && dest.startsWith ("pad/")) { auto parts = juce::StringArray::fromTokens (dest, "/", ""); hit = parts.size() == 3 && d == "pad/*/" + parts[2]; }
-            if (! hit) continue;
-            const float rr = rKnob + 8.5f + 4.0f * ring++;
-            const float e = juce::jlimit (a0, a1, ang + (a1 - a0) * r.depth);
-            arc (rr, ang, e, C::mod (r.src), 3.0f);
-            g.setColour (C::mod (r.src)); g.fillEllipse (cx + rr * std::sin (e) - 2.5f, cy - rr * std::cos (e) - 2.5f, 5.0f, 5.0f);
-            if (ring >= 3) break;
-        }
-    if (dropHover) { g.setColour (C::mod (ctx.dockSrc).withAlpha (0.7f)); g.drawEllipse (area.reduced (1.0f), 2.0f); }
+    norm = juce::jlimit (0.0f, 1.0f, norm);
+    glass::KnobFace f; f.text = toText ? toText (value) : juce::String (value, 2); f.label = effect && (hot || gripped) && on ? f.text : label;
+    f.amount = norm; f.main = main; f.colour = glass::tint (glass::accent()); f.on = ! effect || on; f.core = effect && on;
+    if (minV < 0.0f && maxV > 0.0f && std::abs (minV + maxV) < 0.02f * (maxV - minV)) f.from = toNorm (0.0f);        // nothing in the middle: the arc runs from there
     // a lever being touched lights everything it moves, in its colour (step 5)
     if (ctx.litLever >= 0 && dest.isNotEmpty() && leverMoves (ctx.P(), ctx.litLever, dest))
     {
-        const auto col = C::mod ((nb::ModSrc) ((int) nb::ModSrc::Lever1 + ctx.litLever));
-        g.setColour (col.withAlpha (0.25f)); g.fillEllipse (area.reduced (2.0f));
-        g.setColour (col); g.drawEllipse (area.reduced (1.0f), 2.5f);
+        const auto col = glass::lamp (glass::accent()); g.setGradientFill (juce::ColourGradient (col.withAlpha (0.55f), c.x, c.y, col.withAlpha (0.0f), c.x + 34.0f * k, c.y, true)); g.fillEllipse (juce::Rectangle<float> (68.0f * k, 68.0f * k).withCentre (c)); f.lit = true;
     }
-    // knurled edge
-    const int ticks = 36;
-    for (int i = 0; i < ticks; ++i)
-    {
-        const float t = juce::MathConstants<float>::twoPi * i / ticks;
-        g.setColour (i % 2 ? juce::Colour (0xff7e8b85) : juce::Colour (0xfff6f9f7));
-        g.drawLine (cx + (rKnob - 1.0f) * std::sin (t), cy - (rKnob - 1.0f) * std::cos (t), cx + rKnob * std::sin (t), cy - rKnob * std::cos (t), 2.0f);
-    }
-    auto cap = juce::Rectangle<float> (rKnob * 2.0f - 6.0f, rKnob * 2.0f - 6.0f).withCentre ({ cx, cy });
-    if (main) { g.setColour (C::glow().withAlpha (0.55f)); g.fillEllipse (cap.expanded (5.0f)); }
-    juce::ColourGradient cg (juce::Colours::white, cap.getX() + cap.getWidth() * 0.35f, cap.getY() + cap.getHeight() * 0.28f,
-                             juce::Colour (0xff56625c), cap.getRight(), cap.getBottom(), true);
-    cg.addColour (0.22, juce::Colour (0xffe2e8e4)); cg.addColour (0.58, juce::Colour (0xff9ca9a2));
-    g.setGradientFill (cg); g.fillEllipse (cap);
-    g.setColour (juce::Colour (0x66000000)); g.drawEllipse (cap, 1.0f);
-    const float pr0 = cap.getWidth() * 0.18f, pr1 = cap.getWidth() * 0.46f;
-    g.setColour (juce::Colour (0xff1b2420));
-    g.drawLine (cx + pr0 * std::sin (ang), cy - pr0 * std::cos (ang), cx + pr1 * std::sin (ang), cy - pr1 * std::cos (ang), 2.6f);
-    // value
-    const juce::String txt = toText ? toText (value) : juce::String (value, 2);
-    g.setFont (font (10.5f));
-    const int tw = std::min (valueArea.getWidth(), (int) textW (g.getCurrentFont(), txt) + 12);
-    auto vr = valueArea.withSizeKeepingCentre (tw, 14).toFloat();
-    paintLcd (g, vr, 4.0f);
-    g.setColour (C::lcdText());
-    g.drawText (txt, vr.toNearestInt(), juce::Justification::centred, true);
+    glass::paintKnob (g, r, f);
+    // the routes that reach this knob: a ring each, outside its own, from where it stands to as far as they move it
+    int ring = 0; const float a0 = -2.356f, a1 = 2.356f, at = a0 + (a1 - a0) * norm;
+    if (dest.isNotEmpty())
+        for (const auto& t : ctx.P().mod.routes)
+        {
+            const juce::String d (t.dest);
+            bool hit = d == dest;
+            if (! hit && dest.startsWith ("pad/")) { auto parts = juce::StringArray::fromTokens (dest, "/", ""); hit = parts.size() == 3 && d == "pad/*/" + parts[2]; }
+            if (! hit) continue;
+            const float rr = (27.6f + 3.0f * (float) ring++) * k, e = juce::jlimit (a0, a1, at + (a1 - a0) * t.depth);
+            juce::Path p; p.addCentredArc (c.x, c.y, rr, rr, 0.0f, std::min (at, e), std::max (at, e), true); g.setColour (C::mod (t.src)); g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ c.x + rr * std::sin (e), c.y - rr * std::cos (e) }));
+            if (ring >= 3) break;
+        }
+    if (dropHover) { g.setColour (C::mod (ctx.dockSrc)); g.drawEllipse (juce::Rectangle<float> (56.0f * k, 56.0f * k).withCentre (c), 1.8f); }
 }
+void Knob::setSwitch (bool nowOn) { if (! effect || nowOn != on) { effect = true; on = nowOn; repaint(); } }
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
@@ -253,12 +212,16 @@ void Knob::mouseDown (const juce::MouseEvent& e)
         });
         return;
     }
+    // an effect's name is its switch (a click there, not a drag from there)
+    onName = effect && e.position.y >= nsui::knobFace (getLocalBounds().toFloat()).label.getY() - 1.0f; gripped = true;
     dragStartNorm = toNorm (value);
     if (param != nullptr && ! gesture) { param->beginChangeGesture(); gesture = true; }
+    if (effect) repaint();
 }
 void Knob::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
+    if (effect && ! on) { if (std::abs (e.getDistanceFromDragStartY()) < 3) return; setSwitch (true); if (onSwitch) onSwitch (true); }       // turning an effect that is off switches it on
     const float sens = e.mods.isShiftDown() ? 0.0015f : 0.0055f;
     const float n = juce::jlimit (0.0f, 1.0f, dragStartNorm - (float) e.getDistanceFromDragStartY() * sens + (float) e.getDistanceFromDragStartX() * sens * 0.5f);
     setValue (fromNorm (n), true);
@@ -266,6 +229,8 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
 void Knob::mouseUp (const juce::MouseEvent& e)
 {
     if (param != nullptr && gesture) { param->endChangeGesture(); gesture = false; }
+    if (onName && ! e.mouseWasDraggedSinceMouseDown() && ! e.mods.isPopupMenu()) { setSwitch (! on); if (onSwitch) onSwitch (on); }
+    if (gripped && effect) repaint(); gripped = onName = false;
     if (e.mouseWasDraggedSinceMouseDown() && onDragEnd) onDragEnd();
 }
 void Knob::mouseDoubleClick (const juce::MouseEvent&)
@@ -292,14 +257,13 @@ void Knob::itemDropped (const SourceDetails& d)
 
 void LcdBox::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    paintLcd (g, r);
-    auto t = getLocalBounds().reduced (10, 4);
-    if (line2.isEmpty()) { g.setColour (C::lcdText()); g.setFont (font (std::min (15.0f, r.getHeight() * 0.5f), true)); g.drawText (line1, t, juce::Justification::centredLeft, true); return; }
-    g.setColour (C::lcdText()); g.setFont (font (std::min (15.0f, r.getHeight() * 0.36f), true));
-    g.drawText (line1, t.removeFromTop (t.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
-    g.setColour (C::lcdDim()); g.setFont (font (std::min (11.5f, r.getHeight() * 0.27f)));
-    g.drawText (line2, t, juce::Justification::topLeft, true);
+    glass::stand (*this);
+    auto t = getLocalBounds(); const float h = (float) t.getHeight();
+    if (line2.isEmpty()) { g.setColour (glass::ink (0)); g.setFont (glass::sans (std::min (15.0f, h * 0.55f))); g.drawText (glass::say (line1), t, juce::Justification::centredLeft, true); return; }
+    g.setColour (glass::ink (0)); g.setFont (glass::sans (std::min (15.0f, h * 0.42f)));
+    g.drawText (glass::say (line1), t.removeFromTop (t.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
+    g.setColour (glass::ink (1)); g.setFont (glass::sans (std::min (12.5f, h * 0.34f)));
+    g.drawText (glass::say (line2), t, juce::Justification::topLeft, true);
 }
 
 // ------------------------------------------------------------------ shared helpers
@@ -364,13 +328,14 @@ juce::String leverTargetText (const juce::String& d)
     }
     if (d == "swing") return "The swing";
     if (d == "jack") return "IDM Jack's density, while Jack is held";
+    if (d == "scene") return "The scene: up plays the other one, down the chosen one, the middle leaves it to the chain";
     return destLabel (d);
 }
 
 juce::String leverValueText (float v)
 {
     const int d = juce::roundToInt ((v - 0.5f) * 200.0f);
-    return d == 0 ? juce::String ("MIDDLE") : (d > 0 ? "+" : "") + juce::String (d) + " %";
+    return d == 0 ? juce::String ("middle") : (d > 0 ? "+" : "") + juce::String (d) + " %";
 }
 
 juce::String destLabel (const juce::String& dest)
@@ -388,6 +353,7 @@ juce::String destLabel (const juce::String& dest)
     if (p[0] == "master") return "Master";
     if (p[0] == "swing") return "Swing";
     if (p[0] == "jack") return "IDM Jack density";
+    if (p[0] == "scene") return "The scene";
     return dest;
 }
 
@@ -432,10 +398,28 @@ nb::SlotSource sourceFromMenu (int r, int base)
     return {};
 }
 
-void Ctx::openWindow (bool fs, int slot, int cell)
+nb::CellFx* Ctx::effectIn (WinHome w)
 {
-    winCell = cell;
-    bandsOpen = false;
+    auto& p = P(); auto& cells = p.matrix.oneShot.cells; auto& zones = p.keymap.zones;
+    if (w.index < 0) return nullptr;
+    if (w.kind == WinHome::Cell) return w.index < (int) cells.size() ? &cells[(size_t) w.index].fx : nullptr;
+    if (w.kind == WinHome::Insert) return w.index < nb::kNumPads * nb::kNumInserts ? &p.padFx[(size_t) (w.index / nb::kNumInserts)].inserts[(size_t) (w.index % nb::kNumInserts)] : nullptr;
+    if (w.kind == WinHome::Zone) return w.index < (int) zones.size() ? &zones[(size_t) w.index].fx : nullptr;
+    return nullptr;
+}
+
+void Ctx::openEffect (WinHome where)
+{
+    const auto* fx = effectIn (where); if (fx == nullptr) return;
+    const bool fs = fx->kind == nb::CellFx::FrictionStretchFx; if (! fs && fx->kind != nb::CellFx::BounceDelayFx) return;
+    openWindow (fs, fs ? fsSlot : bdSlot);
+    winHome = where;
+}
+
+void Ctx::openWindow (bool fs, int slot)
+{
+    winHome = {};
+    bandsOpen = false; chainTab = -1;
     if (fs) { fsSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); fsOpen = true; bdOpen = false; }
     else { bdSlot = juce::jlimit (0, nb::kNumSlots - 1, slot); bdOpen = true; fsOpen = false; }
     if (refreshAll) refreshAll();

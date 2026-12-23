@@ -269,6 +269,37 @@ int main (int argc, char** argv)
         if (! outdir.empty()) { writeWav (outdir + "/bands_lane1.wav", one); writeWav (outdir + "/bands_all.wav", all); }
     }
 
+    std::printf ("10. its hand on the effects\n");
+    {
+        auto only = settings(); only.density = 0.0f; only.extremity = 1.0f; for (auto& x : only.axis) x = false; only.axis[(int) nsr::ChaosAxis::Effect] = true;
+        Rig ra; ra.w->jackSettings.write (only); const Out bare = play (ra, 3.0, { 0.0 });
+        CHECK (maxDiff (bare, plain, 0, 3 * S) == 0.0f, "the Effect axis alone: a kit without effects plays as it is, sample for sample");
+        auto with = [&] (bool held, uint32_t seed)
+        {   // Bounce Delay on lane 1, Friction Stretch on lane 3, one of the library's on lane 5
+            Rig r; auto& fx = r.in.project.padFx; fx[0].inserts[0] = CellFx::bouncing (BounceParams::fresh()); fx[2].inserts[0] = CellFx::friction (StretchParams::fresh()); fx[4].inserts[1] = CellFx::library (MatrixFx::PitchShift);
+            r.w->publishLive (buildLiveState (r.in.project)); r.w->render().renderNow (r.in, SR);
+            auto s = only; s.seed = seed; r.w->jackSettings.write (s); return play (r, 3.0, held ? Plan { 0.0 } : Plan {});
+        };
+        const Out left = with (false, 7), a = with (true, 7), b = with (true, 7), c = with (true, 8);
+        CHECK (finite (a) && peak (a) <= 1.0f && maxDiff (a, left) > 0.03f, "with effects on its lanes it turns them, hit by hit");
+        CHECK (maxDiff (a, b) == 0.0f && maxDiff (a, c) > 0.03f, "the same seed turns them the same way, another seed another way");
+        // and Decay reaches a lane whose hits go through an effect
+        auto param = only; param.axis[(int) nsr::ChaosAxis::Effect] = false; param.axis[(int) nsr::ChaosAxis::Parameter] = true;
+        auto one = [&] (bool held)
+        {
+            Rig r; r.in.project.padFx[0].inserts[0] = CellFx::library (MatrixFx::Chorus); r.w->publishLive (buildLiveState (r.in.project)); r.w->render().renderNow (r.in, SR);
+            r.w->jackSettings.write (param); r.w->jackMask.store (1u); return play (r, 3.0, held ? Plan { 0.0 } : Plan {});
+        };
+        const Out calm = one (false), shaken = one (true); double most = 0.0;       // not only louder or softer: another sound, so no level makes them the same
+        for (int at = 0; at + S / 8 < 3 * S; at += S / 8)
+        {
+            double ab = 0, aa = 1e-12, bb = 1e-12; for (int i = at; i < at + S / 8; ++i) { ab += (double) calm.l[(size_t) i] * shaken.l[(size_t) i]; aa += (double) calm.l[(size_t) i] * calm.l[(size_t) i]; bb += (double) shaken.l[(size_t) i] * shaken.l[(size_t) i]; }
+            if (aa > 1.0e-3 && bb > 1.0e-3) most = std::max (most, 1.0 - ab / std::sqrt (aa * bb));
+        }
+        std::printf ("     a lane through Chorus, its parameters seized: %.0f %% unlike the same hit left alone, at the most\n", 100.0 * most);
+        CHECK (most > 0.02, "decay, tone, drive and the rest reach a lane whose hits go through an effect");
+    }
+
     std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

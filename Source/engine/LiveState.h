@@ -4,13 +4,10 @@
 //
 //   nodes        each node's effect on its hit (scene, lane, step), with its reach and its modulation
 //   inserts      each lane's three inserts
-//   bounce       the Bounce Delay windows, and who they listen to
+//   windows      the Friction Stretch and Bounce Delay windows, and who they listen to
 //   zone effects the key map's
 //   MIDI out     the notes NeoBeat sends
 //   follow       the Layermax rows that follow a lane
-//
-// An effect that cannot run live (Friction Stretch: it needs the whole hit before it can start) is
-// marked prepared: the render worker makes it ahead, as before.
 #pragma once
 
 #include "../neobeat/dsp/LiveFx.h"
@@ -23,10 +20,10 @@ namespace nb
 inline uint32_t nodeKey (int scene, int pad, int step) noexcept { return ((uint32_t) scene << 13) | ((uint32_t) pad << 9) | (uint32_t) step; }
 inline uint32_t nodeFxId (uint32_t key) noexcept { return 0x10000u + key; }
 inline uint32_t insertFxId (int pad, int k) noexcept { return 0x100u + (uint32_t) (pad * 4 + k); }
-inline uint32_t bounceFxId (int slot) noexcept { return 0x200u + (uint32_t) slot; }
+inline uint32_t windowFxId (int window) noexcept { return 0x200u + (uint32_t) window; }
 inline uint32_t zoneFxId (int zone) noexcept { return 0x1000u + (uint32_t) (zone & 0xfff); }
 
-// A cell's effect as a live one (kind 0 when it cannot run live or is empty).
+// A cell's effect as a live one.
 inline LiveSpec liveSpecOf (const CellFx& c)
 {
     LiveSpec s;
@@ -37,15 +34,13 @@ inline LiveSpec liveSpecOf (const CellFx& c)
         for (size_t i = 0; i < s.p.size(); ++i) s.p[i] = i < c.settings.p.size() ? c.settings.p[i] : (i < def.p.size() ? def.p[i] : 0.0f);
     }
     else if (c.kind == CellFx::BounceDelayFx) { s.kind = 2; s.bounce = c.bounce; }
+    else if (c.kind == CellFx::FrictionStretchFx) { s.kind = 3; s.stretch = c.stretch; }
     Hasher h; h.i (s.kind).i ((int) s.fx).u (s.seed);
     for (float v : s.p) h.f (v);
-    const auto& b = s.bounce;
-    h.i (b.rate.tempo).d (b.rate.beats).d (b.rate.ms).f (b.rate.swing).d (b.gridBeats).d (b.gridMs).f (b.bounciness).i (b.maxBounces)
-     .f (b.distStart).f (b.distEnd).f (b.speed).f (b.panRandom).f (b.panCenter).f (b.width).f (b.wet).f (b.tail).u (b.seed);
+    if (s.kind == 2) hashBounce (h, s.bounce); else if (s.kind == 3) hashStretch (h, s.stretch);
     s.version = h.h | 1u;
     return s;
 }
-inline bool isFriction (const CellFx& c) noexcept { return c.kind == CellFx::FrictionStretchFx; }
 
 // The main control of a live effect (what a node's height, and modulation of it, moves).
 struct LiveMain
@@ -58,16 +53,33 @@ struct LiveMain
         if (invert) h = 1.0f - h;
         float v = (log && lo > 0 && hi > 0) ? lo * std::pow (hi / lo, h) : lo + (hi - lo) * h;
         if (s.kind == 2) { s.bounce.bounciness = v; return; }
+        if (s.kind == 3) { s.stretch.stretch = v; return; }
         if (index < 0 || index >= (int) s.p.size()) return;
         if (round) v = std::round (v);
         if (keepSign && s.p[(size_t) index] < 0) v = -v;
         s.p[(size_t) index] = std::min (qhi, std::max (qlo, v));
     }
+    // the height it stands at now
+    float heightOf (const LiveSpec& s) const noexcept
+    {
+        const float v = std::fabs (s.kind == 2 ? s.bounce.bounciness : s.kind == 3 ? s.stretch.stretch : index >= 0 && index < (int) s.p.size() ? s.p[(size_t) index] : 0.0f);
+        const float h = std::min (1.0f, std::max (0.0f, log && lo > 0.0f && hi > 0.0f ? std::log (std::max (1.0e-9f, v) / lo) / std::log (hi / lo) : (v - lo) / (hi - lo)));
+        return invert ? 1.0f - h : h;
+    }
+    // IDM Jack on an effect, for one hit: its main control, up or down by as much as two thirds of its way, and what makes
+    // the two big ones a different thing altogether: how fast the ball flies, how high the tape screeches
+    void push (LiveSpec& s, float by) const noexcept
+    {
+        if (by == 0.0f || ! on) return;
+        apply (s, heightOf (s) + 0.66f * by);
+        if (s.kind == 2) { s.bounce.speed = std::min (1.0f, s.bounce.speed + 0.5f * std::fabs (by)); s.bounce.panRandom = std::min (1.0f, s.bounce.panRandom + std::fabs (by)); s.bounce.climb = std::max (-12.0f, std::min (12.0f, s.bounce.climb + std::round (5.0f * by))); s.bounce.seed += (uint32_t) (1000.0f + 999.0f * by); }
+        if (s.kind == 3) { s.stretch.screechHz = std::min (4000.0f, std::max (100.0f, s.stretch.screechHz * std::exp2 (1.6f * by))); s.stretch.tear = std::min (1.0f, s.stretch.tear + 0.5f * std::fabs (by)); }
+    }
 };
 inline LiveMain liveMainOf (const CellFx& c)
 {
     LiveMain m;
-    if (c.kind != CellFx::Library && c.kind != CellFx::BounceDelayFx) return m;
+    if (c.kind == CellFx::None) return m;
     const MainControl mc = mainControl (c);
     m.on = true; m.index = mc.index; m.lo = mc.lo; m.hi = mc.hi; m.log = mc.log; m.invert = mc.invert; m.keepSign = mc.keepSign;
     if (c.kind == CellFx::Library && mc.index >= 0 && mc.index < (int) matrixFxInfo()[(size_t) c.fx].params.size())
@@ -84,18 +96,20 @@ struct LiveNode
     uint32_t key = 0;
     int scene = 0, pad = 0, step = 0, span = 2, cellIndex = 0;
     float height = 0.5f;
-    bool prepared = false;         // made ahead by the render worker (Friction Stretch in the chain)
     LiveSpec spec;                 // height already applied
     LiveMain main;
     std::vector<ResolvedRoute> routes;   // modulation of the main control
 };
 
-struct LiveBounce
+// The windows: Friction Stretch's eight slots, then Bounce Delay's.
+constexpr int kNumWindows = 2 * kNumSlots;
+struct LiveWindow
 {
     bool on = false;
     SourceKind kind = SourceKind::None; int index = 0;
     uint32_t cellKey = 0;          // Cell source: the node it listens to
-    LiveSpec spec;                 // the bounces without the hit
+    LiveSpec spec;                 // the effect without the hit
+    LiveMain main;
     float level = 0.7f; bool replace = false;
     std::vector<ResolvedRoute> routes;
 };
@@ -107,12 +121,12 @@ struct LiveState
     bool oneShotOn = true;
     std::vector<LiveNode> nodes;                                   // sorted by key
     std::array<std::array<LiveSpec, kNumInserts>, kNumPads> inserts {};
-    std::array<uint8_t, kNumPads> insertMode {};                   // 0 none, 1 live, 2 prepared
-    std::array<LiveBounce, kNumSlots> bounce {};
-    std::array<std::vector<int>, kNumPads> padBounce;              // the Bounce Delay windows listening to each lane
-    std::array<std::vector<int>, GridPattern::kSize> rowBounce;    // ... and to each Layermax row
-    std::vector<LiveSpec> zoneFx;                                  // by zone (kind 0: none, or prepared)
-    std::vector<uint8_t> zonePrepared;
+    std::array<std::array<LiveMain, kNumInserts>, kNumPads> insertMain {};
+    std::array<bool, kNumPads> hasInserts {}, lateInserts {};      // lateInserts: one of them needs the sound a frame ahead
+    std::array<LiveWindow, kNumWindows> windows {};
+    std::array<std::vector<int>, kNumPads> padWindows;             // the windows listening to each lane
+    std::array<std::vector<int>, GridPattern::kSize> rowWindows;   // ... and to each Layermax row
+    std::vector<LiveSpec> zoneFx;                                  // by zone (kind 0: none)
     bool anyLatency = false;       // a spectral effect somewhere: hits are prepared a frame ahead
     MidiSettings midi;
     SongSettings song;
@@ -123,6 +137,16 @@ struct LiveState
     std::array<LayerMix, kNumLayers> layerMix {};                  // each layer's level, mute and solo
     StereoSettings stereo;                                         // the Stereoroom (step 6)
     bool stereoAny = false;                                        // a node on its stage
+
+    // does anything in it go through an effect?
+    bool anyEffect() const noexcept
+    {
+        for (const auto& n : nodes) if (n.spec.on()) return true;
+        for (bool b : hasInserts) if (b) return true;
+        for (const auto& w : windows) if (w.on) return true;
+        for (const auto& f : zoneFx) if (f.on()) return true;
+        return false;
+    }
 
     const LiveNode* nodeAt (int scene, int pad, int step) const noexcept
     {
@@ -135,11 +159,18 @@ struct LiveState
 
 inline void applyBounceMod (BounceParams& p, int param, float m) noexcept
 {
-    float* t[] = { &p.bounciness, &p.distStart, &p.distEnd, &p.speed, &p.panRandom, &p.width, &p.room, &p.wet };
-    const float range[] = { 0.5f, 20.0f, 20.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
-    if (param < 0 || param >= 8) return;
-    *t[param] = std::max (0.0f, *t[param] + m * range[param]);
+    float* t[] = { &p.bounciness, &p.distStart, &p.distEnd, &p.speed, &p.panRandom, &p.width, &p.space, &p.wet, &p.around, &p.ring, &p.size, &p.climb, &p.lowCut, &p.duck };
+    const float range[] = { 0.5f, 20.0f, 20.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.0f, 12.0f, 600.0f, 1.0f }, least[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.25f, -12.0f, 20.0f, 0 };
+    if (param < 0 || param >= (int) std::size (t)) return;
+    *t[param] = std::max (least[param], *t[param] + m * range[param]);
     if (param == 0) p.bounciness = std::min (0.97f, p.bounciness);
+}
+inline void applyStretchMod (StretchParams& p, int param, float m) noexcept
+{
+    float* t[] = { &p.stretch, &p.creep, &p.peel, &p.freeze, &p.screechHz, &p.adhesive, &p.rasp, &p.roll, &p.strip, &p.width, &p.decayMs, &p.wet, &p.tear, &p.rush, &p.panRandom, &p.drive, &p.lowCut };
+    const float range[] = { 63.0f, 1.0f, 1.0f, 1.0f, 3000.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 3000.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 600.0f }, least[] = { 1.0f, 0, 0, 0, 60.0f, 0, 0, 0, 0, 0, 5.0f, 0, 0, -1.0f, 0, 0, 20.0f };
+    if (param < 0 || param >= (int) std::size (t)) return;
+    *t[param] = std::max (least[param], *t[param] + m * range[param]);
 }
 
 inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
@@ -163,28 +194,32 @@ inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
     // inserts
     for (int p = 0; p < kNumPads; ++p)
     {
-        bool any = false, friction = false;
         for (int k = 0; k < kNumInserts; ++k)
         {
             const auto& c = P.padFx[(size_t) p].inserts[(size_t) k];
             if (c.kind == CellFx::None) continue;
-            any = true;
-            if (isFriction (c)) friction = true;
-            S.inserts[(size_t) p][(size_t) k] = liveSpecOf (c);
+            S.hasInserts[(size_t) p] = true;
+            S.inserts[(size_t) p][(size_t) k] = liveSpecOf (c); S.insertMain[(size_t) p][(size_t) k] = liveMainOf (c); latent (S.inserts[(size_t) p][(size_t) k]);
+            if (LiveFx::latencyOf (S.inserts[(size_t) p][(size_t) k]) > 0) S.lateInserts[(size_t) p] = true;
         }
-        S.insertMode[(size_t) p] = ! any ? 0 : (friction ? 2 : 1);
-        if (any && ! friction) for (const auto& s : S.inserts[(size_t) p]) latent (s);
     }
 
     // routes
-    std::vector<ResolvedRoute> cellRoutes, bdRoutes;
+    std::vector<ResolvedRoute> cellRoutes, windowRoutes;
     for (const auto& r : P.mod.routes)
     {
         ResolvedRoute rr; rr.src = r.src; rr.depth = r.depth;
         if (! parseDest (r.dest, rr.dest, rr.target, rr.param)) continue;
         if (rr.dest == Dest::CellMain) cellRoutes.push_back (rr);
-        else if (rr.dest == Dest::BdParam) bdRoutes.push_back (rr);
+        else if (rr.dest == Dest::FsParam || rr.dest == Dest::BdParam) windowRoutes.push_back (rr);
     }
+    for (int k = 0; k < kLevers; ++k)            // the levers on them
+        for (const auto& t : P.levers[(size_t) k].targets)
+        {
+            ResolvedRoute rr; rr.src = (ModSrc) ((int) ModSrc::Lever1 + k); rr.depth = t.depth;
+            if (! parseDest (t.dest, rr.dest, rr.target, rr.param)) continue;
+            if (rr.dest == Dest::CellMain) cellRoutes.push_back (rr); else if (rr.dest == Dest::FsParam || rr.dest == Dest::BdParam) windowRoutes.push_back (rr);
+        }
 
     // nodes
     const auto& cells = P.matrix.oneShot.cells;
@@ -197,44 +232,44 @@ inline std::unique_ptr<LiveState> buildLiveState (const Project& P)
         n.pad = std::max (0, std::min (c.pad, kNumPads - 1)); n.step = std::max (0, std::min (c.step, Pattern::kMaxSteps - 1));
         n.span = std::max (1, c.span); n.height = c.height; n.cellIndex = (int) ci;
         n.key = nodeKey (n.scene, n.pad, n.step);
-        n.prepared = isFriction (c.fx) || S.insertMode[(size_t) n.pad] == 2;
         n.main = liveMainOf (c.fx);
         n.spec = liveSpecOf (c.fx);
         n.main.apply (n.spec, n.height);
+        if (n.spec.kind == 3 && n.spec.stretch.gateBeats <= 0.0) n.spec.stretch.gateBeats = n.span * 0.25;      // held for as long as the node reaches
         for (const auto& r : cellRoutes) if (r.target == (int) ci) n.routes.push_back (r);
-        if (! n.prepared) latent (n.spec);
+        latent (n.spec);
         S.nodes.push_back (std::move (n));
     }
     std::stable_sort (S.nodes.begin(), S.nodes.end(), [] (const LiveNode& a, const LiveNode& b) { return a.key < b.key; });
     // the first node on a hit wins (as before)
     S.nodes.erase (std::unique (S.nodes.begin(), S.nodes.end(), [] (const LiveNode& a, const LiveNode& b) { return a.key == b.key; }), S.nodes.end());
 
-    // Bounce Delay windows
-    for (int si = 0; si < kNumSlots; ++si)
+    // the windows
+    for (int wi = 0; wi < kNumWindows; ++wi)
     {
-        const auto& b = P.bd[(size_t) si];
-        LiveBounce& lb = S.bounce[(size_t) si];
-        if (! b.on || b.src.kind == SourceKind::None) continue;
-        lb.on = true; lb.kind = b.src.kind; lb.index = b.src.index; lb.level = b.level; lb.replace = b.replace;
-        lb.spec = liveSpecOf (CellFx::bouncing (b.p)); lb.spec.wetOnly = true;
-        for (const auto& r : bdRoutes) if (r.target == si) lb.routes.push_back (r);
-        if (lb.kind == SourceKind::Pad && lb.index >= 0 && lb.index < kNumPads) S.padBounce[(size_t) lb.index].push_back (si);
-        else if (lb.kind == SourceKind::GridRow && lb.index >= 0 && lb.index < GridPattern::kSize) S.rowBounce[(size_t) lb.index].push_back (si);
-        else if (lb.kind == SourceKind::Cell && lb.index >= 0 && lb.index < (int) cells.size())
+        const bool friction = wi < kNumSlots; const int slot = wi % kNumSlots;
+        const auto& f = P.fs[(size_t) slot]; const auto& b = P.bd[(size_t) slot]; const SlotSource src = friction ? f.src : b.src;
+        LiveWindow& w = S.windows[(size_t) wi];
+        if (! (friction ? f.on : b.on) || src.kind == SourceKind::None) continue;
+        w.on = true; w.kind = src.kind; w.index = src.index; w.level = friction ? f.level : b.level; w.replace = friction ? f.replace : b.replace;
+        const CellFx fx = friction ? CellFx::friction (f.p) : CellFx::bouncing (b.p); w.spec = liveSpecOf (fx); w.spec.wetOnly = true; w.main = liveMainOf (fx);
+        for (const auto& r : windowRoutes) if (r.target == slot && (r.dest == Dest::FsParam) == friction) w.routes.push_back (r);
+        if (w.kind == SourceKind::Pad && w.index >= 0 && w.index < kNumPads) S.padWindows[(size_t) w.index].push_back (wi);
+        else if (w.kind == SourceKind::GridRow && w.index >= 0 && w.index < GridPattern::kSize) S.rowWindows[(size_t) w.index].push_back (wi);
+        else if (w.kind == SourceKind::Cell && w.index >= 0 && w.index < (int) cells.size())
         {
-            const auto& c = cells[(size_t) lb.index];
-            lb.cellKey = nodeKey (std::max (0, std::min (c.scene, kNumScenes - 1)), std::max (0, std::min (c.pad, kNumPads - 1)), std::max (0, std::min (c.step, Pattern::kMaxSteps - 1)));
+            const auto& c = cells[(size_t) w.index];
+            w.cellKey = nodeKey (std::max (0, std::min (c.scene, kNumScenes - 1)), std::max (0, std::min (c.pad, kNumPads - 1)), std::max (0, std::min (c.step, Pattern::kMaxSteps - 1)));
         }
-        else lb.on = false;
+        else w.on = false;
     }
 
     // zone effects
-    S.zoneFx.resize (P.keymap.zones.size()); S.zonePrepared.assign (P.keymap.zones.size(), 0);
+    S.zoneFx.resize (P.keymap.zones.size());
     for (size_t zi = 0; zi < P.keymap.zones.size(); ++zi)
     {
         const auto& z = P.keymap.zones[zi];
         if (z.fx.kind == CellFx::None) continue;
-        if (isFriction (z.fx)) { S.zonePrepared[zi] = 1; continue; }
         S.zoneFx[zi] = liveSpecOf (z.fx);
         latent (S.zoneFx[zi]);
     }

@@ -32,6 +32,8 @@
 // is interpolated between a start and a finish: two knobs drive sixteen delay lines. That idea is
 // stolen outright and it is the reason the original was playable.
 
+#include "KeepWithin.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -108,6 +110,23 @@ struct SpectralDelayParams
     // 0.4 it sits 4 dB above, and you are hearing the bank. The crossover is the difference
     // between the effect existing and not, so the default sits well clear of it.
     float dry = 0.4f, wet = 1.0f;
+
+    // from a file: every number kept to what its knob can do
+    void tidy() noexcept
+    {
+        const SpectralDelayParams d;
+        keepWithin (startHz, 20.0, 20000.0, d.startHz); keepWithin (finishHz, 20.0, 20000.0, d.finishHz);
+        keepWithin (q, 0.5, 24.0, d.q); keepWithin (length, 0.0, 1.0, d.length);
+        keepWithin (startTimeMs, 0.0, 2000.0, d.startTimeMs); keepWithin (finishTimeMs, 0.0, 2000.0, d.finishTimeMs);
+        keepWithin (startFeedback, 0.0, 0.96, d.startFeedback); keepWithin (finishFeedback, 0.0, 0.96, d.finishFeedback);
+        keepWithin (startLevel, 0.0, 2.0, d.startLevel); keepWithin (finishLevel, 0.0, 2.0, d.finishLevel);
+        keepWithin (startLfoHz, 0.0, 20.0, d.startLfoHz); keepWithin (finishLfoHz, 0.0, 20.0, d.finishLfoHz);
+        keepWithin (startLfoMs, 0.0, 100.0, d.startLfoMs); keepWithin (finishLfoMs, 0.0, 100.0, d.finishLfoMs);
+        keepWithin (sideOffset, -15.0, 15.0, d.sideOffset); keepWithin (sideFeedback, 0.0, 0.96, d.sideFeedback);
+        keepWithin (startInterMs, 0.0, 10.0, d.startInterMs); keepWithin (finishInterMs, 0.0, 10.0, d.finishInterMs);
+        keepWithin (interLfoHz, 0.0, 20.0, d.interLfoHz); keepWithin (interLfoAmt, 0.0, 1.0, d.interLfoAmt);
+        keepWithin (dry, 0.0, 2.0, d.dry); keepWithin (wet, 0.0, 2.0, d.wet);
+    }
 };
 
 // ------------------------------------------------------------------ what the params come to, band by band

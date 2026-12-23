@@ -71,8 +71,12 @@ std::vector<Setting> settings()
     s.push_back ({ 0.5f, 0.5f, 0.5f, 0.5f });
     for (float v : { 0.0f, 0.25f, 0.75f, 1.0f }) { s.push_back ({ v, 0.5f, 0.5f, 0.5f }); s.push_back ({ 0.5f, v, 0.5f, 0.5f }); s.push_back ({ 0.5f, 0.5f, v, 0.5f }); }
     for (float d : { 0.0f, 1.0f }) s.push_back ({ 0.6f, 0.4f, 0.7f, d });
-#else                   // ClipOnly2 has no settings
+#elif PLUGIN_ID == 5    // ClipOnly2 has no settings
     s.push_back ({});
+#else                   // the reverbs and delays: every control at its ends and its middle, then eight mixed settings
+    for (float v : { 0.0f, 0.5f, 1.0f }) s.push_back (Setting (NUM_PARAMS, v));
+    std::mt19937 rng (2026u);
+    for (int k = 0; k < 8; ++k) { Setting v; for (int i = 0; i < NUM_PARAMS; ++i) v.push_back ((float) (rng() % 1001u) / 1000.0f); s.push_back (v); }
 #endif
     return s;
 }
@@ -95,6 +99,9 @@ void setPort (aw::PLUGIN& p, const Setting& v)
 #if NUM_PARAMS > 4
     p.E = v[4];
 #endif
+#if NUM_PARAMS > 5
+    p.F = v[5];
+#endif
 }
 } // namespace
 
@@ -112,7 +119,8 @@ int main()
             auto original = std::make_unique<PLUGIN> (nullptr);
             original->setSampleRate (sr);
             for (int i = 0; i < (int) setting.size(); ++i) original->setParameter (i, setting[(size_t) i]);
-            aw::PLUGIN port;
+            auto held = std::make_unique<aw::PLUGIN>();      // some hold seconds of sound: too large for the stack
+            aw::PLUGIN& port = *held;
             port.prepare (sr);
 #if HAS_FPD
             port.reset (original->fpdL, original->fpdR);

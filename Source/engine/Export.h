@@ -40,15 +40,19 @@ inline double exportBeats (const RenderInputs& in, const ExportRange& r, double&
     return scene;
 }
 
-// The sound. onlyLane >= 0: that lane alone (a stem); onlyLane == -2: everything but the lanes
-// (Layermax and the Draw view). progress (optional) is called with 0..1 and may return false to stop.
+// The sound. onlyLane >= 0: that lane alone (a stem; from 16 up, a lane of a later Drums layer, which `setup` leaves alone
+// with the others muted); onlyLane == -2: everything but the lanes
+// (Layermax and the Draw view). progress (optional) is called with 0..1 and may return false to stop. setup (optional)
+// gives the workstation what RenderInputs does not hold: the Drums layers after the first and their scenes.
 inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRange& range, float masterDb = 0.0f, int onlyLane = -1,
-                            const std::function<bool (float)>& progress = {})
+                            const std::function<bool (float)>& progress = {}, const std::function<void (Workstation&)>& setup = {})
 {
     RenderInputs in = input;
     double startBeat = 0.0;
     const double beats = exportBeats (in, range, startBeat);
     if (range.mode != 1) in.project.song.chainOn = false;
+    // the scene asked for is the one that plays, wherever a lever that moves the scene stands
+    for (auto& l : in.project.levers) l.targets.erase (std::remove_if (l.targets.begin(), l.targets.end(), [] (const auto& t) { return t.dest == "scene"; }), l.targets.end());
     if (onlyLane >= 0) { in.project.grid.play = false; in.project.matrix.seqOn = false; for (auto& f : in.project.grid.follow) f.on = false; }
     auto ws = std::make_unique<Workstation>();
     constexpr int B = 512;
@@ -56,6 +60,8 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
     for (int p = 0; p < kNumPads; ++p) ws->kit().pads[(size_t) p] = in.pads[(size_t) p];
     for (int s = 0; s < kNumScenes; ++s) ws->setScene (s, in.scenes[(size_t) s]);
     ws->publishLive (buildLiveState (in.project));
+    ws->setTabFx (in.project.tabFx);
+    if (setup) setup (*ws);
     ws->render().renderNow (in, sr);
     ws->masterBase = std::pow (10.0f, masterDb / 20.0f);   // the chain sets its own reference level
     ws->bandsSettings.write (in.bands);
@@ -69,13 +75,16 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
     const int lat = ws->latency();
     Rendered out; out.sampleRate = sr;
     out.l.assign ((size_t) (body + maxTail + lat), 0.0f); out.r.assign ((size_t) (body + maxTail + lat), 0.0f);
-    BlockParams bp; bp.swing = in.swing; bp.scene = std::max (0, std::min (range.scene, kNumScenes - 1));
+    BlockParams bp; bp.swing = in.swing; bp.scene = std::max (0, std::min (range.scene, kNumScenes - 1)); bp.mute = in.mute; bp.levers = in.levers;
     if (onlyLane >= 0) for (int p = 0; p < kNumPads; ++p) bp.mute[(size_t) p] = p != onlyLane;
     if (onlyLane == -2) bp.mute.fill (true);
     std::vector<MidiOut> mo; mo.reserve (1024);
     // one silent block first, so the scene is the one asked for when the song starts
     { Transport tr; tr.bpm = bpm; std::vector<float> zl ((size_t) B), zr ((size_t) B); ws->process (zl.data(), zr.data(), B, tr, bp, nullptr, 0, mo, nullptr); }
     int pos = 0, quiet = 0;
+    // a tab's delay can be silent for two seconds between its echoes, so with one the file waits longer before it ends
+    bool chains = false; for (const auto& t : in.project.tabFx) chains = chains || t.used();
+    const int over = (int) ((chains ? 2.3f : 0.25f) * sr);
     const double ppqPerSample = bpm / 60.0 / sr;
     while (pos < body + maxTail + lat)
     {
@@ -88,7 +97,7 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
         {
             float pk = 0.0f; for (int i = 0; i < n; ++i) pk = std::max (pk, std::max (std::fabs (out.l[(size_t) (pos + i)]), std::fabs (out.r[(size_t) (pos + i)])));
             quiet = pk < 1.0e-4f ? quiet + n : 0;
-            if (quiet > (int) (0.25f * sr) && ws->activeUnits() == 0) { pos += n; break; }
+            if (quiet > over && ws->activeUnits() == 0) { pos += n; break; }
         }
         pos += n;
         if (progress && ! progress ((float) pos / (float) (body + maxTail / 4))) { out.l.clear(); out.r.clear(); return out; }
@@ -104,6 +113,13 @@ inline Rendered renderSong (const RenderInputs& input, float sr, const ExportRan
 // ------------------------------------------------------------------ MIDI
 struct SongNote { double beat = 0.0, length = 0.125; int note = 36, velocity = 100, channel = 1, lane = 0; };
 
+// The swing as it is heard: with what the levers put on it (Workstation::process does the same).
+inline float heardSwing (const RenderInputs& in)
+{
+    float off = 0.0f;
+    for (size_t l = 0; l < in.levers.size(); ++l) for (const auto& t : in.project.levers[l].targets) if (t.dest == "swing") off += t.depth * (2.0f * in.levers[l] - 1.0f);
+    return off == 0.0f ? in.swing : std::max (0.5f, std::min (0.75f, in.swing + 0.25f * off));
+}
 // The notes of the range. swing < 0: straight 16ths (for a host that applies its own groove).
 inline std::vector<SongNote> songNotes (const RenderInputs& in, const ExportRange& range, float swing)
 {
@@ -116,7 +132,7 @@ inline std::vector<SongNote> songNotes (const RenderInputs& in, const ExportRang
     {
         seq.forEachHit (scene, sw, [&] (const Sequencer::Hit& h)
         {
-            if (h.sub > 0 && ! midi.rolls) return;
+            if ((h.sub > 0 && ! midi.rolls) || in.mute[(size_t) h.pad]) return;
             if (h.beats < from - 1.0e-9 || h.beats >= to - 1.0e-9) return;
             SongNote n; n.beat = std::max (0.0, origin + h.beats - from); n.lane = h.pad;
             n.note = midi.note[(size_t) h.pad]; n.channel = std::max (1, std::min (16, (int) midi.channel[(size_t) h.pad]));
@@ -153,6 +169,24 @@ inline std::vector<SongNote> songNotes (const RenderInputs& in, const ExportRang
     return notes;
 }
 
+// The notes of a Drums layer after the first (1 to 3), for as long as the range lasts: its own scenes, chain and mutes, going
+// round. Its lanes are numbered after the sixteen of the layer before.
+inline void addLayerNotes (std::vector<SongNote>& notes, const RenderInputs& in, const ExportRange& range, float swing, int layer, const std::vector<Pattern>& scenes)
+{
+    const auto& c = in.project.drums[(size_t) layer - 1]; if (c.mode != 0) return;                  // (played from the keys: nothing runs by itself)
+    RenderInputs own; own.scenes = scenes; own.project.midi = in.project.midi; own.project.song = c.song;
+    for (int p = 0; p < kNumPads; ++p) own.mute[(size_t) p] = c.pads[(size_t) p].mute;
+    ExportRange r; r.mode = c.song.chainOn && c.song.numLinks > 0 ? 1 : 0; r.scene = c.scene;
+    double start = 0.0, at0 = 0.0; const double beats = exportBeats (in, range, start), once = std::max (0.25, exportBeats (own, r, at0));
+    const auto round = songNotes (own, r, swing);
+    for (double at = std::floor (start / once) * once; at < start + beats; at += once)
+        for (auto n : round)
+        {
+            const double b = at + n.beat - start; if (b < -1.0e-9 || b >= beats - 1.0e-9) continue;
+            n.beat = std::max (0.0, b); n.lane += kNumPads * layer; notes.push_back (n);
+        }
+}
+
 // A standard MIDI file (type 1, 480 ticks per quarter): a tempo track, then one track per lane that has notes.
 inline std::vector<uint8_t> writeMidiFile (const std::vector<SongNote>& notes, double bpm, double totalBeats, const std::vector<std::string>& laneNames)
 {
@@ -175,7 +209,7 @@ inline std::vector<uint8_t> writeMidiFile (const std::vector<SongNote>& notes, d
     const uint32_t endTick = (uint32_t) std::lround (std::max (0.0, totalBeats) * kPpq);
 
     std::vector<int> lanes;
-    for (int l = 0; l < kNumPads; ++l) for (const auto& n : notes) if (n.lane == l) { lanes.push_back (l); break; }
+    for (int l = 0; l < kNumPads * kMaxDrums; ++l) for (const auto& n : notes) if (n.lane == l) { lanes.push_back (l); break; }
     f.insert (f.end(), { 'M', 'T', 'h', 'd' }); u32 (f, 6); u16 (f, 1); u16 (f, (uint16_t) (1 + lanes.size())); u16 (f, (uint16_t) kPpq);
     {
         std::vector<uint8_t> t;

@@ -19,6 +19,7 @@ enum { kVstMaxProgNameLen = 24, kVstMaxParamStrLen = 8, kVstMaxVendorStrLen = 64
 
 inline void vst_strncpy (char* dst, const char* src, int n) { std::strncpy (dst, src, (size_t) n); dst[n] = 0; }
 inline void float2string (float v, char* text, int n) { std::snprintf (text, (size_t) n + 1, "%f", v); }
+inline void int2string (VstInt32 v, char* text, int n) { std::snprintf (text, (size_t) n + 1, "%d", (int) v); }
 
 class AudioEffect
 {

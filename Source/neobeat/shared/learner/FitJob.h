@@ -26,6 +26,7 @@
 #include "Analysis2.h"
 #include "Fit2.h"
 #include "NumpyRandom.h"
+#include "../../dsp/NoTinyNumbers.h"
 
 #include <atomic>
 #include <chrono>
@@ -312,6 +313,7 @@ private:
         std::atomic<int> next { 0 };
         auto worker = [&]
         {
+            const nb::NoTinyNumbers noTiny;
             for (int i = next++; i < total && ! stop.load(); i = next++)
             {
                 FitOptions opt;

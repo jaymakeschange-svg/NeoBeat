@@ -21,6 +21,7 @@
 
 #include "../gen/Rng.h"
 #include "Chaos.h"          // ChaosAxis and its names: one definition of the axes for the family
+#include "KeepWithin.h"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +76,8 @@ struct JackSettings
     float selfRandomise = 0.0f;
 
     uint64_t seed = 1;
+
+    void tidy() noexcept;           // from a file: every number within its limits
 };
 
 struct JackHit
@@ -86,8 +89,8 @@ struct JackHit
     float off[JoCount] {};
 };
 
-static constexpr int kMaxBurst = 8;
-static constexpr int kMaxFigures = 8;
+static constexpr int kMaxBurst = 9;             // one hit and up to eight more: as far as RETRIG goes
+static constexpr int kMaxFigures = 16;          // and MEMORY
 
 struct JackFigure
 {
@@ -95,6 +98,18 @@ struct JackFigure
     bool recalled = false;          // replayed from the buffer rather than made fresh
     JackHit hits[kMaxBurst];
 };
+
+inline void JackSettings::tidy() noexcept
+{
+    const JackSettings d;
+    keepWithin (division, 1, 24, d.division); keepWithin (swing, 0.5, 0.75, d.swing);
+    keepWithin (density, 0, 1, d.density); keepWithin (extremity, 0, 1, d.extremity);
+    keepWithin (repeatProb, 0, 1, d.repeatProb); keepWithin (windowSteps, 1, 256, d.windowSteps);
+    keepWithin (recallProb, 0, 1, d.recallProb); keepWithin (memory, 1, kMaxFigures, d.memory);
+    keepWithin (maxRetriggers, 0, kMaxBurst - 1, d.maxRetriggers);
+    keepWithin (timingMinMs, 0, 1000, d.timingMinMs); keepWithin (timingMaxMs, timingMinMs, 1000, d.timingMaxMs);
+    keepWithin (recoveryBars, 0, 64, d.recoveryBars); keepWithin (selfRandomise, 0, 1, d.selfRandomise);
+}
 
 // Its own settings, rolled at switch-on. Deliberately narrow, and never selfRandomise itself: a
 // control that randomises how much it randomises stops being a control. At least one axis always
@@ -157,10 +172,7 @@ public:
     void setSettings (const JackSettings& s) noexcept
     {
         st = s;
-        st.division = std::max (1, std::min (24, st.division));
-        st.windowSteps = std::max (1, st.windowSteps);
-        st.memory = std::max (1, std::min (kMaxFigures, st.memory));
-        st.maxRetriggers = std::max (0, std::min (kMaxBurst - 1, st.maxRetriggers));
+        st.tidy();
     }
     const JackSettings& settings() const noexcept { return st; }
 
@@ -293,8 +305,6 @@ public:
         gen::Rng rng (gen::Rng::mix (st.seed ^ 0x5eedull, key));
         fillOffsets (rng, st.extremity * rng.unif (0.35f, 1.0f), out);
     }
-
-    int figuresStored() const noexcept { return stored; }
 
 private:
     static int64_t floorDiv (int64_t a, int64_t b) noexcept

@@ -26,33 +26,32 @@ public:
         addAndMakeVisible (all);
         all.attach (ctx.proc.apvts.getParameter ("bands_all"));
         all.toText = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
-        all.setTooltip ("Every lane through BANDS at least this much, whatever its own send. "
-                        "At 0 only the lanes whose BANDS knob is up go through.");
+        all.setTooltip ("Every lane through Bands at least this much, whatever its own send. "
+                        "At 0 only the lanes whose Bands knob is up go through.");
         addAndMakeVisible (close);
         close.onClick = [this] { ctx.bandsOpen = false; if (ctx.refreshAll) ctx.refreshAll(); };
     }
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0x55000000));
-        paintPlate (g, getLocalBounds().toFloat(), 20.0f);
-        paintLabel (g, "BANDS | THE SPECTRAL DELAY, ON A SEND", { 22, 18, 420, 18 }, juce::Justification::centredLeft, 11.0f);
+        glass::on (glass::On::Page); glass::sheet (g, *this, getLocalBounds().toFloat().reduced (3.0f), 20.0f);
+        g.setColour (glass::ink (0)); g.setFont (glass::display (20.0f)); g.drawText ("Bands, the spectral delay", 22, 12, 420, 26, juce::Justification::centredLeft);
         // which lanes go through, in words: the knobs that decide it live in another panel
         juce::String lanes;
         const float allV = ctx.proc.apvts.getRawParameterValue ("bands_all")->load();
-        if (allV > 0.0f) lanes = "EVERY LANE (ALL " + juce::String (juce::roundToInt (allV * 100.0f)) + "%)";
+        if (allV > 0.0f) lanes = "every lane (All at " + juce::String (juce::roundToInt (allV * 100.0f)) + "%)";
         else
             for (int p = 0; p < NeoBeatProcessor::kPads; ++p)
                 if (ctx.proc.apvts.getRawParameterValue (ctx.proc.paramId (p, "bands"))->load() > 0.0f)
-                    lanes << (lanes.isEmpty() ? "" : " ") << juce::String (p + 1);
-        paintLabel (g, lanes.isEmpty() ? juce::String ("NO LANE SENDS YET - TURN UP BANDS IN A LANE'S SOUND PANEL, OR ALL")
-                                       : "SENDING: " + lanes + (ctx.proc.bandsRunning() ? "" : "  (IDLE)"),
-                    { 22, 42, 760, 14 }, juce::Justification::centredLeft, 7.5f, C::dim());
+                    lanes << (lanes.isEmpty() ? "lanes " : ", ") << juce::String (p + 1);
+        g.setColour (glass::ink (1)); g.setFont (glass::sans (12.5f));
+        g.drawText (lanes.isEmpty() ? juce::String ("No lane sends to it yet: turn up Bands under a lane's knobs, or All")
+                                    : "Sending: " + lanes + (ctx.proc.bandsRunning() ? "" : " (idle)"), 22, 38, 760, 20, juce::Justification::centredLeft, true);
     }
 
     void resized() override
     {
-        close.setBounds (getWidth() - 100, 20, 80, 30);
+        close.setBounds (getWidth() - 100, 20, 80, 28);
         all.setBounds (getWidth() - 196, 4, 84, 66);
         room.setBounds (10, 72, getWidth() - 20, getHeight() - 80);   // the panel needs 1280 x 736
     }

@@ -529,14 +529,14 @@ inline void parseLine (Pattern& p, int track, const std::string& raw, int nudge)
 
 namespace presetdata
 {
-inline std::vector<Preset> build (const std::vector<Def>& defs)
+inline std::vector<Preset> build (const std::vector<Def>& defs, int steps = 32)
 {
     std::vector<Preset> out;
     for (const auto& d : defs)
     {
         Preset p;
         p.name = d.name; p.family = d.family; p.tempo = d.tempo; p.swing = d.swing;
-        p.pattern.length = 32;
+        p.pattern.length = steps;
         for (const auto& l : d.lines) presetdata::parseLine (p.pattern, l.track, l.steps, l.nudge);
         out.push_back (p);
     }

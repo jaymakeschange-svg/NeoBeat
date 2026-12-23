@@ -1,16 +1,14 @@
-// NeoBeat 2.0 — the render worker. Everything heavy is rendered ahead on its own thread and played
-// back by the audio thread:
-//   One Shot cells      the pad's hit at that step through the cell's effect (height = main control)
-//   Pad inserts         the pad's hit through its 3 inserts, at three velocities
-//   Window slots        Friction Stretch / Bounce Delay of a pad, grid row or cell (even and odd 16ths)
-//   Zone effects        a key-map zone's effect on its sound
-//   Sample view         the sample mangled box by box, each box acting on its time span and band
-//   Grain source        the hit the Sequencer view's SMP engine takes grains from
-// The editor submits the inputs whenever something changes; the worker renders what is missing (a
-// content hash finds what is already done) and publishes a new RtState after each result, so edits
-// are heard as soon as their render lands. Replaced audio is kept two minutes before it is freed.
+// NeoBeat 3.1 — the render worker. Every effect runs live (LiveState.h, FxUnits.h); what is still made ahead, on this
+// thread, are the sounds they start from:
+//   Lane hits       each lane's own hit at three strengths, where an effect, a node or a window works on it
+//   Layermax rows   the kit's sounds, as samples for the grid
+//   Sample view     the sample mangled box by box, each box acting on its time span and band
+//   Grain source    the hit the Sequencer view's SMP engine takes grains from
+// The editor submits the inputs whenever something changes; the worker renders what is missing (a content hash finds what
+// is already done) and publishes a new RtState after each result. Replaced audio is freed here, once nothing plays it any more.
 #pragma once
 
+#include "../neobeat/dsp/NoTinyNumbers.h"
 #include "../neobeat/shared/rooms/Bands.h"
 #include "Engine.h"
 #include "Kits.h"
@@ -19,44 +17,29 @@
 #include "../neobeat/engine/Sequencer.h"
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nb
 {
 // ------------------------------------------------------------------ what the audio thread reads
-struct RtCell { int pad = 0, step = 0, span = 2; float height = 0.5f; RenderedPtr audio; int scene = 0; uint32_t key = 0; };
-struct RtSlot { bool fs = true; int slot = 0; SourceKind kind = SourceKind::None; int index = 0; float level = 1.0f; bool replace = false; std::array<RenderedPtr, 2> audio {}; };
-struct RtZone { Zone z; std::shared_ptr<const SampleData> sample; RenderedPtr fxAudio; };
+struct RtCell { int pad = 0, step = 0, scene = 0; };                                   // a node, for the keys that play one
+struct RtZone { Zone z; std::shared_ptr<const SampleData> sample; };
 
 struct RtState
 {
     float sr = 48000.0f;
-    std::array<std::array<RenderedPtr, 3>, kNumPads> insertAudio {};
-    std::array<bool, kNumPads> hasInserts {};
     std::array<std::shared_ptr<const SampleData>, kNumPads> padSample {};   // Sample view result
     std::array<float, kNumPads> padSampleRms {};
-    bool oneShotOn = true;
     std::vector<RtCell> cells;
-    std::vector<std::pair<uint32_t, int>> cellIndex;                         // (node key, index in cells), sorted: the prepared nodes
     std::array<std::array<RenderedPtr, 3>, kNumPads> padDry {};             // each lane's own hit at three strengths, for the live effects
-    int cellAt (int scene, int pad, int step) const noexcept
-    {
-        const uint32_t k = nodeKey (scene, pad, step);
-        size_t lo = 0, hi = cellIndex.size();
-        while (lo < hi) { const size_t mid = (lo + hi) / 2; if (cellIndex[mid].first < k) lo = mid + 1; else hi = mid; }
-        return lo < cellIndex.size() && cellIndex[lo].first == k ? cellIndex[lo].second : -1;
-    }
-    std::vector<RtSlot> slots;
-    std::array<std::vector<int>, kNumPads> padSlots;
-    std::array<std::vector<int>, GridPattern::kSize> rowSlots;
-    std::vector<std::vector<int>> cellSlots;
     std::vector<ZoneLayer> layers;
     std::vector<RtZone> zones;
-    std::vector<std::array<PadSettings, kNumPads>> kitPads;
+    std::shared_ptr<const std::vector<std::array<PadSettings, kNumPads>>> kitPads;       // every kit as it comes, for the keys that play one
     std::shared_ptr<const std::vector<GridPattern>> grid;
     std::vector<std::shared_ptr<const SampleData>> gridSamples;
     int gridCurrent = 0; bool gridPlay = false; float gridLevel = 0.8f;
@@ -66,7 +49,7 @@ struct RtState
     ModState mod;
     std::array<std::vector<ResolvedRoute>, kNumPads> padRoutes;
     std::vector<ResolvedRoute> seqRoutes, gridRoutes, masterRoutes;
-    std::vector<ResolvedRoute> swingRoutes, jackRoutes;     // the levers on the swing and on IDM Jack (step 5)
+    std::vector<ResolvedRoute> swingRoutes, jackRoutes, sceneRoutes;     // the levers on the swing, on IDM Jack (step 5) and on the scene (step 9)
     // What the levers move on the other Drums layers' lanes: a lever on every lane reaches theirs too, and one put on
     // a lane of theirs ("drums<N>/pad/<lane>/<macro>") reaches only that lane. Other sources stay on the first layer.
     std::array<std::array<std::vector<ResolvedRoute>, kNumPads>, kMaxDrums - 1> copyRoutes;
@@ -86,15 +69,17 @@ struct RenderInputs
     // BANDS, so an export hears it: the bank as the window set it, and the ALL send
     bc::BandsState bands;
     float bandsAll = 0.0f;
+    // and as the first Drums layer's lanes are muted and the levers stand
+    std::array<bool, kNumPads> mute {};
+    std::array<float, kLevers> levers = [] { std::array<float, kLevers> a {}; a.fill (0.5f); return a; }();
 };
 
-// What the editor draws (the windows' sonograms and rooms, the Sample view's before/after).
+// What the editor draws: the Sample view before and after, and the sounds the effects' windows work on.
 struct DisplayData
 {
-    std::array<RenderedPtr, kNumSlots> fs {}, bd {};
-    std::array<std::vector<Bounce>, kNumSlots> bdPlans {};
-    std::vector<RenderedPtr> cells;
     RenderedPtr sampleIn, sampleOut;
+    std::array<RenderedPtr, kNumPads> lanes {};                       // a lane's own hit, where an effect works on it
+    std::vector<std::shared_ptr<const SampleData>> rows;              // Layermax's rows
 };
 
 inline PadSettings kitPadSettings (const Library& lib, int kit, int pad)
@@ -159,35 +144,41 @@ public:
         process (in, false);
     }
 
+    // Until every sound asked for is there, or the time is up. Only for a host that renders without playing (an export).
+    bool wait (int milliseconds)
+    {
+        std::unique_lock<std::mutex> lock (mutex);
+        return settled.wait_for (lock, std::chrono::milliseconds (milliseconds), [this] { return quit || (next == nullptr && ! dirty && ! working); });
+    }
+
     int jobsTotal() const noexcept { return total.load(); }
     int jobsDone() const noexcept { return done.load(); }
     bool busy() const noexcept { return isBusy.load(); }
     std::string currentJob() const { std::lock_guard<std::mutex> lock (labelMutex); return label; }
     std::shared_ptr<const DisplayData> display() const { std::lock_guard<std::mutex> lock (labelMutex); return shown; }
 
-    // the offline engine (built on first use); the tests use it to check hits
-    Engine* offline() noexcept { ensureEngine(); return engine.get(); }
-
 private:
     // ------------------------------------------------------------------ thread
     void run()
     {
+        const NoTinyNumbers noTiny;                          // a tail that has all but died costs no more than any other sound
         while (true)
         {
             {
                 std::unique_lock<std::mutex> lock (mutex);
-                cv.wait_for (lock, std::chrono::milliseconds (120), [this] { return quit || next != nullptr; });
+                cv.wait_for (lock, std::chrono::milliseconds (120), [this] { return quit || dirty || next != nullptr; });
                 if (quit) break;
                 if (next) { current = std::move (next); dirty = true; }
+                working = current != nullptr && dirty; dirty = false;
             }
             pub.collect();
             purgeGraveyard();
-            if (current && dirty)
-            {
-                dirty = false;
-                if (! process (*current, true)) dirty = true;   // interrupted: newer inputs are waiting
-            }
+            if (! working) continue;
+            const bool whole = process (*current, true);
+            { std::lock_guard<std::mutex> lock (mutex); dirty = ! whole; working = false; }      // interrupted: newer inputs are waiting
+            settled.notify_all();
         }
+        settled.notify_all();
     }
 
     bool newerWaiting()
@@ -199,7 +190,7 @@ private:
     void ensureEngine()
     {
         if (engineReady) return;
-        if (! engine) engine = std::make_unique<Engine>();
+        if (! engine) engine = std::make_unique<Engine> (2 * Engine::kVoicesPerPad);
         engine->prepare (sr);
         engineReady = true;
     }
@@ -216,57 +207,32 @@ private:
         cache[key] = p;
         return p;
     }
-    void purgeGraveyard()
-    {
-        const auto now = std::chrono::steady_clock::now();
-        while (! graveyard.empty() && now - graveyard.front().at > std::chrono::seconds (120)) graveyard.pop_front();
-    }
+    // What was replaced may still be playing: it is freed here once nothing else holds it, never on the audio thread.
+    void purgeGraveyard() { graveyard.remove_if ([] (const std::shared_ptr<const void>& p) { return p.use_count() == 1; }); }
+    void bury (std::shared_ptr<const void> p) { if (p) graveyard.push_back (std::move (p)); }
+    // Sounds nobody wants now are kept a while, in case a knob comes back to where it was: 48 of them, or 64 MB.
     void evict (const std::vector<uint64_t>& wanted)
     {
-        std::unordered_map<uint64_t, bool> w; for (auto k : wanted) w[k] = true;
-        const auto now = std::chrono::steady_clock::now();
-        for (auto it = cache.begin(); it != cache.end();)
-        {
-            if (w.count (it->first) == 0 && cache.size() > 48)
-            {
-                graveyard.push_back ({ std::static_pointer_cast<const void> (it->second), now });
-                it = cache.erase (it);
-            }
-            else ++it;
-        }
-        while (graveyard.size() > 512) graveyard.pop_front();
+        const std::unordered_set<uint64_t> w (wanted.begin(), wanted.end());
+        size_t spare = 0, bytes = 0;
+        for (const auto& c : cache) if (w.count (c.first) == 0) { ++spare; bytes += (size_t) c.second->size() * 8; }
+        if (spare <= 48 && bytes <= (size_t) 64 << 20) return;
+        for (auto it = cache.begin(); it != cache.end();) if (w.count (it->first) == 0) { bury (it->second); it = cache.erase (it); } else ++it;
     }
-    void bury (std::shared_ptr<const void> p) { if (p) graveyard.push_back ({ std::move (p), std::chrono::steady_clock::now() }); }
 
     // ------------------------------------------------------------------ hashing
     static void hashPad (Hasher& h, const PadSettings& p)
     {
         h.i (p.sound).f (p.tune).f (p.decay).f (p.tone).f (p.drive).f (p.hollow).f (p.evolve).i (p.choke).f (p.body).f (p.fat).f (p.space)
-         .i (p.character).i (p.useSample).p (p.sample.get()).f (p.sampleRms).i (p.place).i (p.variation).i (p.gesture).f (p.gestureSeconds)
+         .i (p.character).i (p.useSample).u (SampleData::of (p.sample)).f (p.sampleRms).i (p.place).i (p.variation).i (p.gesture).f (p.gestureSeconds)
          .i (p.bounces).f (p.bounceFlight).f (p.restitution).f (p.width).i (p.patchRoom ? 1 : 0);
     }
-    static void hashRate (Hasher& h, const RateSpec& r) { h.i (r.tempo).d (r.beats).d (r.ms).f (r.swing); }
     static void hashFx (Hasher& h, const CellFx& c)
     {
         h.i ((int) c.kind);
         if (c.kind == CellFx::Library) { h.i ((int) c.fx).u (c.settings.seed); for (float v : c.settings.p) h.f (v); }
-        else if (c.kind == CellFx::FrictionStretchFx)
-        {
-            const auto& p = c.stretch;
-            hashRate (h, p.rate);
-            h.f (p.stretch).f (p.creep).f (p.holdFade).f (p.snap).f (p.slipMs).f (p.grit).f (p.tape).f (p.attackMs).f (p.wet).u (p.seed)
-             .f (p.peel).f (p.freeze).f (p.screechHz).f (p.adhesive).f (p.grainMs).f (p.rasp).f (p.roll).i (p.rollBody).f (p.rollSize)
-             .f (p.strip).f (p.width).d (p.gateBeats).d (p.gateMs).f (p.decayMs);
-            h.i ((int64_t) p.lines.size());
-            for (const auto& l : p.lines) h.i (l.on).f (l.fLo).f (l.fHi).f (l.edge).f (l.offset).f (l.tilt).f (l.spray).f (l.level).f (l.pan);
-        }
-        else if (c.kind == CellFx::BounceDelayFx)
-        {
-            const auto& p = c.bounce;
-            hashRate (h, p.rate);
-            h.d (p.gridBeats).d (p.gridMs).f (p.bounciness).i (p.maxBounces).f (p.distStart).f (p.distEnd).f (p.speed).f (p.panRandom)
-             .f (p.panCenter).f (p.width).f (p.room).f (p.wet).f (p.tail).u (p.seed);
-        }
+        else if (c.kind == CellFx::FrictionStretchFx) hashStretch (h, c.stretch);
+        else if (c.kind == CellFx::BounceDelayFx) hashBounce (h, c.bounce);
     }
 
     // ------------------------------------------------------------------ renders
@@ -294,48 +260,15 @@ private:
         return keep (k, std::move (out));
     }
 
-    const FrictionMaterial* rubber() { ensureEngine(); const auto& r = engine->lib().tables.rubbers; return r.empty() ? nullptr : &r[0]; }
-    const Engine2Material* rollBody (int i)
-    {
-        ensureEngine(); const auto& b = engine->lib().tables.bodies;
-        return b.empty() ? nullptr : &b[(size_t) std::max (0, std::min (i, (int) b.size() - 1))];
-    }
-
-    // one effect on a sound (the cell renderer), stereo in, stereo out
-    void applyFx (const CellFx& fx, const Rendered& in, double bpm, double hitTime, double barStart, Rendered& out)
+    // one effect on a sound, stereo in, stereo out
+    void applyFx (const CellFx& fx, const Rendered& in, double bpm, Rendered& out)
     {
         out.sampleRate = sr;
         if (fx.kind == CellFx::None || in.size() == 0) { out.l = in.l; out.r = in.r; return; }
-        if (fx.kind == CellFx::FrictionStretchFx)
-        {
-            const auto* rb = rubber();
-            if (rb == nullptr) { out.l = in.l; out.r = in.r; return; }
-            FrictionStretch f;
-            f.render (fx.stretch, *rb, bpm, hitTime, barStart, in.l.data(), in.r.data(), std::min (in.size(), (int) (4.0f * sr)), sr, out.l, out.r, rollBody (fx.stretch.rollBody));
-            fadeTo (out, (int) (24.0f * sr), (int) (0.5f * sr));
-            return;
-        }
-        renderCell (fx, in.l.data(), in.r.data(), in.size(), sr, bpm, hitTime, rubber(), rollBody (5), out.l, out.r);
+        ensureEngine();
+        renderCell (fx, in.l.data(), in.r.data(), std::min (in.size(), (int) (4.0f * sr)), sr, bpm, 0.0, engine->lib().tables.rolls, out.l, out.r);
+        fadeTo (out, (int) (24.0f * sr), (int) (0.5f * sr));
     }
-
-    RenderedPtr chain (const RenderedPtr& in, uint64_t inKey, const PadFx& fx, double bpm, uint64_t& keyOut)
-    {
-        Hasher h; h.s ("chain").u (inKey).d (bpm);
-        for (const auto& c : fx.inserts) hashFx (h, c);
-        keyOut = h.h;
-        if (auto r = find (keyOut)) return r;
-        if (! in) return nullptr;
-        Rendered cur = *in;
-        for (const auto& c : fx.inserts)
-        {
-            if (c.kind == CellFx::None) continue;
-            Rendered o; applyFx (c, cur, bpm, 0.0, 0.0, o);
-            cur = std::move (o);
-        }
-        return keep (keyOut, std::move (cur));
-    }
-
-    static bool hasInserts (const PadFx& f) { for (const auto& c : f.inserts) if (c.kind != CellFx::None) return true; return false; }
 
     static void fadeTo (Rendered& r, int len, int fadeLen)
     {
@@ -348,7 +281,7 @@ private:
     static Rendered fromSample (const SampleData& s, float sr)
     {
         Rendered r; r.sampleRate = sr;
-        const int n = (int) s.left.size();
+        const int n = (int) (s.right.empty() ? s.left.size() : std::min (s.left.size(), s.right.size()));
         if (n == 0) return r;
         const double ratio = s.sampleRate / sr;
         const int m = std::max (1, (int) (n / ratio));
@@ -360,8 +293,7 @@ private:
         for (int i = 0; i < m; ++i)
         {
             const double x = i * ratio;
-            r.l[(size_t) i] = sinc.read (s.left, x, table);
-            r.r[(size_t) i] = sinc.read (R, x, table);
+            sinc.readPair (s.left.data(), R.data(), n, x, table, r.l[(size_t) i], r.r[(size_t) i]);
         }
         return r;
     }
@@ -435,7 +367,7 @@ private:
             CellFx fx = op.fx;
             const float height = std::log2 (hi / lo) / std::log2 (16000.0f / 30.0f);   // the box's height: its main control
             applyHeight (fx, std::max (0.0f, std::min (1.0f, height)));
-            Rendered proc; applyFx (fx, band, bpm, 0.0, 0.0, proc);
+            Rendered proc; applyFx (fx, band, bpm, proc);
             const int pl = proc.size();
             if (a + pl > (int) out.l.size()) { out.l.resize ((size_t) (a + pl), 0.0f); out.r.resize ((size_t) (a + pl), 0.0f); }
             for (int i = 0; i < b - a; ++i)
@@ -460,11 +392,8 @@ private:
     struct Need { uint64_t key; int priority; std::function<RenderedPtr()> make; std::string what; };
     struct Keys
     {
-        std::vector<uint64_t> cells, zones;
-        std::array<std::array<uint64_t, 3>, kNumPads> inserts {};
-        std::vector<std::array<uint64_t, 2>> slots;
         uint64_t sample = 0, sampleSrc = 0, grain = 0;
-        std::array<uint64_t, kNumPads> kitRows {};
+        std::vector<uint64_t> rows;                 // Layermax's rows that play a lane's sound; 0: a file's
         std::array<std::array<uint64_t, 3>, kNumPads> dry {};
     };
 
@@ -481,16 +410,14 @@ private:
         S.sr = sr;
         S.glue = P.glue;
         S.mod = P.mod;
-        // what runs live (no render) and what is made ahead
-        const auto lv = buildLiveState (P);
+        // the lanes whose hit an effect works on
         std::array<bool, kNumPads> needDry {};
-        for (const auto& n : lv->nodes) if (! n.prepared) needDry[(size_t) n.pad] = true;
-        for (int p = 0; p < kNumPads; ++p) if (lv->insertMode[(size_t) p] == 1 || ! lv->padBounce[(size_t) p].empty()) needDry[(size_t) p] = true;
-        for (size_t zi = 0; zi < P.keymap.zones.size() && zi < lv->zoneFx.size(); ++zi)
-        {
-            const auto& z = P.keymap.zones[zi];
-            if (lv->zoneFx[zi].on() && z.src == ZoneSource::Pad && z.index >= 0 && z.index < kNumPads) needDry[(size_t) z.index] = true;
-        }
+        auto need = [&needDry] (int pad) { if (pad >= 0 && pad < kNumPads) needDry[(size_t) pad] = true; };
+        for (const auto& c : P.matrix.oneShot.cells) if (c.fx.kind != CellFx::None) need (c.pad);
+        for (int p = 0; p < kNumPads; ++p) for (const auto& c : P.padFx[(size_t) p].inserts) if (c.kind != CellFx::None) need (p);
+        for (const auto& w : P.fs) if (w.on && w.src.kind == SourceKind::Pad) need (w.src.index);
+        for (const auto& w : P.bd) if (w.on && w.src.kind == SourceKind::Pad) need (w.src.index);
+        for (const auto& z : P.keymap.zones) if (z.fx.kind != CellFx::None && z.src == ZoneSource::Pad) need (z.index);
 
         // ---- routes, and what the levers move (a lever's target is a route from that lever)
         auto resolve = [&S] (ModSrc src, const std::string& dest, float depth)
@@ -515,113 +442,38 @@ private:
             else if (rr.dest == Dest::Master) S.masterRoutes.push_back (rr);
             else if (rr.dest == Dest::Swing) S.swingRoutes.push_back (rr);
             else if (rr.dest == Dest::Jack) S.jackRoutes.push_back (rr);
+            else if (rr.dest == Dest::Scene) S.sceneRoutes.push_back (rr);
         };
         for (const auto& r : P.mod.routes) resolve (r.src, r.dest, r.depth);
         for (int l = 0; l < kLevers; ++l)
             for (const auto& t : P.levers[(size_t) l].targets) resolve ((ModSrc) ((int) ModSrc::Lever1 + l), t.dest, t.depth);
-        auto renderMods = [&] (Dest d, int target, const HitContext& hc, int param = -1)
+        // ---- kits (for Kit zones): the same for as long as the plug-in is open
+        if (! kitTable)
         {
-            float sum = 0.0f;
-            for (const auto& r : P.mod.routes)
-            {
-                ResolvedRoute rr;
-                if (! parseDest (r.dest, rr.dest, rr.target, rr.param)) continue;
-                if (rr.dest != d || rr.target != target || (param >= 0 && rr.param != param)) continue;
-                sum += r.depth * sourceAtHit (r.src, P.mod, hc);
-            }
-            return sum;
-        };
-
-        // ---- kits (for Kit zones)
-        for (int k = 0; k < (int) kits().size(); ++k)
-        {
-            std::array<PadSettings, kNumPads> a {};
-            for (int p = 0; p < kNumPads; ++p) a[(size_t) p] = kitPadSettings (engine->lib(), k, p);
-            S.kitPads.push_back (a);
+            auto t = std::make_shared<std::vector<std::array<PadSettings, kNumPads>>> (kits().size());
+            for (size_t k = 0; k < t->size(); ++k) for (int p = 0; p < kNumPads; ++p) (*t)[k][(size_t) p] = kitPadSettings (engine->lib(), (int) k, p);
+            kitTable = std::move (t);
         }
+        S.kitPads = kitTable;
 
         Keys K;
-        // ---- pad inserts
+        // ---- the lanes' own hits
         static constexpr float kLayers[3] = { 0.4f, 0.7f, 1.0f };
         for (int p = 0; p < kNumPads; ++p)
         {
-            if (needDry[(size_t) p])
-                for (int L = 0; L < 3; ++L)
-                {
-                    const PadSettings ps = laneOf (in, p);
-                    const float v = kLayers[L];
-                    const uint64_t dk = dryKey (ps, v);
-                    K.dry[(size_t) p][(size_t) L] = dk; wanted.push_back (dk);
-                    S.padDry[(size_t) p][(size_t) L] = find (dk);
-                    needs.push_back ({ dk, 0, [this, ps, v] { return dry (ps, v); }, "Lane " + std::to_string (p + 1) + " hit" });
-                }
-            S.hasInserts[(size_t) p] = lv->insertMode[(size_t) p] == 2;      // only inserts that hold a Friction Stretch are made ahead
-            if (! S.hasInserts[(size_t) p]) continue;
+            if (! needDry[(size_t) p]) continue;
+            const PadSettings ps = laneOf (in, p);
             for (int L = 0; L < 3; ++L)
             {
-                const PadSettings ps = laneOf (in, p);
-                const float v = kLayers[L];
-                const uint64_t dk = dryKey (ps, v);
-                Hasher h; h.s ("chain").u (dk).d (bpm); for (const auto& c : P.padFx[(size_t) p].inserts) hashFx (h, c);
-                const uint64_t key = h.h;
-                K.inserts[(size_t) p][(size_t) L] = key;
-                wanted.push_back (key); wanted.push_back (dk);
-                S.insertAudio[(size_t) p][(size_t) L] = find (key);
-                const PadFx fx = P.padFx[(size_t) p];
-                needs.push_back ({ key, 2, [this, ps, v, fx, bpm] { uint64_t k2; auto d = dry (ps, v); return chain (d, dryKey (ps, v), fx, bpm, k2); }, "Pad " + std::to_string (p + 1) + " inserts" });
+                const float v = kLayers[L]; const uint64_t dk = dryKey (ps, v);
+                K.dry[(size_t) p][(size_t) L] = dk; wanted.push_back (dk);
+                needs.push_back ({ dk, 0, [this, ps, v] { return dry (ps, v); }, "Lane " + std::to_string (p + 1) + " hit" });
             }
         }
 
-        // ---- One Shot cells
-        S.oneShotOn = P.matrix.oneShotOn;
-        const auto& cells = P.matrix.oneShot.cells;
-        S.cellSlots.assign (cells.size(), {});
-        K.cells.assign (cells.size(), 0);
-        std::vector<uint64_t>& cellKeys = K.cells;
-        std::vector<std::function<RenderedPtr()>> cellMakes (cells.size());
-        std::vector<char> cellPrepared (cells.size(), 0);
-        for (size_t ci = 0; ci < cells.size(); ++ci)
-        {
-            const auto& c = cells[ci];
-            RtCell rc; rc.pad = std::max (0, std::min (c.pad, kNumPads - 1)); rc.step = std::max (0, std::min (c.step, Pattern::kMaxSteps - 1));
-            rc.span = std::max (1, c.span); rc.height = c.height; rc.scene = std::max (0, std::min (c.scene, kNumScenes - 1));
-            rc.key = nodeKey (rc.scene, rc.pad, rc.step);
-            const Pattern& pattern = in.scenes[(size_t) rc.scene];
-            const bool prepared = isFriction (c.fx) || lv->insertMode[(size_t) rc.pad] == 2;
-            cellPrepared[ci] = prepared ? 1 : 0;
-            const Step st = pattern.steps[(size_t) rc.pad][(size_t) rc.step];
-            const float vel = st.vel > 0 ? st.vel / 127.0f : 0.8f;
-            const double hitTime = stepSeconds16 (rc.step, bpm, in.swing);
-            const double barStart = (rc.step / 16) * 4.0 * 60.0 / bpm;
-            HitContext hc; hc.beats = hitTime * bpm / 60.0; hc.bpm = bpm; hc.velocity = vel; hc.height = c.height;
-            hc.step = (float) rc.step / (float) std::max (1, pattern.length); hc.seed = (uint32_t) ci * 7919u + 1u;
-            const float height = std::max (0.0f, std::min (1.0f, c.height + renderMods (Dest::CellMain, (int) ci, hc)));
-            CellFx fx = c.fx; applyHeight (fx, height);
-            const double stepSec = 15.0 / bpm;
-            if (fx.kind == CellFx::FrictionStretchFx && fx.stretch.gateBeats <= 0.0 && fx.stretch.gateMs <= 0.0)
-            { if (fx.stretch.rate.tempo) fx.stretch.gateBeats = rc.span * 0.25; else fx.stretch.gateMs = rc.span * stepSec * 1000.0; }
-            const PadSettings ps = laneOf (in, rc.pad);
-            const PadFx pfx = P.padFx[(size_t) rc.pad];
-            Hasher h; h.s ("cell").u (dryKey (ps, vel)).d (bpm).f (in.swing).i (rc.step).i (rc.span); hashFx (h, fx);
-            for (const auto& c2 : pfx.inserts) hashFx (h, c2);
-            const uint64_t key = h.h;
-            cellKeys[ci] = key;
-            if (prepared) { wanted.push_back (key); rc.audio = find (key); }
-            const int span = rc.span, padIdx = rc.pad;
-            cellMakes[ci] = [this, ps, vel, fx, pfx, bpm, hitTime, barStart, stepSec, span]
-            {
-                auto d = dry (ps, vel);
-                Rendered o; applyFx (fx, *d, bpm, hitTime - barStart, 0.0, o);
-                for (const auto& ins : pfx.inserts) if (ins.kind != CellFx::None) { Rendered o2; applyFx (ins, o, bpm, 0.0, 0.0, o2); o = std::move (o2); }
-                fadeTo (o, std::max ((int) (span * stepSec * sr), std::min (d->size(), (int) (0.25 * sr))), (int) (0.06 * sr));
-                return std::make_shared<const Rendered> (std::move (o));
-            };
-            if (prepared) needs.push_back ({ key, 1, cellMakes[ci], "Node " + std::to_string (ci + 1) + " | lane " + std::to_string (padIdx + 1) });
-            S.cells.push_back (rc);
-            if (prepared) S.cellIndex.push_back ({ rc.key, (int) ci });
-        }
-        std::stable_sort (S.cellIndex.begin(), S.cellIndex.end(), [] (const std::pair<uint32_t, int>& a, const std::pair<uint32_t, int>& b) { return a.first < b.first; });
-        S.cellIndex.erase (std::unique (S.cellIndex.begin(), S.cellIndex.end(), [] (const std::pair<uint32_t, int>& a, const std::pair<uint32_t, int>& b) { return a.first == b.first; }), S.cellIndex.end());
+        // ---- the nodes, for the keys that play one
+        for (const auto& c : P.matrix.oneShot.cells)
+            S.cells.push_back ({ std::max (0, std::min (c.pad, kNumPads - 1)), std::max (0, std::min (c.step, Pattern::kMaxSteps - 1)), std::max (0, std::min (c.scene, kNumScenes - 1)) });
 
         // ---- grid samples
         S.gridCurrent = std::max (0, std::min (P.grid.current, 15));
@@ -631,137 +483,23 @@ private:
             if (! lastGrid || gh.h != lastGridHash) { lastGrid = std::make_shared<const std::vector<GridPattern>> (P.grid.patterns); lastGridHash = gh.h; }
             S.grid = lastGrid;
         }
-        if (P.grid.useKit || P.grid.files.empty())
-        {
-            for (int p = 0; p < kNumPads; ++p)
+        {   // its rows: the lanes' sounds, or a list of files, in which an empty name is the lane's sound again
+            const bool lanes = P.grid.useKit || P.grid.files.empty(); const int rows = lanes ? kNumPads : (int) P.grid.files.size();
+            K.rows.assign ((size_t) rows, 0);
+            for (int row = 0; row < rows; ++row)
             {
-                const PadSettings ps = laneOf (in, p);
+                if (! lanes && ! P.grid.files[(size_t) row].empty())
+                {
+                    const auto it = in.files.find (P.grid.files[(size_t) row]);
+                    S.gridSamples.push_back (it != in.files.end() ? it->second : nullptr); continue;
+                }
+                const PadSettings ps = laneOf (in, row % kNumPads);
                 if (ps.useSample && ps.sample) { S.gridSamples.push_back (ps.sample); continue; }
                 const uint64_t k = dryKey (ps, 0.85f); wanted.push_back (k);
-                K.kitRows[(size_t) p] = k;
+                K.rows[(size_t) row] = k;
                 S.gridSamples.push_back (find (k) ? asSample (k, *find (k)) : nullptr);
-                needs.push_back ({ k, 8, [this, ps] { return dry (ps, 0.85f); }, "Grid row " + std::to_string (p + 1) });
+                if (row < kNumPads || std::find (K.rows.begin(), K.rows.begin() + row, k) == K.rows.begin() + row) needs.push_back ({ k, 8, [this, ps] { return dry (ps, 0.85f); }, "Grid row " + std::to_string (row + 1) });
             }
-        }
-        else
-            for (const auto& f : P.grid.files)
-            {
-                const auto it = in.files.find (f);
-                S.gridSamples.push_back (it != in.files.end() ? it->second : nullptr);
-            }
-
-        // ---- window slots
-        auto slotSource = [&] (const SlotSource& src, uint64_t& key) -> std::function<RenderedPtr()>
-        {
-            if (src.kind == SourceKind::Pad && src.index >= 0 && src.index < kNumPads)
-            {
-                const PadSettings ps = laneOf (in, src.index);
-                const PadFx pfx = P.padFx[(size_t) src.index];
-                const bool ins = hasInserts (pfx);
-                Hasher h; h.s ("src-pad").u (dryKey (ps, 0.85f)); if (ins) for (const auto& c : pfx.inserts) hashFx (h, c);
-                key = h.h;
-                return [this, ps, pfx, ins, bpm] { auto d = dry (ps, 0.85f); if (! ins) return d; uint64_t k2; return chain (d, dryKey (ps, 0.85f), pfx, bpm, k2); };
-            }
-            if (src.kind == SourceKind::GridRow && ! S.gridSamples.empty())
-            {
-                const auto smp = S.gridSamples[(size_t) (std::max (0, src.index) % (int) S.gridSamples.size())];
-                if (! smp) return {};
-                Hasher h; h.s ("src-row").p (smp.get()).f (sr); key = h.h;
-                const float rate = sr;
-                return [smp, rate] { return std::make_shared<const Rendered> (fromSample (*smp, rate)); };
-            }
-            if (src.kind == SourceKind::Cell && src.index >= 0 && src.index < (int) cells.size())
-            {
-                key = cellKeys[(size_t) src.index];
-                const uint64_t ck = key;
-                // the node's own sound, made here for the window to work on
-                auto mk = cellMakes[(size_t) src.index];
-                if (mk) return [this, ck, mk] { if (auto r = find (ck)) return r; auto r = mk(); cache[ck] = r; return r; };
-            }
-            return {};
-        };
-
-        auto addSlot = [&] (bool isFs, int si, bool on, const SlotSource& src, float level, bool replace, const CellFx& fxIn)
-        {
-            if (! on || src.kind == SourceKind::None) return;
-            uint64_t srcKey = 0;
-            auto make = slotSource (src, srcKey);
-            if (! make) return;
-            RtSlot rs; rs.fs = isFs; rs.slot = si; rs.kind = src.kind; rs.index = src.index; rs.level = level; rs.replace = replace;
-            std::array<uint64_t, 2> sk {};
-            for (int parity = 0; parity < 2; ++parity)
-            {
-                const double hitTime = parity == 0 ? 0.0 : stepSeconds16 (1, bpm, in.swing);
-                HitContext hc; hc.beats = hitTime * bpm / 60.0; hc.bpm = bpm; hc.seed = (uint32_t) (si * 31 + parity);
-                CellFx fx = fxIn;
-                // render-time modulation of the slot's parameters
-                const auto& names = isFs ? fsModParams() : bdModParams();
-                for (int pi = 0; pi < (int) names.size(); ++pi)
-                {
-                    const float m = renderMods (isFs ? Dest::FsParam : Dest::BdParam, si, hc, pi);
-                    if (m == 0.0f) continue;
-                    if (isFs)
-                    {
-                        auto& p = fx.stretch;
-                        float* t[] = { &p.stretch, &p.creep, &p.peel, &p.freeze, &p.screechHz, &p.adhesive, &p.rasp, &p.roll, &p.strip, &p.width, &p.decayMs, &p.wet };
-                        const float range[] = { 63.0f, 1.0f, 1.0f, 1.0f, 3000.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 3000.0f, 1.0f };
-                        *t[pi] = std::max (pi == 0 ? 1.0f : 0.0f, *t[pi] + m * range[pi]);
-                        if (pi == 0) p.stretch = std::min (64.0f, p.stretch);
-                    }
-                    else
-                    {
-                        auto& p = fx.bounce;
-                        float* t[] = { &p.bounciness, &p.distStart, &p.distEnd, &p.speed, &p.panRandom, &p.width, &p.room, &p.wet };
-                        const float range[] = { 0.5f, 20.0f, 20.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
-                        *t[pi] = std::max (0.0f, *t[pi] + m * range[pi]);
-                    }
-                }
-                Hasher h; h.s (isFs ? "fs" : "bd").u (srcKey).d (bpm).f (in.swing).i (parity); hashFx (h, fx);
-                const uint64_t key = h.h;
-                sk[(size_t) parity] = key;
-                wanted.push_back (key); wanted.push_back (srcKey);
-                rs.audio[(size_t) parity] = find (key);
-                if (! isFs && parity == 1) continue;                    // Bounce Delay runs live: one render, for the window's picture
-                needs.push_back ({ key, isFs ? 3 + parity : 9, [this, make, fx, isFs, bpm, hitTime]
-                {
-                    auto src = make();
-                    if (! src || src->size() == 0) return RenderedPtr();
-                    Rendered o; o.sampleRate = sr;
-                    if (isFs)
-                    {
-                        const auto* rb = rubber();
-                        if (rb == nullptr) return RenderedPtr();
-                        StretchParams p = fx.stretch; p.wet = std::max (0.0f, std::min (1.0f, p.wet));
-                        FrictionStretch f;
-                        f.render (p, *rb, bpm, hitTime, 0.0, src->l.data(), src->r.data(), std::min (src->size(), (int) (4.0f * sr)), sr, o.l, o.r, rollBody (p.rollBody));
-                        fadeTo (o, (int) (24.0f * sr), (int) (0.5f * sr));   // an accent: at most 24 s
-                    }
-                    else
-                    {
-                        BounceDelay b;
-                        const auto plan = b.plan (fx.bounce, bpm, hitTime, 0.0);
-                        const int len = src->size() + (int) (((plan.empty() ? 0.0 : plan.back().t - hitTime) + fx.bounce.tail + 0.2) * sr);
-                        o.l.assign ((size_t) len, 0.0f); o.r.assign ((size_t) len, 0.0f);
-                        std::vector<Bounce> rel = plan; for (auto& x : rel) x.t -= hitTime;
-                        b.render (fx.bounce, rel, 0.0, src->l.data(), src->r.data(), src->size(), sr, o.l.data(), o.r.data(), nullptr, len);
-                    }
-                    return std::make_shared<const Rendered> (std::move (o));
-                }, std::string (isFs ? "Friction Stretch" : "Bounce Delay") + " slot " + std::to_string (si + 1) });
-            }
-            const int idx = (int) S.slots.size();
-            S.slots.push_back (rs);
-            K.slots.push_back (sk);
-            if (! isFs) return;                                          // not played from here
-            if (src.kind == SourceKind::Pad && src.index >= 0 && src.index < kNumPads) S.padSlots[(size_t) src.index].push_back (idx);
-            if (src.kind == SourceKind::GridRow && src.index >= 0 && src.index < GridPattern::kSize) S.rowSlots[(size_t) src.index].push_back (idx);
-            if (src.kind == SourceKind::Cell && src.index >= 0 && src.index < (int) S.cellSlots.size()) S.cellSlots[(size_t) src.index].push_back (idx);
-        };
-        for (int si = 0; si < kNumSlots; ++si)
-        {
-            const auto& f = P.fs[(size_t) si];
-            addSlot (true, si, f.on, f.src, f.level, f.replace, CellFx::friction (f.p));
-            const auto& b = P.bd[(size_t) si];
-            addSlot (false, si, b.on, b.src, b.level, b.replace, CellFx::bouncing (b.p));
         }
 
         // ---- key map
@@ -770,36 +508,12 @@ private:
         {
             const auto& z = P.keymap.zones[zi];
             RtZone rz; rz.z = z;
-            uint64_t zk = 0;
             if (z.src == ZoneSource::Sample && ! z.file.empty())
             {
                 const auto it = in.files.find (z.file);
                 if (it != in.files.end()) rz.sample = it->second;
             }
-            if (isFriction (z.fx))
-            {
-                const float vel = (z.loVel + z.hiVel) * 0.5f / 127.0f;
-                if (z.src == ZoneSource::Pad && z.index >= 0 && z.index < kNumPads)
-                {
-                    const PadSettings ps = laneOf (in, z.index);
-                    Hasher h; h.s ("zone").u (dryKey (ps, vel)).d (bpm); hashFx (h, z.fx);
-                    const uint64_t key = h.h; wanted.push_back (key); zk = key;
-                    rz.fxAudio = find (key);
-                    const CellFx fx = z.fx;
-                    needs.push_back ({ key, 5, [this, ps, vel, fx, bpm] { auto d = dry (ps, vel); Rendered o; applyFx (fx, *d, bpm, 0.0, 0.0, o); return std::make_shared<const Rendered> (std::move (o)); }, "Zone " + z.name });
-                }
-                else if (z.src == ZoneSource::Sample && rz.sample)
-                {
-                    const auto smp = rz.sample;
-                    Hasher h; h.s ("zone-smp").p (smp.get()).d (bpm); hashFx (h, z.fx);
-                    const uint64_t key = h.h; wanted.push_back (key); zk = key;
-                    rz.fxAudio = find (key);
-                    const CellFx fx = z.fx;
-                    needs.push_back ({ key, 5, [this, smp, fx, bpm] { Rendered src = fromSample (*smp, sr); Rendered o; applyFx (fx, src, bpm, 0.0, 0.0, o); return std::make_shared<const Rendered> (std::move (o)); }, "Zone " + z.name });
-                }
-            }
             S.zones.push_back (rz);
-            K.zones.push_back (zk);
         }
 
         // ---- the Sample view
@@ -814,7 +528,7 @@ private:
                 if (it != in.files.end() && it->second)
                 {
                     const auto smp = it->second;
-                    Hasher h; h.s ("smp-file").p (smp.get()).f (sr); sampleSrcKey = h.h;
+                    Hasher h; h.s ("smp-file").u (SampleData::of (smp)).f (sr); sampleSrcKey = h.h;
                     const float rate = sr;
                     sampleSrc = [smp, rate] { return std::make_shared<const Rendered> (fromSample (*smp, rate)); };
                 }
@@ -919,7 +633,7 @@ private:
     void setPadSample (RtState& S, int pad, const RenderedPtr& r)
     {
         if (! r || r->size() == 0) return;
-        if (! (sampleOutKey == (uint64_t) (uintptr_t) r.get() && sampleOut))
+        if (sampleOutOf != r || ! sampleOut)
         {
             auto s = std::make_shared<SampleData>();
             s->left = r->l; s->right = r->r; s->sampleRate = r->sampleRate; s->path = "Sample view";
@@ -927,7 +641,7 @@ private:
             for (int i = 0; i < r->size(); ++i) { sum += 0.5 * ((double) r->l[(size_t) i] * r->l[(size_t) i] + (double) r->r[(size_t) i] * r->r[(size_t) i]); if (std::fabs (r->l[(size_t) i]) > 1.0e-4f) last = i + 1; }
             sampleOutRms = (float) std::sqrt (sum / std::max (last, 1));
             bury (sampleOut);
-            sampleOut = s; sampleOutKey = (uint64_t) (uintptr_t) r.get();
+            sampleOut = s; bury (sampleOutOf); sampleOutOf = r;         // held, not only its address remembered: a later one could be put in the same place
         }
         S.padSample[(size_t) pad] = sampleOut;
         S.padSampleRms[(size_t) pad] = sampleOutRms;
@@ -936,30 +650,19 @@ private:
     // fill in whatever is ready now and publish a copy
     void publishState (RtState& S, const RenderInputs& in, const Keys& K)
     {
-        for (const auto& ci : S.cellIndex) if ((size_t) ci.second < K.cells.size()) S.cells[(size_t) ci.second].audio = find (K.cells[(size_t) ci.second]);
         for (int p = 0; p < kNumPads; ++p)
             for (int L = 0; L < 3; ++L) if (K.dry[(size_t) p][(size_t) L] != 0) S.padDry[(size_t) p][(size_t) L] = find (K.dry[(size_t) p][(size_t) L]);
-        for (int p = 0; p < kNumPads; ++p)
-            if (S.hasInserts[(size_t) p]) for (int L = 0; L < 3; ++L) S.insertAudio[(size_t) p][(size_t) L] = find (K.inserts[(size_t) p][(size_t) L]);
-        for (size_t i = 0; i < S.slots.size() && i < K.slots.size(); ++i)
-            for (int q = 0; q < 2; ++q) S.slots[i].audio[(size_t) q] = find (K.slots[i][(size_t) q]);
-        for (size_t i = 0; i < S.zones.size() && i < K.zones.size(); ++i) if (K.zones[i] != 0) S.zones[i].fxAudio = find (K.zones[i]);
         const int pad = std::max (0, std::min (in.project.matrix.sample.pad, kNumPads - 1));
         if (K.sample != 0) if (auto r = find (K.sample)) setPadSample (S, pad, r);
         if (S.seq.engine == MarkEngine::Smp && ! S.grains && K.grain != 0) if (auto r = find (K.grain)) S.grains = grainCache (K.grain, *r);
-        for (int p = 0; p < kNumPads && p < (int) S.gridSamples.size(); ++p)
-            if (K.kitRows[(size_t) p] != 0 && ! S.gridSamples[(size_t) p]) if (auto r = find (K.kitRows[(size_t) p])) S.gridSamples[(size_t) p] = asSample (K.kitRows[(size_t) p], *r);
+        for (size_t row = 0; row < K.rows.size() && row < S.gridSamples.size(); ++row)
+            if (K.rows[row] != 0 && ! S.gridSamples[row]) if (auto r = find (K.rows[row])) S.gridSamples[row] = asSample (K.rows[row], *r);
         pub.publish (std::make_unique<RtState> (S));
         // what the editor draws
         auto d = std::make_shared<DisplayData>();
-        for (const auto& s2 : S.slots) (s2.fs ? d->fs : d->bd)[(size_t) s2.slot] = s2.audio[0];
-        for (int si = 0; si < kNumSlots; ++si)
-        {
-            BounceDelay bd;
-            d->bdPlans[(size_t) si] = bd.plan (in.project.bd[(size_t) si].p, std::max (20.0, in.bpm), 0.0, 0.0);
-        }
-        for (const auto& c : S.cells) d->cells.push_back (c.audio);
         if (K.sampleSrc != 0) d->sampleIn = find (K.sampleSrc);
+        for (size_t p = 0; p < d->lanes.size(); ++p) d->lanes[p] = S.padDry[p][2];
+        d->rows = S.gridSamples;
         if (K.sample != 0) d->sampleOut = find (K.sample);
         std::lock_guard<std::mutex> lock (labelMutex);
         shown = d;
@@ -970,18 +673,18 @@ private:
     bool engineReady = false;
     float sr = 0.0f;
     std::unordered_map<uint64_t, RenderedPtr> cache;
-    struct Grave { std::shared_ptr<const void> p; std::chrono::steady_clock::time_point at; };
-    std::deque<Grave> graveyard;
+    std::list<std::shared_ptr<const void>> graveyard;
+    std::shared_ptr<const std::vector<std::array<PadSettings, kNumPads>>> kitTable;
     std::shared_ptr<const std::vector<GridPattern>> lastGrid; uint64_t lastGridHash = 0;
     std::unordered_map<uint64_t, std::shared_ptr<const SampleData>> converted;
-    std::shared_ptr<const SampleData> sampleOut, grainData; uint64_t sampleOutKey = 0, grainKey = 0; float sampleOutRms = 0.05f;
+    std::shared_ptr<const SampleData> sampleOut, grainData; RenderedPtr sampleOutOf; uint64_t grainKey = 0; float sampleOutRms = 0.05f;
 
     std::thread worker;
     mutable std::mutex mutex, labelMutex;
-    std::condition_variable cv;
+    std::condition_variable cv, settled;
     std::unique_ptr<RenderInputs> next;
     std::unique_ptr<RenderInputs> current;   // the inputs being (or last) rendered: the worker's, or start()'s while it is stopped
-    bool quit = false, dirty = false;
+    bool quit = false, dirty = false, working = false;       // under the mutex (`working` is written by the worker alone)
     std::atomic<int> total { 0 }, done { 0 };
     std::atomic<bool> isBusy { false };
     std::string label;

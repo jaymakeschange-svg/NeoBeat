@@ -36,11 +36,6 @@ void sendNode (Ctx& ctx, int lane, int step, int fxIdx)
         cs.push_back (c); at = (int) cs.size() - 1;
     }
     ctx.P().matrix.oneShotOn = true;
-    if (fx.kind == nb::CellFx::FrictionStretchFx)
-        ctx.notify ("friction", "FRICTION STRETCH IS PREPARED AHEAD",
-                    "Every other effect runs live: you hear a change the moment you make it. Friction Stretch cannot: it stretches a hit to many times its length, "
-                    "so it needs the whole hit before it can start, and NeoBeat prepares it in the background (PREPARING, top right).\n\n"
-                    "After you change a Friction Stretch setting, the new sound is in after a moment; until then you hear the last one.");
     if (at >= 0) ctx.select ({ Sel::Cell, at }, 1);
     ctx.changed();
 }
@@ -56,15 +51,15 @@ void addSendMenu (juce::PopupMenu& m, int idBase, int current)
         const auto fx = fxFromIndex (i);
         const auto fam = fxFamily (fx);
         if (fam != family) { send.addSectionHeader (fam); family = fam; }
-        send.addItem (idBase + 1 + i, fxName (fx) + (fx.kind == nb::CellFx::FrictionStretchFx ? "   (prepared ahead)" : ""), true, current == i);
+        send.addItem (idBase + 1 + i, fxName (fx), true, current == i);
     }
     m.addSubMenu ("Send node to", send);
 }
 
 void copyNode (Ctx& ctx, int lane, int step)
 {
-    ctx.clipStep = ctx.proc.pattern.get (lane, step);
-    const int i = nodeCell (ctx, lane, step);
+    ctx.clipStep = ctx.pat().get (lane, step);
+    const int i = ctx.firstDrums() ? nodeCell (ctx, lane, step) : -1;             // (effects on single hits belong to the first Drums layer)
     ctx.clipFx = i >= 0 ? ctx.P().matrix.oneShot.cells[(size_t) i].fx : nb::CellFx();
     if (i >= 0) { ctx.clipSpan = ctx.P().matrix.oneShot.cells[(size_t) i].span; ctx.clipHeight = ctx.P().matrix.oneShot.cells[(size_t) i].height; }
     ctx.clipHas = true;
@@ -73,7 +68,8 @@ void copyNode (Ctx& ctx, int lane, int step)
 void pasteNode (Ctx& ctx, int lane, int step)
 {
     if (! ctx.clipHas) return;
-    ctx.proc.pattern.set (lane, step, ctx.clipStep);
+    ctx.pat().set (lane, step, ctx.clipStep);
+    if (! ctx.firstDrums()) { ctx.changed(); return; }
     auto& cs = ctx.P().matrix.oneShot.cells;
     const int i = nodeCell (ctx, lane, step);
     if (ctx.clipFx.kind == nb::CellFx::None) { if (i >= 0) cs.erase (cs.begin() + i); }
@@ -87,13 +83,12 @@ namespace
 {
 void paintPanel (juce::Graphics& g, juce::Component& c, const juce::String& title)
 {
-    g.fillAll (juce::Colour (0x55000000));
-    paintPlate (g, c.getLocalBounds().toFloat());
-    paintLabel (g, title, { 20, 16, c.getWidth() - 140, 16 }, juce::Justification::centredLeft, 10.0f);
+    glass::on (glass::On::Page); glass::sheet (g, c, c.getLocalBounds().toFloat().reduced (3.0f));
+    g.setColour (glass::ink (0)); g.setFont (glass::display (18.0f)); g.drawFittedText (glass::say (title), 20, 11, c.getWidth() - 140, 26, juce::Justification::centredLeft, 1, 0.8f);
 }
-void paintText (juce::Graphics& g, const juce::String& t, juce::Rectangle<int> r, float size = 12.5f, juce::Colour col = C::text())
+void paintText (juce::Graphics& g, const juce::String& t, juce::Rectangle<int> r, float size = 12.5f, juce::Colour col = {})
 {
-    g.setColour (col); g.setFont (font (size));
+    g.setColour (col.isTransparent() ? glass::ink (1) : col); g.setFont (font (size));
     g.drawFittedText (t, r, juce::Justification::topLeft, 12, 0.95f);
 }
 
@@ -108,6 +103,7 @@ public:
     int get() const { return value; }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintLcd (g, getLocalBounds().toFloat().reduced (1), 5.0f);
         g.setColour (C::lcdText()); g.setFont (font (11.5f, true));
         g.drawText (toText ? toText (value) : juce::String (value), getLocalBounds(), juce::Justification::centred);
@@ -127,6 +123,7 @@ public:
     juce::File file; juce::String label;
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPearl (g, getLocalBounds().toFloat().reduced (1), 10.0f, isMouseOver());
         paintLabel (g, label, getLocalBounds().reduced (10, 0).removeFromTop (getHeight() / 2 + 4), juce::Justification::centredLeft, 8.0f);
         g.setColour (C::dim()); g.setFont (font (10.5f));
@@ -223,33 +220,34 @@ public:
         close.setBounds (getWidth() - 100, 12, 84, 30);
         what.setBounds (20, 78, 380, 34);
         from.setBounds (414, 80, 90, 30); to.setBounds (512, 80, 90, 30);
-        wav.setBounds (20, 152, 120, 34); stems.setBounds (146, 152, 150, 34); midi.setBounds (302, 152, 110, 34); straight.setBounds (418, 152, 190, 34);
-        name.setBounds (20, 226, 400, 30);
-        choose.setBounds (getWidth() - 130, 286, 110, 30);
-        go.setBounds (20, 340, 170, 40);
-        for (int i = 0; i < drags.size(); ++i) drags[i]->setBounds (20 + (i % 3) * 208, 420 + (i / 3) * 46, 200, 40);
+        wav.setBounds (20, 160, 120, 34); stems.setBounds (146, 160, 150, 34); midi.setBounds (302, 160, 110, 34); straight.setBounds (418, 160, 190, 34);
+        name.setBounds (20, 240, 400, 30);
+        choose.setBounds (getWidth() - 130, 296, 110, 30);
+        go.setBounds (20, 346, 170, 40);
+        for (int i = 0; i < drags.size(); ++i) drags[i]->setBounds (20 + (i % 3) * 208, 422 + (i / 3) * 44, 200, 40);
     }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPanel (g, *this, "EXPORT THE PATTERN | SOUND AND MIDI");
-        paintLabel (g, "WHAT", { 20, 60, 200, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        paintLabel (g, "AS", { 20, 134, 200, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        paintLabel (g, "NAME", { 20, 208, 200, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        paintLabel (g, "INTO", { 20, 272, 200, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
-        paintText (g, folder().getFullPathName(), { 20, 290, getWidth() - 170, 34 }, 12.0f);
+        paintLabel (g, "WHAT", { 20, 57, 200, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
+        paintLabel (g, "AS", { 20, 139, 200, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
+        paintLabel (g, "NAME", { 20, 219, 200, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
+        paintLabel (g, "INTO", { 20, 281, 200, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
+        paintText (g, folder().getFullPathName(), { 20, 301, getWidth() - 170, 34 }, 12.0f);
         const bool chain = ctx.P().song.chainOn && ctx.P().song.numLinks > 0;
         paintText (g, mode == 0 ? "Scene " + juce::String::charToString ((juce::juce_wchar) ('A' + ctx.scene())) + ", once through (" + juce::String (ctx.proc.pattern.length() / 16.0, 2) + " bars)."
                      : mode == 1 ? (chain ? juce::String ("The chain, once through.") : juce::String ("The chain is off: this exports the scene."))
                      : juce::String ("Those bars of the scene shown."), { 20, 114, 600, 18 }, 11.0f, C::dim());
-        paintText (g, "The WAV is what you hear, effects included; their tails ring out past the last bar. 24 bit, at the project's sample rate.", { 20, 188, 620, 18 }, 11.0f, C::dim());
+        paintText (g, "The WAV is what you hear, effects included; their tails ring out past the last bar. 24 bit, at the project's sample rate.", { 20, 196, 620, 18 }, 11.0f, C::dim());
         if (running)
         {
-            auto bar = juce::Rectangle<float> (204, 352, 420, 16);
+            auto bar = juce::Rectangle<float> (204, 358, 420, 16);
             paintWell (g, bar, 8.0f);
             g.setColour (C::teal()); g.fillRoundedRectangle (bar.reduced (3).withWidth ((bar.getWidth() - 6) * ctx.proc.exportProgress()), 5.0f);
         }
-        else paintText (g, ctx.proc.exportResult(), { 204, 344, 430, 36 }, 12.0f);
-        if (! drags.isEmpty()) paintLabel (g, "DRAG A FILE STRAIGHT INTO YOUR HOST", { 20, 400, 400, 12 }, juce::Justification::centredLeft, 7.5f, C::dim());
+        else paintText (g, ctx.proc.exportResult(), { 204, 350, 430, 36 }, 12.0f);
+        if (! drags.isEmpty()) paintLabel (g, "Drag a file straight into Ableton", { 20, 400, 400, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
     }
 private:
     Ctx& ctx;
@@ -320,6 +318,7 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPanel (g, *this, "MIDI OUT | NEOBEAT AS A SEQUENCER FOR OTHER INSTRUMENTS");
         const int mode = ctx.P().midi.mode;
         paintText (g, mode == 0 ? "The lanes sound, and every hit also goes out as a MIDI note."
@@ -339,9 +338,9 @@ public:
             g.drawText (juce::String (i + 1).paddedLeft ('0', 2) + "  " + ctx.proc.padName (i), r.withWidth (186).withTrimmedLeft (4), juce::Justification::centredLeft, true);
         }
         paintLabel (g, "THE PATCH, IN ABLETON LIVE", { 20, 528, 400, 12 }, juce::Justification::centredLeft, 8.0f);
-        paintText (g, "1.  NeoBeat sits on a MIDI track of its own. Choose MIDI ONLY above if that track should make no sound.\n"
+        paintText (g, "1.  NeoBeat sits on a MIDI track of its own. Choose \"MIDI only\" above if that track should make no sound.\n"
                       "2.  On the track of the instrument NeoBeat should play (a Drum Rack, a synth): set MIDI From to NeoBeat's track, and in the box under it choose NeoBeat itself (not Pre FX). Set Monitor to In.\n"
-                      "3.  Press play, or TEST on a lane to send one note. A Drum Rack plays lane 1 on C1, lane 2 on C#1 and so on, which is what DRUM RACK FROM C1 sets.\n\n"
+                      "3.  Press play, or Test on a lane to send one note. A Drum Rack plays lane 1 on C1, lane 2 on C#1 and so on, which is what \"Drum rack from C1\" sets.\n\n"
                       "Live merges all MIDI channels into one, so there the note decides which sound plays; the channels matter in hosts that keep them apart (Reaper, Bitwig, FL Studio).",
                    { 20, 546, getWidth() - 40, 140 }, 12.0f);
         paintText (g, "Drag a number up or down, or use the wheel.", { 264, 486, 400, 20 }, 11.0f, C::dim());
@@ -383,6 +382,7 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPanel (g, *this, "A FOLDER OF SAMPLES INTO THE LANES");
         paintText (g, ctx.overlayFile, { 20, 50, getWidth() - 40, 20 }, 12.0f, C::dim());
         if (! done)
@@ -396,7 +396,7 @@ public:
         }
         paintText (g, report.found == 0 ? juce::String ("No audio files in that folder.")
                       : juce::String (report.found) + " files found, " + juce::String (report.lanes) + " lanes filled" + (report.rows > 0 ? ", " + juce::String (report.rows) + " Layermax rows" : juce::String())
-                        + (wasMusical ? " (the most musical)." : " (all).") + "  UNDO in the sequencer's room takes it back.", { 20, 82, getWidth() - 40, 36 });
+                        + (wasMusical ? " (the most musical)." : " (all).") + "  Undo in the sequencer's room takes it back.", { 20, 82, getWidth() - 40, 36 });
         g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain))); g.setColour (C::text());
         for (int i = 0; i < report.lines.size() && i < 16; ++i) g.drawText (report.lines[i], 20, 128 + i * 22, getWidth() - 40, 20, juce::Justification::centredLeft, true);
         paintText (g, "Not the lane you would have chosen? Drop that file on the pad you want: NeoBeat learns from where you put sounds, and from the stars in the inspector.", { 20, 490, getWidth() - 40, 40 }, 11.5f, C::dim());
@@ -436,12 +436,13 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPanel (g, *this, "MAKE THIS A DEFAULT SEQUENCE?");
-        g.setColour (C::text()); g.setFont (font (15.0f, true));
+        g.setColour (C::text()); g.setFont (glass::display (16.0f));
         g.drawText (juce::File (ctx.overlayFile).getFileNameWithoutExtension(), 20, 46, getWidth() - 40, 24, juce::Justification::centredLeft, true);
-        paintText (g, "ADD TO MY SEQUENCES keeps it in your preset folder, so it is in the preset window (click the console) in every project.\n"
-                      "ADD AND START WITH IT also makes every new NeoBeat open with it instead of the stock pattern.", { 20, 78, getWidth() - 40, 84 }, 12.5f);
-        paintText (g, "You can change either later: right-click SAVE.", { 250, 240, 330, 20 }, 11.0f, C::dim());
+        paintText (g, "\"Add to my sequences\" keeps it in your preset folder, so it is in the preset window (click the name at the top) in every project.\n"
+                      "\"Add and start with it\" also makes every new NeoBeat open with it instead of the stock pattern.", { 20, 78, getWidth() - 40, 84 }, 12.5f);
+        paintText (g, "You can change either later: right-click Save.", { 250, 240, 330, 20 }, 11.0f, C::dim());
     }
 private:
     Ctx& ctx;
@@ -462,6 +463,7 @@ public:
     void resized() override { ok.setBounds (getWidth() - 120, getHeight() - 52, 100, 36); }
     void paint (juce::Graphics& g) override
     {
+        glass::stand (*this);
         paintPanel (g, *this, ctx.noticeTitle);
         paintText (g, ctx.noticeText, { 20, 48, getWidth() - 40, getHeight() - 108 }, 12.5f);
     }

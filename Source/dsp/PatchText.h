@@ -8,6 +8,7 @@
 // Unknown keys are reported, never silently ignored, so a typo can't hide.
 #pragma once
 
+#include "../neobeat/shared/PlainText.h"
 #include "Voice.h"
 #include <cstdlib>
 #include <functional>
@@ -32,7 +33,7 @@ inline std::vector<std::string> parsePatchText (const std::string& text, Patch& 
     std::vector<std::string> problems;
     using Setter = std::function<void (const std::string&)>;
     std::map<std::string, Setter> table;
-    auto num = [] (float& f) { return Setter ([&f] (const std::string& v) { f = (float) std::atof (v.c_str()); }); };
+    auto num = [] (float& f) { return Setter ([&f] (const std::string& v) { f = (float) nsr::plainNumber (v.c_str()); }); };
     auto integer = [] (int& i) { return Setter ([&i] (const std::string& v) { i = std::atoi (v.c_str()); }); };
 
     table["numGroups"] = integer (p.numGroups);
@@ -198,7 +199,7 @@ inline std::vector<std::string> parsePatchText (const std::string& text, Patch& 
         table[pre + "fan"] = num (g.fan);
         table[pre + "ratios"] = [&g] (const std::string& v)
         {
-            std::istringstream in (v);
+            nsr::PlainIn in (v);
             int n = 0;
             float x;
             while (n < 16 && in >> x) g.ratios[(size_t) n++] = x;
@@ -206,7 +207,7 @@ inline std::vector<std::string> parsePatchText (const std::string& text, Patch& 
         };
         table[pre + "ratioLevels"] = [&g] (const std::string& v)
         {
-            std::istringstream in (v);
+            nsr::PlainIn in (v);
             int n = 0;
             float x;
             while (n < 16 && in >> x) g.ratioLevelsDb[(size_t) n++] = x;

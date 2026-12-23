@@ -1,4 +1,5 @@
 // Batchcut 2.0 - the Kit room's side of the processor: the pool, the lanes, the audition, the .NJQ file.
+#include "../NumberIn.h"
 #include "Rooms.h"
 
 // Writing a WAV, used by every room that exports. Lives here so both plugins have it.
@@ -73,7 +74,7 @@ std::shared_ptr<bc::PoolItem> bcxml::sound (const juce::XmlElement& ie, double m
     const int n = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * maxSeconds));
     juce::AudioBuffer<float> buf (2, n);
     r->read (&buf, 0, n, 0, true, true);
-    buf.applyGain ((float) ie.getDoubleAttribute ("gain", 1.0));
+    buf.applyGain ((float) nsr::numberIn (ie, "gain", 1.0));
     auto it = std::make_shared<bc::PoolItem>();
     it->l.assign (buf.getReadPointer (0), buf.getReadPointer (0) + n); it->r.assign (buf.getReadPointer (1), buf.getReadPointer (1) + n);
     it->sr = r->sampleRate; it->name = ie.getStringAttribute ("name").toStdString(); it->source = ie.getStringAttribute ("source").toStdString();
@@ -348,7 +349,7 @@ void bc::Rooms::kitFromXml (const juce::XmlElement& root)
 {
     kit = bc::KitModel();
     kit.name = root.getStringAttribute ("name", "My kit").toStdString();
-    kit.bpm = juce::jlimit (30.0, 300.0, root.getDoubleAttribute ("bpm", 100.0)); kit.swing = (float) juce::jlimit (0.5, 0.75, root.getDoubleAttribute ("swing", 0.62));
+    kit.bpm = juce::jlimit (30.0, 300.0, nsr::numberIn (root, "bpm", 100.0)); kit.swing = (float) juce::jlimit (0.5, 0.75, nsr::numberIn (root, "swing", 0.62));
     kit.pattern = juce::jlimit (0, nb::numPatterns() - 1, root.getIntAttribute ("pattern"));
     kitAnyLane = root.getIntAttribute ("anyLane") != 0;
     std::vector<int> index;    // the file's sound number -> the pool's (or -1 when it could not be read)
@@ -365,16 +366,16 @@ void bc::Rooms::kitFromXml (const juce::XmlElement& root)
         const int l = le->getIntAttribute ("index", -1);
         if (l < 0 || l >= bc::kLanes) continue;
         auto& ln = kit.lanes[(size_t) l];
-        ln.levelDb = (float) juce::jlimit (-30.0, 24.0, le->getDoubleAttribute ("level")); ln.pan = (float) juce::jlimit (-1.0, 1.0, le->getDoubleAttribute ("pan"));
-        ln.width = (float) juce::jlimit (0.0, 1.0, le->getDoubleAttribute ("width", 1.0)); ln.locked = le->getIntAttribute ("locked") != 0;
+        ln.levelDb = (float) juce::jlimit (-30.0, 24.0, nsr::numberIn (*le, "level")); ln.pan = (float) juce::jlimit (-1.0, 1.0, nsr::numberIn (*le, "pan"));
+        ln.width = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*le, "width", 1.0)); ln.locked = le->getIntAttribute ("locked") != 0;
         for (auto* ye : le->getChildWithTagNameIterator ("LAYER"))
         {
             const int y = ye->getIntAttribute ("index", -1), it = ye->getIntAttribute ("item", -1);
             if (y < 0 || y >= bc::kLayers || it < 0 || it >= (int) index.size() || index[(size_t) it] < 0) continue;
             auto& ly = ln.layers[(size_t) y];
-            ly.item = index[(size_t) it]; ly.levelDb = (float) juce::jlimit (-36.0, 24.0, ye->getDoubleAttribute ("level")); ly.offsetMs = (float) juce::jlimit (-200.0, 500.0, ye->getDoubleAttribute ("offset"));
-            ly.semis = (float) juce::jlimit (-24.0, 24.0, ye->getDoubleAttribute ("semis")); ly.start = (float) juce::jlimit (0.0, 1.0, ye->getDoubleAttribute ("start")); ly.end = (float) juce::jlimit (0.0, 1.0, ye->getDoubleAttribute ("end", 1.0));
-            ly.fadeMs = (float) juce::jlimit (0.0, 500.0, ye->getDoubleAttribute ("fade", 4.0)); ly.reverse = ye->getIntAttribute ("reverse") != 0;
+            ly.item = index[(size_t) it]; ly.levelDb = (float) juce::jlimit (-36.0, 24.0, nsr::numberIn (*ye, "level")); ly.offsetMs = (float) juce::jlimit (-200.0, 500.0, nsr::numberIn (*ye, "offset"));
+            ly.semis = (float) juce::jlimit (-24.0, 24.0, nsr::numberIn (*ye, "semis")); ly.start = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*ye, "start")); ly.end = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*ye, "end", 1.0));
+            ly.fadeMs = (float) juce::jlimit (0.0, 500.0, nsr::numberIn (*ye, "fade", 4.0)); ly.reverse = ye->getIntAttribute ("reverse") != 0;
         }
     }
     kitSetPattern (kit.pattern);

@@ -6,7 +6,11 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 22 December 2026 (NeoBeat 3.1 after the first tries: every key, at once, an empty start; step 9 approved; a new interface, glass, being drawn). Earlier, 19 December: (the NeoBeat build: steps 7 and 8 done together as NeoBeat 3.1, a plugin beside the installed NeoBeat; the handoff at the top says where it stands). Earlier on 18 December: (the NeoBeat build: step 2, the sound engine, done). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
+Last updated 23 December 2026, morning (Bounce Delay and Friction Stretch made again, the audit of the whole code, the glass look in
+every room, and the one Windows build that carries all of it; `CARRY-OVER.md` lists what the other plug-ins need from it). 22 December,
+evening (a checklist of what is finished at the top of the handoff, at the user's request; the
+effect chains and Preset Design built and heard; the glass look approved and being built). Earlier that day: (NeoBeat 3.1 after
+the first tries: every key, at once, an empty start; step 9 approved; a new interface, glass, being drawn). Earlier, 19 December: (the NeoBeat build: steps 7 and 8 done together as NeoBeat 3.1, a plugin beside the installed NeoBeat; the handoff at the top says where it stands). Earlier on 18 December: (the NeoBeat build: step 2, the sound engine, done). Earlier on 18 December: (step 1, the groundwork, done; handoff for the NeoBeat build at the top; the sound engine and the build as one release decided). 17 December: (NeoBeat's layered interface planned, in its own doc; NeoBeat fixes N1 tested: a raw kick through a lane with every effect off; N2 asked: a key that starts the drum sequence and keeps it playing). 12 December: (the merge: Batchcut absorbs MidiJaQ and becomes a sampler; its structure is being
 decided, below the handoff). 3 December: ten plugin fixes asked for, below the handoff: Batchcut first, NeoBeat's preset
 browser, and four standards for every plugin; nothing built. Before that, 28 November (two entries corrected: the
 dense-noise layer, the house and techno presets).
@@ -29,22 +33,38 @@ drawings of the architecture, the window, the sound chain and the build order, a
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
 words for each decision.
 
+**The checklist** (22 Dec, 19:56, the user: *"review what you have done to not repeat any old work"*). Read this before
+building anything; keep it up to date with every part that is finished.
+
+| Part | State | Not to be done again |
+|---|---|---|
+| Steps 1 to 8 | Done. In the download he has (commit `43f4609`) | All of it |
+| After the first tries: every key, at once, latch, Layermax on keys, an empty start, always a numbered file | Done. In the same download | All of it |
+| Effect chains on tabs (asked 22 Dec, 11:56 to 12:16) | Done 22 Dec, tested, clips heard. In the download of 23 Dec | The 13 Airwindows ports and their null test; the 16 game rooms; the levels; the clips |
+| Step 9, Preset Design | Done 22 Dec, clips heard: *"They are all great. These are meant to just be starting points. As that, they work perfectly."* In the download of 23 Dec | The 14 vibes, the 22 new patterns, the levels: no more tuning |
+| The glass box: its 3D model and pictures | Approved 22 Dec, 12:46: *"This look is perfect. Absolutely perfect."* Every picture is rendered (`tools/glass`, `Resources/glass`) | The design; the renders, which take about 40 minutes |
+| The glass look in the plugin | Done 23 Dec: every room and window, day and night, 24 colours. In the download of 23 Dec | All of it |
+| Bounce Delay and Friction Stretch, made again (asked 22 Dec, 20:19 to 20:24), with seven additions (21:36) | Done 23 Dec, clips sent 01:13, no word on them yet. In the download of 23 Dec. `DECISIONS.md`, 23 December | The models, the surfaces, the windows |
+| The audit (asked 22 Dec, 20:24): every fault found and fixed, less work for the computer, less memory | Done 23 Dec. `DECISIONS.md`, 23 December, "the audit" | What is listed there |
+| What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
+| The last tests, one commit, one Windows download | 23 Dec | |
+
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that
 build to be **NeoBeat 3.1**, installed beside his working NeoBeat; the build branch now makes NeoBeat 3.1. He tried it
-on 19 and 22 Dec; what he asked to change is built ("After the first tries" below). Step 9, Preset Design, is next and
-approved (22 Dec): `D:\01TxtSamplerSounds\Learner` may be used, and the ten best save themselves. In tandem a new
-interface is being drawn ("The interface: glass" below): step 9's own screens wait for it. Every question from steps 2
-to 8 is answered. The user asked (18 Dec,
-16:01) to continue in the same chat "until step 10", read as the final Windows build after step 9. Branch tips are the
-commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`, `midijaq`, and the new `shared` branch
-(the shared code). This file and `docs/house-rules.md` are identical on all three plugin branches. Batchcut's open items
-(the 3 Dec handoff below, the merge) wait until NeoBeat is done.
+on 19 and 22 Dec; what he asked to change is built ("After the first tries" below). On 22 Dec he set the order for the
+rest (12:50): *"Do the effect and preset design first, send clips, then the final step will be the new look and download."*
+In the evening (20:24) he put an audit of the whole code and two better effects before the download; all of it is in the build of
+23 Dec. Every question from steps 2 to 9 is answered. The user asked (18 Dec, 16:01) to continue in the same chat "until step 10", read as that
+final Windows build. Branch tips are the commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`,
+`midijaq`, and the `shared` branch (the shared code). This file and `docs/house-rules.md` are identical on all three plugin
+branches. Batchcut's open items (the 3 Dec handoff below, the merge) wait until NeoBeat is done.
 
 **How the user wants it built.**
 - One release: NeoBeat built in one go, step by step, each step tested here before the next; one Windows build at the
   end for the user to try in Ableton.
-- After each step: screenshots and short audio clips, nothing to install. A step may start a new chat; end each chat
+- After each step: short audio clips, nothing to install, and no screenshots since 19 Dec (*"Dont send any more
+  screenshots"*). Clips of an effect are one kick (22 Dec). A step may start a new chat; end each chat
   with a handoff like this one.
 - Ask before anything long, with a time estimate. Questions go in the chat, pasted in full and numbered. Commit and
   push only when asked, never to `main` (`docs/house-rules.md`).
@@ -73,7 +93,7 @@ user's listening between steps and about 20 minutes per Windows build):
    version here, once, after steps 4-6 have changed it; old presets load with their stored settings.
 8. **Done 19 Dec.** *Sequences on keys, 1-1.5.* Fix N2: a sequence key starts on Ableton's next bar, transposes by default (can be turned
    off), and keys can be grouped; held by default: lifting the key stops the sequence (latch stays an option).
-9. *Preset Design, 3-5.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
+9. **Built 22 Dec**, not in a download yet. *Preset Design, 3-5.* A folder and a vibe in, 60 candidates out in a scrolling row (click to play; right-click
    Save, Open, Rate 1-5, More like this, Delete); the ten best marked and first, and saved by themselves (22 Dec; it was: never); 14 vibes,
    any two combined; each vibe suggests a tempo, or the user's own, or Ableton's; Flux switches between order and chaos
    (in the chain, from a key or from a lever). New patterns needed: Jungle breakbeats, Flux's 7-beat accent cycle. The
@@ -293,7 +313,36 @@ the whole plugin, but rather the wrapper, although some things might be moved to
 
 The drawings are on one canvas, *NeoBeat glass interface* (https://claude.ai/artifact/HKBHyWzoyBNAH9XTE47wRo): the Drums
 room, which plays, and the empty start. The box is a 3D model, rendered; the controls, the text, the waveforms and the
-lights lie over the render. Nothing in the plugin changes until he has approved a drawing.
+lights lie over the render. Nothing in the plugin changed until he had approved a drawing.
+
+Then, the same day:
+- 11:53: *"Can you make the panel about 20% more transparent, with green and gold computer chip wiring underneath? And add skins
+  that change transparency? Like night and day versions? Add different variations of colors like red, purple, dark brown, ect to
+  list of skins and show examples. The representation of the wave sequence is a bit too animated, it could rather look like
+  this"* (a still wave made of small blocks, a line running over it).
+- 12:46: *"This look is perfect. Absolutely perfect. Add as many colors as youd like."* So there are 24 colours.
+- 12:50: the look goes into the plugin last, after the effects and Preset Design.
+- How it is made and what moved in the window: `DECISIONS.md`, "22 December 2026 — NeoBeat 3.1: the glass look".
+
+**Effect chains on tabs, asked and built 22 Dec.** In the user's words:
+- 11:56, with a link to github.com/chelovek-jpeg/goldsrc-dsp: *"Also add these effects inside the plugin as part of the reverb
+  and delay algorithms"*.
+- 11:59: *"add a right-click feature where I can click on the tab of the function I'm using and send that entire tab to an
+  effect ... right click on the tab, choose to send to a reverb or a delay, and then that effect goes over the entire sequence as
+  it's playing, or the entire chain."*
+- 12:16: *"airwindows has some reverb and delay effects, most notably cloud, incorporate those as well into the reverb and delay
+  algorithms, and allo the different types of effects to be mixed together through parallel style effect chains"*.
+- 15:29, on the first clips: *"The sequences you used the effect on are a bit busy, use just one stem or a kick and resend
+  please"*. Clips of an effect are one kick from now on.
+- As built: right-click a layer's tab, or the master, and send it to a reverb or a delay. Each tab holds up to four chains side
+  by side, each up to three effects in a row with a level of its own, beside the sound as it is. 13 effects are Airwindows' own
+  code, 16 rooms and an echo are in the manner of late-nineties games, and Bounce Delay is there as a line of echoes. Details:
+  `DECISIONS.md`, "22 December 2026 — NeoBeat 3.1: effect chains on tabs".
+
+**Preset Design (step 9), built 22 Dec.** START > Preset Design, or drop a folder on it. Answers it was built on (10:07): the
+folder `D:\01TxtSamplerSounds\Learner` may be used for its tests (read only, nothing in it is changed), and the ten best save
+themselves. 16:46, on the clips: *"They are all great. These are meant to just be starting points. As that, they work
+perfectly."* The vibes stay as they are. Details: `DECISIONS.md`, "22 December 2026 — NeoBeat 3.1, step 9: Preset Design".
 
 **Step 6, done 19 Dec** (08:52 to 10:32). Claude's calls and the measurements are in `DECISIONS.md`, "19 December
 2026 — NeoBeat 3.0, step 6: the Stereoroom, built".
@@ -424,7 +473,7 @@ they leave. *"Dont build anything"* - waiting on the user like the items above.
   must use the learner's fixed bands, `ml::bandEdges`, 60 Hz - 20 kHz.
 - MidiJaQ: IDM Jack and MIDI export (specced); untested "send node to"; no shipped presets.
 - Shared: loose pool sounds saved with the project; BassMono over the whole mix (both specced).
-- NeoBeat: drag and drop, unaudited.
+- NeoBeat: drag and drop: checked 23 Dec, and tested the way the system hands files over (`tools/HostTest.cpp`, section 24).
 
 **Code map.**
 - `Source/neobeat/shared/learner/` (Batchcut's tree only):
@@ -1125,7 +1174,7 @@ accumulate.
 | Stereoroom UI | **built 19 Dec** (step 6) | its own room; DECISIONS.md, "19 December 2026 — NeoBeat 3.0, step 6" |
 | Interiority (anti-externalisation) | proposed | see above |
 | Detector-driven placement | proposed | see above |
-| Drag and drop | **unaudited** | may carry the same four bugs MidiJaQ had — see HANDOFF §5 |
+| Drag and drop | **checked and extended 23 Dec** | none of the four faults MidiJaQ had (HANDOFF §5, 21 Nov). Sounds can now be dropped on Layermax's rows, on the key map's keys and beside the lanes as well, several at once; a preset opens wherever it is dropped. Tested through the window's own drop handling: section 24 of `tools/HostTest.cpp` |
 | Preset bar (arrows, hover audition) | **built 27 Nov** | replaces the pattern dropdown; the shared bar gained an item mode for NeoBeat's built-in patterns. **Not what was asked (3 Dec):** to be replaced by the preset window below |
 | Preset window from the console (Omnisphere-style: genre, hashtags, BPM, user or stock) | proposed, open question | Plugin fixes 7: KIT / FILE and the KIT room's kit menu go; the pattern menu becomes a small window |
 | A filter and a reverb on lanes with every effect off | tested, proposed | NeoBeat fixes N1: a dropped sample keeps the lane's Hollow (100% on 7 stock lanes); a character stage (body, fat, room) on every lane with no control; MaterialLab sounds' 1.4 s room |
@@ -1133,7 +1182,8 @@ accumulate.
 | Hover audition: room to move, no crash | proposed | Plugin fixes 8: crashed the DAW once; hover loads every row crossed today |
 | MATERIAL engine | available | `nsr::Material` now in the shared tree; no UI in NeoBeat yet |
 | Orb | deferred | from stage 2 |
-| Bounce Delay smoothing | proposed | |
+| Bounce Delay smoothing | **built 23 Dec** (asked 22 Dec, 20:19 to 20:24) | A new, live Bounce Delay: every knob heard at once without a click, bounces moved by hand on a floor seen from above, 3D, a room, nine surfaces, Climb, Low cut and Duck. DECISIONS.md, 23 December. The bigger idea, a tap engine with a movement source, is still in `research/transferable-mechanisms.md` |
+| Friction Stretch, an update | **built 23 Dec** (asked 22 Dec, 20:20) | One live model of a hand, the glue and the roll: more tape on dull sounds, Rush, Pan random, Drive, lines drawn on the rip. DECISIONS.md, 23 December |
 | Techno and house presets | **built 27 Nov** - 16 patterns, numbers 129-144 | from the research doc; see DECISIONS.md. Batchcut's still to do (Batchcut section below) |
 | Tiling percussion engine | proposed | from the Chassis `frappe` study — modes from a geometry, the drawing *is* the instrument |
 | Two listening points per voice | proposed | width from the body rather than applied to it |

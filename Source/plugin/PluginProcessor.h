@@ -65,6 +65,7 @@ struct PatternStore
     }
 };
 
+class PresetDesigner;
 class NeoBeatProcessor final : public juce::AudioProcessor, private juce::Timer
 {
     // Declared first: the parameter layout reads the sound library it builds.
@@ -92,7 +93,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.0; }
+    double getTailLengthSeconds() const override { for (const auto& t : project.tabFx) if (t.used()) return 12.0; return 2.0; }      // effects on a tab ring on
     int getNumPrograms() override { return nb::numPatterns(); }
     int getCurrentProgram() override { return currentPreset.load(); }
     void setCurrentProgram (int index) override { loadPreset (index); }
@@ -105,7 +106,7 @@ public:
     void loadPreset (int index, bool quiet = false);          // one of the 128 patterns, into the scene being edited
     void loadKit (int index, bool quiet = false);
     void audition (int pad, float velocity) noexcept { ws->audition (pad, velocity); }
-    void auditionNote (int note, float velocity) noexcept { ws->auditionNote (note, velocity); }
+    void auditionNote (int note, float velocity, float seconds = 0.0f) noexcept { ws->auditionNote (note, velocity, seconds); }      // seconds: let go by itself after that long
     void auditionNoteOff (int note) noexcept { ws->auditionNoteOff (note); }
     // ---- the frame (step 3): a new instance opens on the start screen; a reopened project, a loaded preset or a
     // default preset skips it. The editor's size is kept with the project (0: fit the screen).
@@ -117,6 +118,8 @@ public:
     bool loadSample (int pad, const juce::File& file);
     void clearSample (int pad);
     juce::String padName (int pad) const;
+    void lookForMissing();                       // sounds that were not there before: a drive plugged in since
+    juce::String laneSound (int pad) const;      // the lane's own sound by the name a preset or a set keeps it under; empty: a stock one
     juce::String padGroup (int pad) const;
     bool padUsesSample (int pad) const noexcept { return useSample[(size_t) pad].load(); }
     juce::String paramId (int pad, const char* name) const { return "p" + juce::String (pad + 1) + "_" + name; }
@@ -133,7 +136,12 @@ public:
     nb::Project project;
     void projectChanged();
     std::map<std::string, std::shared_ptr<const nb::SampleData>> files;
+    void take (std::shared_ptr<const nb::SampleData> s) { if (s != nullptr) { files[s->path] = s; keepAlive.push_back (s); } }     // a sound already read
+    void dropUnusedSounds();        // lets go of the sounds nothing in the project names any more
     std::shared_ptr<const nb::SampleData> loadFile (const juce::File& f);
+    int addGridSounds (const juce::Array<juce::File>& sounds, int row);        // from this row down, one to a row; how many could be read
+    void rowBackToLane (int row);                                              // that row plays its lane's sound again
+    static juce::Array<juce::File> soundsIn (const juce::StringArray& dropped);      // the sound files among them, those of a folder in order
     int loadGridFolder (const juce::File& folder);   // returns how many samples
     nb::RenderService& renderer() noexcept { return ws->render(); }
     nb::Workstation& workstation() noexcept { return *ws; }
@@ -143,7 +151,14 @@ public:
     // ---- undo: one history per room. Call undoCommit after every gesture; what changed since the last
     // call becomes one step in that room's history.
     void undoCommit (int room);
+    uint64_t editStamp() const;                 // the same for as long as nothing an edit can change has changed
     bool browsing = false;          // the browser is trying presets (message thread): no undo steps meanwhile
+    // What Ableton saves while a preset is only being tried: what was there before, not the one being tried. Whoever
+    // tries sets it (the browser, Preset Design), and takes it away again with null.
+    void keepForHost (const juce::XmlElement* before);
+    // Preset Design (step 9): made when its room is first opened, and kept, so the row is still there when the window
+    // has been closed and opened again.
+    PresetDesigner& designer();
     bool canUndo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].undo.empty(); }
     bool canRedo (int room) const { return room >= 0 && room < kRooms && ! history[(size_t) room].redo.empty(); }
     juce::String undoLabel (int room) const { return canUndo (room) ? history[(size_t) room].undo.back().label : juce::String(); }
@@ -213,8 +228,16 @@ public:
     };
     bool savePreset (const juce::File& file, const PresetInfo& info, juce::String& error);
     bool openPreset (const juce::File& file, Apply how, uint32_t lock, juce::String& error);
+    using Sounds = std::map<std::string, std::shared_ptr<const nb::SampleData>>;
+    static bool writePresetFile (const juce::File& file, const PresetInfo& info, njq::Kit& kit, std::unique_ptr<juce::XmlElement> state, const Sounds& sounds, juce::String& error);
+    static void kitFromState (njq::Kit& kit, const juce::XmlElement& state, const juce::String& name, const nb::Library& lib, const Sounds& sounds);
+    static void writeJack (juce::XmlElement& xml, const nsr::JackSettings& jack, bool lockSeed, uint32_t lanes);
+    static void writeBands (juce::XmlElement& xml, const bc::BandsState& bands);
+    static float rmsOf (const nb::SampleData&);                    // the level a sample is played against
+    static std::shared_ptr<const nb::SampleData> cutFrom (std::shared_ptr<const nb::SampleData> whole, juce::int64 from, juce::int64 to, const std::string& key);
     static bool readPresetInfo (const juce::File& file, PresetInfo& info);
     juce::File freePresetFile (const juce::String& name) const;    // the name, or the next free number after it
+    static juce::File freeFile (const juce::File& folder, const juce::String& name, const juce::String& ending);      // the same in any folder
     juce::StringArray autoTags() const;
     juce::String presetName;                                       // the whole preset loaded or saved last (empty: a stock pattern)
     std::unique_ptr<juce::XmlElement> stateXml();
@@ -226,6 +249,7 @@ public:
     static juce::File ratingsFile();
     static Ratings loadRatings();
     static void saveRatings (const Ratings&);
+    static void moveRating (const juce::String& from, const juce::String& to);      // a file's new name; empty: the file is gone
     bool kitIntoLayer (const juce::File& file, int drums, juce::String& error);   // drums -1: a new Drums layer
     bool saveLayer (const juce::File& file, int drums, const PresetInfo& info, juce::String& error);
     bool editPresetInfo (juce::File& file, const PresetInfo& info, juce::String& error);
@@ -266,7 +290,6 @@ public:
     // 1..3 are project.drums[d - 1] with their scenes in copyPatterns[d - 1]. The editor works on one at a time
     // through these, whichever it is.
     std::array<PatternStore, nb::kMaxDrums - 1> copyPatterns;
-    int drumsCount() const noexcept { return 1 + (int) project.drums.size(); }
     PatternStore& patternOf (int drums) noexcept { return drums <= 0 || drums > (int) project.drums.size() ? pattern : copyPatterns[(size_t) drums - 1]; }
     float laneValue (int drums, int pad, const char* name) const;
     void setLaneValue (int drums, int pad, const char* name, float value);
@@ -277,6 +300,7 @@ public:
     void loadPresetInto (int drums, int index);       // a factory pattern into the scene being edited
     bool loadSampleInto (int drums, int pad, const juce::File& file);
     void auditionLane (int drums, int pad, float velocity) noexcept;
+    nb::PadSettings laneSettings (int drums, int pad);           // as it sounds now, its own effects laid over it
     juce::String laneName (int drums, int pad) const;
     uint32_t hitCountOf (int drums, int pad) const noexcept;
     int addSamplerLayer();                             // the new Sampler's index (1..3), or -1 when there are four
@@ -284,7 +308,9 @@ public:
     const nb::Library& library() const noexcept { return ws->kit().lib(); }
     std::atomic<int> currentPreset { 0 }, currentKit { 0 }, playStep { -1 }, playScene { 0 }, queuedScene { -1 }, playLink { -1 }, selectedPad { 0 };
     std::atomic<double> displayBpm { 120.0 };
+    std::atomic<float> outLevel { 0.0f };              // the output's peak now, 0..1 and over
     std::atomic<bool> auditionRun { false };           // the preset bar's audition: NeoBeat's own transport, briefly
+    std::atomic<bool> fromTheTop { false };            // that transport starts again at bar 1 (Preset Design, a new candidate)
     std::atomic<bool> hostSynced { false };
     uint32_t hitCount (int pad) const noexcept { return ws->kit().hitCounter[(size_t) pad].load (std::memory_order_relaxed); }
     uint32_t lateHits() const noexcept { return ws->lateHits(); }
@@ -302,10 +328,17 @@ private:
     void pushTap (const float* data, int n) noexcept;
     void timerCallback() override;
     std::array<nb::PadSettings, kPads> padSettingsNow() const;
+    nb::PadSettings padSettingsOf (int pad) const;
+    nb::PadSettings copySettings (const nb::DrumsCopy&, int pad);
     void reloadProjectFiles();
+    static void onWindowThread (std::function<void()> what);
     std::unique_ptr<juce::XmlElement> sectionXml (const juce::String& section);
     void applySectionXml (const juce::String& section, const juce::XmlElement& e);
     void setPadSample (int pad, std::shared_ptr<const nb::SampleData> ptr);
+    void setLaneSound (int pad, juce::String name);                 // by its kept name: the sound, or the stock one while it cannot be found
+    void takeSoundsOf (const juce::File& preset);                   // every sound inside an .NJQ, under the name its state knows it by
+    void takeSoundsOf (const njq::Kit& kit);
+    bool canReadAgain (const std::string& name) const;
     void laneEffectsOff (int pad);
     void sampleLaneNeutral (int pad);
     void hollowSwitchesFromKnobs();
@@ -329,6 +362,7 @@ private:
     std::array<std::array<uint32_t, nb::kNumScenes>, nb::kMaxDrums - 1> seenCopyScene {};
     std::unique_ptr<nb::Pattern> copySceneTmp = std::make_unique<nb::Pattern>();
     void publishDrums();
+    std::unique_ptr<nb::DrumsLiveState> drumsNow();         // the Drums layers after the first as the engine takes them
     void writeCopyScenes (juce::XmlElement& root);
     void readCopyScenes (const juce::XmlElement& root);
     std::map<std::string, float> copySampleRms;     // measured once per file: publishDrums runs on every knob move
@@ -340,11 +374,13 @@ private:
     double sampleRate = 48000.0;
     int maxBlock = 512;
     bool prepared = false;
+    bool soundsAwaited = false;             // an export has waited for its sounds (waitForSounds)
+    void waitForSounds();
 
     std::atomic<uint64_t> projectVersion { 1 };
-    uint64_t publishedVersion = 0, submittedHash = 0;
+    uint64_t publishedVersion = 0; std::atomic<uint64_t> submittedHash { 0 };
     juce::uint32 lastSubmit = 0;
-    int ticks = 0;
+    int ticks = 0, sinceTidy = 0;
     std::atomic<bool> stateRestored { false };
     bool freshDone = false;
 public:
@@ -352,10 +388,15 @@ public:
     static bool startEmpty;                     // a new NeoBeat starts with no layer (the test tools turn it off)
 private:
     bool startupDone = false;
+    std::atomic<bool> soundLost { false }; int sinceLost = 0;      // a block came out that was not numbers: see processBlock
 
     std::array<std::atomic<bool>, kPads> useSample {};
     std::array<std::shared_ptr<const nb::SampleData>, kPads> samples {};    // message-thread owner
-    std::array<std::shared_ptr<const nb::SampleData>, kPads> liveSamples {}; // read with atomic_load on the audio thread
+    std::array<juce::String, kPads> notFound {};                            // a lane's sound whose file is not there now: its name is kept, so it comes back
+    juce::String searchedPreset;                                            // the preset already looked through for sounds that are missing
+    struct LaneSamples { std::array<std::shared_ptr<const nb::SampleData>, kPads> lane; };
+    nb::RtPublisher<LaneSamples> liveSamples;                               // what the audio thread reads, without ever waiting for the editor
+    void publishSamples();
     std::array<std::atomic<float>, kPads> sampleRms {};
     std::vector<std::shared_ptr<const nb::SampleData>> keepAlive;           // never freed on the audio thread
     juce::AudioFormatManager formats;
@@ -367,11 +408,15 @@ private:
     uint64_t jackPasses = 0;
     void jackNextPass();
 
+    std::unique_ptr<PresetDesigner> presetDesigner;
+
     // export (its own thread)
     struct ExportThread;
     std::unique_ptr<ExportThread> exportThread;
     std::atomic<bool> exportBusy { false };
     std::atomic<float> exportDone { 0.0f };
+    juce::CriticalSection keptLock;                 // what keepForHost keeps, as Ableton would save it
+    juce::MemoryBlock kept;
     juce::CriticalSection exportLock;
     juce::String exportMessage;
     juce::StringArray exportFiles;

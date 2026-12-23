@@ -1,4 +1,5 @@
-// NeoBeat 3.1 — the preset browser (step 7): what the console opens, and the small pattern window of a Drums layer.
+// NeoBeat 3.1 — the preset browser (step 7): what the preset's name opens, the list on the start screen, and the small
+// pattern window of a Drums layer.
 //
 // The plan: "A search box on top takes words and #tags as you type. Filter columns ... Type, Genre, Tags, Tempo
 // range, Stock or yours, Favourites. Sort by name, genre, tempo, newest, rating, or stock and yours. Ratings from
@@ -17,7 +18,6 @@ namespace ui
 {
 namespace
 {
-constexpr int kRowH = 26;
 bool tempoIn (int band, double t)
 {
     switch (band)
@@ -49,13 +49,12 @@ public:
         bool stock = true;
     };
 
-    PresetBrowser (Ctx& c, Mode m, bool closable) : ctx (c), mode (m),
+    PresetBrowser (Ctx& c, Mode m, bool closable) : ctx (c), mode (m), start (m == Mode::Full && ! closable),
         types ({ "ALL", "PRESETS", "LAYERS", "KITS", "PATTERNS" }), source ({ "ALL", "STOCK", "YOURS" }),
         sort ({ "NAME", "GENRE", "TEMPO", "NEWEST", "RATING" }), tempo ({ "ANY", "-100", "100-115", "115-125", "125-140", "140+" })
     {
         addAndMakeVisible (search);
-        search.setTextToShowWhenEmpty (mode == Mode::Full ? "Search: words, a family, a tempo, or #tags" : "Search patterns", C::lcdDim());
-        search.setFont (font (14.0f));
+        search.setFont (glass::sans (13.5f)); search.setIndents (14, 6);
         search.onTextChange = [this] { similarTo.clear(); filter(); };
         search.onReturnKey = [this] { loadSelected (Target::Whole); };
         search.onEscapeKey = [this] { closeRestoring(); };
@@ -104,14 +103,23 @@ public:
             editTags.setTooltip ("Keep the tags and notes typed above (yours only)");
             showFile.onClick = [this] { if (auto* it = current(); it != nullptr && it->kind == Item::File) it->file.revealToUser(); };
             showFile.setTooltip ("Show the file in its folder");
-            tagsEd.setTextToShowWhenEmpty ("#tags, space between", C::lcdDim());
-            notesEd.setTextToShowWhenEmpty ("notes", C::lcdDim());
             notesEd.setMultiLine (true, true);
-            for (auto* e : { &tagsEd, &notesEd }) e->setFont (font (12.0f));
+            for (auto* e : { &tagsEd, &notesEd }) { e->setFont (glass::sans (12.5f)); e->setIndents (10, 5); }
             tagsEd.onReturnKey = [this] { saveTags(); };
         }
+        // on the start screen: the search and the list alone. All the rest is in the window the preset's name opens
+        if (start) for (auto* c2 : std::initializer_list<juce::Component*> { &auditionOn, &sort, &types, &source, &tempo, &favOnly, &genreBtn, &lockKit, &lockPattern, &loadBtn, &asLayer, &inPlace, &similar, &editTags, &showFile, &tagsEd, &notesEd }) c2->setVisible (false);
+        hints();
     }
     ~PresetBrowser() override { stopWatching(); restore(); }
+    void lookAndFeelChanged() override { hints(); }
+    // the words in the empty boxes, in the lettering of what they lie on
+    void hints()
+    {
+        const auto was = glass::now(); glass::on (start ? glass::On::Glass : glass::On::Page); const auto c = glass::ink (1); glass::on (was);
+        search.setTextToShowWhenEmpty (start ? "Search presets, a genre or #tags" : mode == Mode::Full ? "Search: words, a genre, a tempo, or #tags" : "Search patterns", c);
+        tagsEd.setTextToShowWhenEmpty ("#tags, space between", c); notesEd.setTextToShowWhenEmpty ("notes", c);
+    }
 
     std::function<void()> onClose;                 // the owner hides it
     std::function<void (const Item&)> onLoaded;    // after a real load (the start screen goes into the Drums room)
@@ -173,7 +181,13 @@ public:
     bool wide() const { return getWidth() >= 900; }
     void resized() override
     {
-        auto r = getLocalBounds().reduced (14);
+        if (start)
+        {
+            search.setBounds (4, 0, 420, 30); view.setBounds (0, 35, getWidth(), getHeight() - 35);
+            list.setSize (std::max (10, getWidth() - 10), std::max (view.getHeight(), (int) shown.size() * rowH()));
+            return;
+        }
+        auto r = getLocalBounds().reduced (26, 24);
         auto head = r.removeFromTop (32);
         if (closeBtn.isVisible()) { closeBtn.setBounds (head.removeFromRight (40)); head.removeFromRight (6); }
         auditionOn.setBounds (head.removeFromRight (100)); head.removeFromRight (6);
@@ -200,7 +214,7 @@ public:
             genreBtn.setBounds (row2.removeFromRight (std::min (170, row2.getWidth() / 3))); row2.removeFromRight (8);
             tempo.setBounds (row2);
         }
-        r.removeFromTop (18);                   // room for the "like ..." line over the list
+        r.removeFromTop (22);                   // room for the "like ..." line over the list
         if (mode == Mode::Full)
         {
             infoArea = wide() ? r.removeFromRight (232) : r.removeFromBottom (178);
@@ -229,40 +243,44 @@ public:
             }
         }
         view.setBounds (r);
-        list.setSize (std::max (10, r.getWidth() - 10), std::max (r.getHeight(), (int) shown.size() * kRowH));
+        list.setSize (std::max (10, r.getWidth() - 10), std::max (r.getHeight(), (int) shown.size() * rowH()));
     }
 
     void paint (juce::Graphics& g) override
     {
-        paintPlate (g, getLocalBounds().toFloat(), 16.0f);
-        const auto over = juce::Rectangle<int> (view.getX() + 4, view.getY() - 15, view.getWidth(), 11);
-        if (similarTo.isNotEmpty())
-            paintLabel (g, "LIKE " + similarTo.toUpperCase() + " | TYPE OR PICK A FILTER TO SEARCH AGAIN", over, juce::Justification::centredLeft, 6.5f, C::amber().darker (0.3f));
-        else
-            paintLabel (g, juce::String ((int) shown.size()) + (mode == Mode::Full ? " | REST ON A NAME TO HEAR IT, CLICK FOR ITS DETAILS, DOUBLE-CLICK OR RETURN TO LOAD"
-                                                                              : " | REST ON A NAME TO HEAR IT, CLICK TO LOAD, ESCAPE PUTS BACK WHAT WAS THERE"),
-                        over, juce::Justification::centredLeft, 6.5f, C::dim());
+        if (start)
+        {
+            glass::on (glass::On::Glass); g.setColour (glass::ink (1)); g.setFont (glass::sans (13.0f));
+            g.drawText (juce::String ((int) shown.size()) + (shown.size() == 1 ? " preset. " : " presets. ") + "Rest on one to hear it, double-click to open it", juce::Rectangle<int> (440, 0, getWidth() - 444, 30), juce::Justification::centredRight, true);
+            return;
+        }
+        glass::on (glass::On::Page); glass::sheet (g, *this, getLocalBounds().toFloat().reduced (12.0f));
+        const auto over = juce::Rectangle<int> (view.getX() + 4, view.getY() - 19, view.getWidth(), 16);
+        g.setFont (glass::sans (12.0f)); g.setColour (similarTo.isNotEmpty() ? C::amber() : glass::ink (1));
+        if (similarTo.isNotEmpty()) g.drawText ("Like " + similarTo + ". Type or pick a filter to search again", over, juce::Justification::centredLeft, true);
+        else g.drawText (juce::String ((int) shown.size()) + (mode == Mode::Full ? ". Rest on a name to hear it, click for its details, double-click or Return to load"
+                                                                              : ". Rest on a name to hear it, click to load, Escape puts back what was there"), over, juce::Justification::centredLeft, true);
         if (mode != Mode::Full) return;
         // the chosen row's details
-        paintWell (g, infoArea.toFloat(), 8.0f);
+        paintWell (g, infoArea.toFloat(), 12.0f);
         auto ia = infoText;
         if (auto* it = current())
         {
-            g.setColour (C::text()); g.setFont (font (14.0f, true));
-            g.drawFittedText (it->name, ia.removeFromTop (20), juce::Justification::topLeft, 1);
-            g.setColour (C::dim()); g.setFont (font (11.0f));
+            g.setColour (glass::ink (0)); g.setFont (glass::display (16.0f));
+            g.drawFittedText (it->name, ia.removeFromTop (24), juce::Justification::topLeft, 1);
+            g.setColour (glass::ink (1)); g.setFont (glass::sans (12.5f));
             juce::StringArray lines;
             lines.add (juce::String (it->type == "preset" ? "A whole preset" : it->type == "layer" ? "A layer" : it->type == "kit" ? "A kit and its sequence" : "A pattern")
                        + (it->stock ? ", NeoBeat's own" : ", yours"));
             if (it->genre.isNotEmpty()) lines.add ("Genre: " + it->genre);
-            if (it->tempo > 0.0) lines.add (juce::String (it->tempo, 1) + " BPM, swing " + juce::String (juce::roundToInt (it->swing * 100.0f)) + "%");
+            if (it->tempo > 0.0) lines.add (juce::String (it->tempo, std::abs (it->tempo - std::round (it->tempo)) < 0.05 ? 0 : 1) + " bpm, swing " + juce::String (juce::roundToInt (it->swing * 100.0f)) + "%");
             if (! it->layers.isEmpty()) lines.add ("Layers: " + it->layers.joinIntoString (", "));
             if (it->stock && ! it->tags.isEmpty()) lines.add ("#" + it->tags.joinIntoString (" #"));
             g.drawFittedText (lines.joinIntoString ("\n"), ia, juce::Justification::topLeft, 8, 1.0f);
         }
         else
         {
-            g.setColour (C::dim()); g.setFont (font (11.5f));
+            g.setColour (glass::ink (1)); g.setFont (glass::sans (12.5f));
             g.drawFittedText ("Click a row to see it here. Your own presets take tags and notes; stock ones are as they come.", ia, juce::Justification::topLeft, 4);
         }
     }
@@ -376,7 +394,7 @@ public:
             return x.name.compareNatural (y.name) < 0;
         });
         selected = juce::jlimit (-1, (int) shown.size() - 1, selected);
-        list.setSize (std::max (10, view.getWidth() - 10), std::max (view.getHeight(), (int) shown.size() * kRowH));
+        list.setSize (std::max (10, view.getWidth() - 10), std::max (view.getHeight(), (int) shown.size() * rowH()));
         list.repaint();
         refreshInfo();
         repaint();
@@ -494,9 +512,10 @@ private:
     void takeSnapshot()
     {
         if (snapshot != nullptr) return;
-        if (mode == Mode::Full) snapshot = ctx.proc.stateXml();
+        if (mode == Mode::Full) { snapshot = ctx.proc.stateXml(); ctx.proc.keepForHost (snapshot.get()); }
         else
         {
+            ctx.proc.keepForHost (ctx.proc.stateXml().get());
             snapshot = std::make_unique<juce::XmlElement> ("PATTERN");
             nb::Pattern pat; ctx.pat().snapshot (pat);
             io::writePattern (*snapshot, pat);
@@ -518,7 +537,7 @@ private:
         }
         ctx.proc.endAudition();
         ctx.proc.currentNjq = snapNjq; ctx.proc.presetName = snapName;
-        snapshot.reset();
+        snapshot.reset(); ctx.proc.keepForHost (nullptr);
         ctx.proc.browsing = false;
         ctx.proc.auditionRun.store (false); auditionUntil = 0;
         ctx.changed (false);
@@ -534,8 +553,8 @@ private:
         if (ctx.firstDrums())
         {
             const auto how = quietly ? NeoBeatProcessor::Apply::Audition : NeoBeatProcessor::Apply::Preset;
-            ctx.proc.setQuietly ("swing", (float) pe->getDoubleAttribute ("swing", 0.64), how);
-            ctx.proc.setQuietly ("tempo", (float) pe->getDoubleAttribute ("tempo", 120.0), how);
+            ctx.proc.setQuietly ("swing", (float) nsr::numberIn (*pe, "swing", 0.64), how);
+            ctx.proc.setQuietly ("tempo", (float) nsr::numberIn (*pe, "tempo", 120.0), how);
         }
         return true;
     }
@@ -554,6 +573,7 @@ private:
     NeoBeatProcessor::Rating ratingOf (const Item& it) const { auto f = ratings.find (it.key); return f == ratings.end() ? NeoBeatProcessor::Rating() : f->second; }
     void setRating (const Item& it, int stars, int fav)
     {
+        ratings = NeoBeatProcessor::loadRatings();                  // (another NeoBeat may have rated others meanwhile)
         auto& r = ratings[it.key];
         if (stars >= 0) r.stars = r.stars == stars ? 0 : stars;     // the same star again takes the rating off
         if (fav >= 0) r.favourite = fav != 0;
@@ -623,14 +643,14 @@ private:
         if (file && it->tags.isEmpty()) tagsEd.clear();
         notesEd.setText (file ? it->notes : juce::String(), false);
         const int open = nb::drumsIndex (ctx.layer);
-        inPlace.setButtonText (open > 0 ? "IN PLACE OF DRUMS " + juce::String (open + 1) : juce::String ("IN PLACE OF DRUMS"));
+        inPlace.setButtonText (open > 0 ? "In place of Drums " + juce::String (open + 1) : juce::String ("In place of Drums"));
     }
     void scrollTo (int row)
     {
         if (row < 0) return;
-        const int y = row * kRowH;
+        const int h = rowH(), y = row * h;
         if (y < view.getViewPositionY()) view.setViewPosition (0, y);
-        else if (y + kRowH > view.getViewPositionY() + view.getHeight()) view.setViewPosition (0, y + kRowH - view.getHeight());
+        else if (y + h > view.getViewPositionY() + view.getHeight()) view.setViewPosition (0, y + h - view.getHeight());
     }
     // a file's details, read once and kept while the file is unchanged
     bool infoOf (const juce::File& f, NeoBeatProcessor::PresetInfo& info)
@@ -658,63 +678,74 @@ private:
         int hover = -1;
         static juce::Rectangle<int> starRect (const juce::Rectangle<int>& row, int k) { return { row.getRight() - 110 + k * 14, row.getCentreY() - 6, 12, 12 }; }
         static juce::Rectangle<int> favRect (const juce::Rectangle<int>& row) { return { row.getRight() - 28, row.getCentreY() - 7, 14, 14 }; }
-        juce::Rectangle<int> rowRect (int i) const { return { 4, i * kRowH, getWidth() - 8, kRowH - 2 }; }
+        juce::Rectangle<int> rowRect (int i) const { const int h = owner->rowH(); return { 4, i * h, getWidth() - 8, h - (owner->start ? 0 : 2) }; }
         void paint (juce::Graphics& g) override
         {
-            const auto& o = *owner;
+            const auto& o = *owner; const int h = o.rowH();
+            glass::on (o.start ? glass::On::Glass : glass::On::Page);
             const auto clip = g.getClipBounds();
-            const bool full = o.mode == Mode::Full;
-            for (int i = std::max (0, clip.getY() / kRowH); i < (int) o.shown.size() && i * kRowH < clip.getBottom(); ++i)
+            for (int i = std::max (0, clip.getY() / h); i < (int) o.shown.size() && i * h < clip.getBottom(); ++i)
             {
                 const auto& it = o.items[(size_t) o.shown[(size_t) i]];
-                const auto r = rowRect (i);
-                if (i == o.selected) { g.setColour (C::teal().withAlpha (0.22f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
-                else if (i == hover) { g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRoundedRectangle (r.toFloat(), 6.0f); }
-                if (i == o.auditioned) { g.setColour (C::amber()); g.fillEllipse ((float) r.getX() + 4.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f); }
-                const auto col = it.type == "preset" ? C::teal() : it.type == "layer" ? layerColour (nb::kLayerDrums2) : it.type == "kit" ? C::amber() : C::dim();
-                g.setColour (col); g.fillRoundedRectangle ((float) r.getX() + 14.0f, (float) r.getY() + 6.0f, 3.0f, (float) r.getHeight() - 12.0f, 1.5f);
-                g.setColour (C::text()); g.setFont (font (12.5f));
-                const int nameW = full ? r.getWidth() - 260 : r.getWidth() - 220;
-                g.drawText (it.name, r.withTrimmedLeft (24).withWidth (nameW), juce::Justification::centredLeft, true);
-                g.setColour (C::dim()); g.setFont (font (10.5f));
-                g.drawText (it.genre, r.withX (r.getX() + 24 + nameW).withWidth (88), juce::Justification::centredLeft, true);
+                const auto r = rowRect (i); const bool on = i == o.selected || i == hover;
+                if (on) { g.setColour (glass::veil (i == o.selected ? 0.13f : 0.07f)); g.fillRoundedRectangle (r.toFloat(), (float) r.getHeight() * 0.5f); }
+                if (i == o.auditioned) { g.setColour (glass::tint (nb::kLayerDrums)); g.fillEllipse ((float) r.getX() + 6.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f); }
+                if (o.start)
+                {   // the start screen's list, over the lanes: each column begins just after one of the board's gold pads
+                    auto column = [&] (int x, int w) { return juce::Rectangle<int> (r.getX() + x, r.getY(), w, r.getHeight()); };
+                    const auto name = it.kind == Item::StockPattern ? it.name.fromFirstOccurrenceOf ("  ", false, false) : it.name.replace ("MINE | ", ""); const int in = i == o.auditioned ? 18 : 6;
+                    g.setFont (glass::sans (13.5f)); g.setColour (glass::ink (0)); g.drawText (name, column (in, 154 - in), juce::Justification::centredLeft, true);
+                    g.setColour (glass::ink (1)); const auto kind = it.type == "pattern" ? it.genre : it.type == "kit" ? juce::String ("A kit") : it.type == "layer" ? juce::String ("A layer") : it.genre.isNotEmpty() ? it.genre : juce::String ("A preset");
+                    g.drawText (kind, column (171, 150), juce::Justification::centredLeft, true);
+                    if (it.tempo > 0.0) g.drawText (juce::String (juce::roundToInt (it.tempo)) + " bpm", column (339, 72), juce::Justification::centredLeft, false);
+                    juce::StringArray more; if (! it.stock) more.add ("yours"); for (const auto& t : it.tags) more.add ("#" + t);
+                    for (int k = 0; k < std::min (5, more.size()); ++k) g.drawText (more[k], column (423 + 84 * k, 76), juce::Justification::centredLeft, true);
+                    continue;
+                }
+                const auto col = it.type == "preset" ? glass::tint (nb::kLayerDrums) : it.type == "layer" ? glass::tint (nb::kLayerDrums2) : it.type == "kit" ? glass::tint (nb::kLayerMatrix) : glass::ink (2);
+                g.setColour (col); g.fillRoundedRectangle ((float) r.getX() + 16.0f, (float) r.getY() + 7.0f, 3.0f, (float) r.getHeight() - 14.0f, 1.5f);
+                g.setColour (glass::ink (on ? 0 : 1)); g.setFont (glass::sans (13.5f));
+                const int nameW = r.getWidth() - 264;
+                g.drawText (it.name, r.withTrimmedLeft (26).withWidth (nameW), juce::Justification::centredLeft, true);
+                g.setColour (glass::ink (1)); g.setFont (glass::sans (12.0f));
+                g.drawText (it.genre, r.withX (r.getX() + 26 + nameW).withWidth (86), juce::Justification::centredLeft, true);
                 if (it.tempo > 0.0) g.drawText (juce::String (juce::roundToInt (it.tempo)), r.withX (r.getRight() - 148).withWidth (32), juce::Justification::centredRight, false);
                 const auto rt = o.ratingOf (it);
                 for (int k = 0; k < 5; ++k)
                 {
                     const auto sr = starRect (r, k).toFloat();
-                    g.setColour (k < rt.stars ? C::amber() : C::dim().withAlpha (0.35f));
+                    g.setColour (k < rt.stars ? C::amber() : glass::veil (0.25f));
                     g.fillEllipse (sr.reduced (3.0f));
                 }
                 const auto fr = favRect (r).toFloat();
                 juce::Path star; star.addStar (fr.getCentre(), 5, 3.0f, 7.0f, 0.0f);
-                g.setColour (rt.favourite ? C::amber() : C::dim().withAlpha (0.35f)); g.fillPath (star);
+                g.setColour (rt.favourite ? C::amber() : glass::veil (0.25f)); g.fillPath (star);
             }
             if (o.shown.empty())
             {
-                g.setColour (C::dim()); g.setFont (font (12.0f));
-                g.drawText ("Nothing matches.", getLocalBounds().withHeight (40), juce::Justification::centred, false);
+                g.setColour (glass::ink (1)); g.setFont (glass::sans (13.5f));
+                g.drawText (o.start ? "No preset matches. Try a genre, like swingbeat." : "Nothing matches.", getLocalBounds().withHeight (40).withTrimmedLeft (o.start ? 6 : 0), o.start ? juce::Justification::topLeft : juce::Justification::centred, false);
             }
         }
         void mouseMove (const juce::MouseEvent& e) override
         {
-            const int h = e.y / kRowH;
+            const int h = e.y / owner->rowH();
             if (h != hover) { hover = h; repaint(); }
             // rested on its name for a quarter of a second: heard. The stars and the favourite never audition
             const auto r = rowRect (h);
-            const bool onName = e.x < r.getRight() - 116;
+            const bool onName = owner->start || e.x < r.getRight() - 116;
             if (onName && h >= 0 && h < (int) owner->shown.size()) { owner->pendingRow = h; owner->startTimer (250); }
             else { owner->stopTimer(); owner->pendingRow = -1; }
         }
         void mouseExit (const juce::MouseEvent&) override { hover = -1; owner->stopTimer(); owner->pendingRow = -1; repaint(); }
         void mouseDown (const juce::MouseEvent& e) override
         {
-            const int i = e.y / kRowH;
+            const int i = e.y / owner->rowH();
             if (i < 0 || i >= (int) owner->shown.size()) return;
             const auto& it = owner->items[(size_t) owner->shown[(size_t) i]];
             const auto r = rowRect (i);
-            for (int k = 0; k < 5; ++k) if (starRect (r, k).expanded (1).contains (e.getPosition())) { owner->setRating (it, k + 1, -1); return; }
-            if (favRect (r).expanded (2).contains (e.getPosition())) { owner->setRating (it, -1, owner->ratingOf (it).favourite ? 0 : 1); return; }
+            if (! owner->start) for (int k = 0; k < 5; ++k) if (starRect (r, k).expanded (1).contains (e.getPosition())) { owner->setRating (it, k + 1, -1); return; }
+            if (! owner->start && favRect (r).expanded (2).contains (e.getPosition())) { owner->setRating (it, -1, owner->ratingOf (it).favourite ? 0 : 1); return; }
             owner->selected = i; owner->refreshInfo(); owner->repaint(); repaint();
             if (e.mods.isPopupMenu()) { owner->rowMenu (i); return; }
             if (e.getNumberOfClicks() > 1 || owner->mode == Mode::Patterns) owner->loadSelected (Target::Whole);
@@ -732,7 +763,7 @@ private:
         m.addItem (3, ratingOf (it).favourite ? "Not a favourite" : "Favourite");
         if (it.kind == Item::File)
         {
-            m.addItem (4, "Rename...");
+            if (! start) m.addItem (4, "Rename...");
             m.addItem (5, "Show in folder");
             m.addItem (6, "Delete (to the bin)");
         }
@@ -746,19 +777,21 @@ private:
             if (r == 3) b.setRating (it, -1, b.ratingOf (it).favourite ? 0 : 1);
             if (r == 4) { b.renaming = row; b.tagsEd.setText (it.name, false); b.tagsEd.grabKeyboardFocus(); b.tagsEd.selectAll(); b.editTags.setButtonText ("RENAME"); }
             if (r == 5) it.file.revealToUser();
-            if (r == 6) { b.restore(); it.file.moveToTrash(); b.infoCache.erase (it.file.getFullPathName()); b.scan(); b.filter(); }
+            if (r == 6) { b.restore(); it.file.moveToTrash(); NeoBeatProcessor::moveRating (it.key, {}); b.infoCache.erase (it.file.getFullPathName()); b.scan(); b.filter(); }
         });
     }
 
+    int rowH() const { return start ? 22 : 26; }
     Ctx& ctx;
     Mode mode;
+    bool start;                                  // the start screen's list
     juce::TextEditor search, tagsEd, notesEd;
     juce::Viewport view;
     List list;
     Keys keys;
     Segmented types, source, sort, tempo;
     Pill auditionOn { "AUDITION", true }, favOnly { "FAV", true }, lockKit { "LOCK KIT", true }, lockPattern { "LOCK PATTERN", true },
-         genreBtn { "GENRE: ANY" }, closeBtn { "X" }, loadBtn { "LOAD" }, asLayer { "AS A NEW LAYER" }, inPlace { "IN PLACE OF DRUMS" }, similar { "SIMILAR" }, editTags { "KEEP TAGS AND NOTES" }, showFile { "SHOW IN FOLDER" };
+         genreBtn { "GENRE: ANY" }, closeBtn { "X" }, loadBtn { "LOAD" }, asLayer { "AS A NEW LAYER" }, inPlace { "In place of Drums" }, similar { "SIMILAR" }, editTags { "KEEP TAGS AND NOTES" }, showFile { "SHOW IN FOLDER" };
     std::vector<Item> items;
     std::vector<int> shown;                      // indices into items, filtered and sorted
     std::vector<juce::String> genres;

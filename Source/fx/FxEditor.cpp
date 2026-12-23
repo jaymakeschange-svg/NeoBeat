@@ -464,9 +464,9 @@ public:
         }
         else
         {
-            if (r.get() != imageSrc || image.getWidth() != display.getWidth())
+            if (r != imageSrc || image.getWidth() != display.getWidth())
             {
-                imageSrc = r.get();
+                imageSrc = r;
                 image = juce::Image (juce::Image::ARGB, display.getWidth(), display.getHeight(), true);
                 constexpr int N = 2048;
                 juce::dsp::FFT fft (11);
@@ -641,7 +641,7 @@ public:
         if (noteTicks > 0) { --noteTicks; s = note; }
         else if (eng.renderer.busy()) s = "RENDERING...";
         else s = juce::String (proc.displayBpm.load(), 1) + " BPM | " + (proc.hostPlaying.load() ? "HOST RUNNING" : "HOST STOPPED") + (cap ? " | " + juce::String (eng.renderer.captures()) + " HITS CAUGHT" : juce::String());
-        const void* shownNow = eng.renderer.shown().get();
+        const std::shared_ptr<const void> shownNow = eng.renderer.shown();
         bool again = s != status || shownNow != lastShown || cap;
         status = s; lastShown = shownNow;
         if (! fs)
@@ -651,7 +651,7 @@ public:
             if (newT >= 0.0 || animT >= 0.0) { animT = newT; again = true; }
         }
         const auto sig = proc.settingsNow();
-        nb::Hasher hh; hashBounce (hh, sig.bd); hh.d (proc.displayBpm.load()).p (proc.currentHit().get());
+        nb::Hasher hh; hashBounce (hh, sig.bd); hh.d (proc.displayBpm.load()).u (nb::SampleData::of (proc.currentHit()));
         if (hh.h != paintHash) { paintHash = hh.h; again = true; }
         if (again) repaint();
     }
@@ -668,8 +668,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> display;
     juce::Image image;
-    const void* imageSrc = nullptr;
-    const void* lastShown = nullptr;
+    std::shared_ptr<const void> imageSrc, lastShown;       // held, not only their addresses: a later render could be put in the same place
     juce::Array<juce::Rectangle<float>> lineRects;
     int page = 0, line = -1, noteTicks = 0;
     bool dragging = false;

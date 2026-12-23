@@ -116,7 +116,6 @@ public:
     void setPattern (const Pattern& p) noexcept { for (int s = 0; s < kNumScenes; ++s) setScene (s, p); }
 
     void setSong (const SongSettings& s) noexcept { song = s; song.numLinks = std::max (0, std::min (s.numLinks, SongSettings::kMaxLinks)); }
-    const SongSettings& songSettings() const noexcept { return song; }
 
     // one scene looping (chain off): which one. A change takes effect at `fromPpq` (the caller picks the bar line).
     void setLiveScene (int scene, double fromPpq) noexcept
@@ -132,7 +131,6 @@ public:
     int queuedScene() const noexcept { return pendingScene; }
 
     int sceneLength (int scene) const noexcept { return length[(size_t) std::max (0, std::min (scene, kNumScenes - 1))]; }
-    int patternLength() const noexcept { return length[(size_t) liveScene]; }
     double sceneBeats (int scene) const noexcept { return 0.25 * sceneLength (scene); }
 
     // The whole chain, in quarter notes (0 when the chain is off or empty).

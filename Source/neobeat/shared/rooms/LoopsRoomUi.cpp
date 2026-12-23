@@ -293,6 +293,7 @@ private:
         m.addSeparator(); m.addItem (5, "Delete");
         m.showMenuAsync (juce::PopupMenu::Options(), [this, i, h] (int res)
         {
+            if (res <= 0) return;                              // dismissed: also what a window closing with the menu open sends, and then it is gone
             auto& p = view.rooms;
             if (i >= p.loops.numLayers || h >= (int) p.loops.layers[(size_t) i].hits.size()) return;
             auto& H = p.loops.layers[(size_t) i].hits;

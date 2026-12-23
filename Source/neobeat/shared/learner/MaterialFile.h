@@ -44,6 +44,7 @@ inline std::string jsonNumber (double v)
 {
     char b[40];
     std::snprintf (b, sizeof b, "%.17g", std::isfinite (v) ? v : 0.0);
+    for (char* c = b; *c != 0; ++c) if (*c == ',') *c = '.';       // (some computers' language settings write a comma)
     return b;
 }
 

@@ -62,7 +62,6 @@ struct Skin
 
     // an LCD: a lit readout
     juce::uint32 lcdTop = 0xff0a1611, lcdBottom = 0xff13261e;
-    juce::uint32 lcdEdge = 0xb3000000, lcdHilite = 0xb3ffffff;
     juce::uint32 lcdInk = 0xffaaf6d0, lcdInkDim = 0xff5fae8a;
     // What makes a readout look lit rather than merely dark. The bloom is the phosphor haze an
     // emissive display throws onto its own glass; the scanlines are the structure you can see in it
@@ -125,33 +124,8 @@ struct Skin
 
 namespace skins
 {
-// the look Batchcut and MidiJaQ have always had
+// the look Batchcut and MidiJaQ have always had (NeoBeat draws its own: Source/ui/Glass)
 inline Skin chromePearl() { return {}; }
-
-// the same look as NeoBeat has always drawn it. The two copies of this code drifted apart over time: NeoBeat's
-// plates sit on a heavier shadow, take a wider corner and a cooler grey, its chassis carries a shade across the
-// middle, and its gems glow a little wider. Nothing here is a design decision — it is what NeoBeat already did,
-// written down, so merging the drawing code changes nothing on screen. Which of the two the Neosystem settles
-// on is a question for the skin stage, not something to decide by merging files.
-inline Skin chromePearlDeep()
-{
-    Skin s;
-    s.name = "Chrome Pearl Deep";
-    s.chassisBand = 0x18303a35;
-    s.plateBottom = 0xffb4bfb8;
-    s.plateShadow = 0x55223028;
-    s.plateShadowBlur = 14; s.plateShadowDrop = 6;
-    s.plateRadius = 14.0f;
-    s.gemHaloGrow = 2.5f;
-    s.toggleLabelSize = 8.5f;
-    s.litStyle = 1;                        // NeoBeat lights a button with a radial glow
-    s.disabledVeil = 0x60c6d0ca;
-    s.buttonRadiusCap = 1.0e6f;            // and lets a tall button go fully round
-    s.segmentedRadiusCap = 1.0e6f;
-    s.lcdEditors = true;
-    s.styledSliders = true;
-    return s;
-}
 }
 
 inline Skin& skinRef() { static Skin s = skins::chromePearl(); return s; }
@@ -279,14 +253,6 @@ inline bool applyNamed (const juce::String& name, juce::String& error, const Ski
     return true;
 }
 
-// Repaint a tree into whatever the look now is. sendLookAndFeelChange reaches every child, which
-// matters because some of them cache fonts and metrics even though none of them cache colours.
-inline void refreshLook (juce::Component& root)
-{
-    root.sendLookAndFeelChange();
-    root.repaint();
-}
-
 // Restore from plugin state. A missing skin is not an error worth stopping for - somebody opened a
 // session on a machine where that skin is not installed, and the right answer is the stock look
 // rather than a dialog.
@@ -300,30 +266,68 @@ inline void restorePackFromState (const juce::String& savedName, const Skin& bas
     }
 }
 
+// ------------------------------------------------------------------ another hand
+// A look that is more than a table of colours: while a Painter is installed, the functions below hand it their work.
+// NeoBeat's glass box is one (Source/ui/Glass.h). Batchcut and MidiJaQ install none and draw exactly as before.
+struct Painter
+{
+    enum Role { Text, Label, Dim, Accent, Glow, LcdText, LcdDim, Warn, Danger };
+    virtual ~Painter() = default;
+    virtual juce::Colour colour (Role) = 0;
+    virtual juce::Font font (float size, bool bold) = 0;
+    virtual juce::Font caps (float size) = 0;
+    virtual void chassis (juce::Graphics&, juce::Rectangle<float>) = 0;
+    virtual void plate (juce::Graphics&, juce::Rectangle<float>, float radius) = 0;
+    virtual void pearl (juce::Graphics&, juce::Rectangle<float>, float radius, bool lit) = 0;
+    virtual void well (juce::Graphics&, juce::Rectangle<float>, float radius) = 0;
+    virtual void lcd (juce::Graphics&, juce::Rectangle<float>, float radius) = 0;
+    virtual void gem (juce::Graphics&, juce::Rectangle<float>, bool lit, juce::Colour tint) = 0;
+    virtual void label (juce::Graphics&, const juce::String&, juce::Rectangle<int>, juce::Justification, float size, juce::Colour) = 0;
+    virtual void tile (juce::Graphics&, juce::Rectangle<float>, juce::Colour fill, const juce::String&, bool selected, juce::Colour ring) = 0;
+    virtual void knob (juce::Graphics&, juce::Component&, juce::Rectangle<float>, const juce::String& name, const juce::String& text, float amount, bool main, bool lit) = 0;
+    virtual void segmented (juce::Graphics&, juce::Component&, juce::Rectangle<float>, float chosen, int count) = 0;     // chosen: where the thumb is, between buttons while it slides
+};
+inline Painter*& painter() { static Painter* p = nullptr; return p; }
+
+// where a knob's cap, its name and its value go in the room it has: both under it, or only one of them where it is low
+struct KnobFace { juce::Point<float> centre; float scale = 1.0f; juce::Rectangle<float> label, value; };
+inline KnobFace knobFace (juce::Rectangle<float> r)
+{
+    KnobFace f; const int lines = r.getHeight() >= 76.0f ? 2 : r.getHeight() >= 44.0f ? 1 : 0;
+    f.scale = std::max (0.3f, std::min ({ 1.15f, r.getWidth() / 56.0f, (r.getHeight() - 15.0f * (float) lines) / 58.0f }));
+    const float tall = 58.0f * f.scale + 15.0f * (float) lines + 1.0f, y = r.getY() + std::max (0.0f, (r.getHeight() - tall) * 0.5f);
+    f.centre = { r.getCentreX(), y + 27.0f * f.scale };
+    if (lines > 0) f.label = { r.getX() - 4.0f, y + 58.0f * f.scale + 1.5f, r.getWidth() + 8.0f, 15.0f };
+    if (lines > 1) f.value = f.label.translated (0.0f, 14.5f);
+    return f;
+}
+
 // ------------------------------------------------------------------ the colours, by role
 namespace C
 {
-    inline juce::Colour text()    { return col (skin().ink); }
-    inline juce::Colour label()   { return col (skin().inkSoft); }
-    inline juce::Colour dim()     { return col (skin().inkDim); }
-    inline juce::Colour teal()    { return col (skin().accent); }
-    inline juce::Colour glow()    { return col (skin().accentGlow); }
-    inline juce::Colour lcdText() { return col (skin().lcdInk); }
-    inline juce::Colour lcdDim()  { return col (skin().lcdInkDim); }
-    inline juce::Colour amber()   { return col (skin().warn); }
-    inline juce::Colour red()     { return col (skin().danger); }
+    inline juce::Colour role (Painter::Role r, juce::uint32 otherwise) { return painter() != nullptr ? painter()->colour (r) : col (otherwise); }
+    inline juce::Colour text()    { return role (Painter::Text, skin().ink); }
+    inline juce::Colour label()   { return role (Painter::Label, skin().inkSoft); }
+    inline juce::Colour dim()     { return role (Painter::Dim, skin().inkDim); }
+    inline juce::Colour teal()    { return role (Painter::Accent, skin().accent); }
+    inline juce::Colour glow()    { return role (Painter::Glow, skin().accentGlow); }
+    inline juce::Colour lcdText() { return role (Painter::LcdText, skin().lcdInk); }
+    inline juce::Colour lcdDim()  { return role (Painter::LcdDim, skin().lcdInkDim); }
+    inline juce::Colour amber()   { return role (Painter::Warn, skin().warn); }
+    inline juce::Colour red()     { return role (Painter::Danger, skin().danger); }
     // groups of events, on the dark display
     inline juce::Colour group (int g) { return g < 0 ? col (skin().groupNone) : col (skin().groups[(size_t) (g % 8)]); }
     // layers: background, tone, transient, noise, then your own
     inline juce::Colour layer (int l) { return col (skin().layers[(size_t) juce::jlimit (0, 7, l)]); }
 }
 
-inline juce::Font font (float size, bool bold = false) { return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain)); }
-inline juce::Font caps (float size) { auto f = juce::Font (juce::FontOptions (size, juce::Font::bold)); f.setExtraKerningFactor (0.14f); return f; }
+inline juce::Font font (float size, bool bold = false) { if (auto* p = painter()) return p->font (size, bold); return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain)); }
+inline juce::Font caps (float size) { if (auto* p = painter()) return p->caps (size); auto f = juce::Font (juce::FontOptions (size, juce::Font::bold)); f.setExtraKerningFactor (0.14f); return f; }
 inline float textW (const juce::Font& f, const juce::String& t) { return juce::GlyphArrangement::getStringWidth (f, t); }
 
 inline void paintChassis (juce::Graphics& g, juce::Rectangle<float> r)
 {
+    if (auto* p = painter()) { p->chassis (g, r); return; }
     // A pack that brought its own chassis artwork draws it instead of this. Everything below is
     // the fallback, and it is what runs for a pack of colours alone or for no pack at all.
     if (pack().drawChassis (g, r)) return;
@@ -370,6 +374,7 @@ inline void bevelRing (juce::Graphics& g, juce::Rectangle<float> r, float radius
 // radius < 0: the skin's own plate corner
 inline void paintPlate (juce::Graphics& g, juce::Rectangle<float> r, float radius = -1.0f)
 {
+    if (auto* p = painter()) { p->plate (g, r, radius); return; }
     const auto& s = skin();
     if (radius < 0.0f) radius = s.plateRadius;
     juce::DropShadow (col (s.plateShadow), s.plateShadowBlur, { 0, s.plateShadowDrop }).drawForRectangle (g, r.toNearestInt());
@@ -395,6 +400,7 @@ inline void paintPlate (juce::Graphics& g, juce::Rectangle<float> r, float radiu
 
 inline void paintWell (juce::Graphics& g, juce::Rectangle<float> r, float radius = -1.0f)
 {
+    if (auto* p = painter()) { p->well (g, r, radius); return; }
     const auto& s = skin();
     if (radius < 0.0f) radius = s.wellRadius;
     const auto top = col (s.wellTop), bot = col (s.wellBottom);
@@ -415,6 +421,7 @@ inline void paintWell (juce::Graphics& g, juce::Rectangle<float> r, float radius
 
 inline void paintLcd (juce::Graphics& g, juce::Rectangle<float> r, float radius = 8.0f)
 {
+    if (auto* p = painter()) { p->lcd (g, r, radius); return; }
     const auto& s = skin();
 
     // The surround first: a readout sits in a hole, and the hole has a thickness. It is sunk
@@ -483,6 +490,7 @@ inline void paintLcd (juce::Graphics& g, juce::Rectangle<float> r, float radius 
 }
 inline void paintGem (juce::Graphics& g, juce::Rectangle<float> r, bool on = true, juce::Colour tint = {})
 {
+    if (auto* p = painter()) { p->gem (g, r, on, tint); return; }
     const auto& s = skin();
     if (on)
     {
@@ -505,6 +513,7 @@ inline void paintGem (juce::Graphics& g, juce::Rectangle<float> r, bool on = tru
 // a pearl: nacre, lit from the top left. A window header wears one.
 inline void paintPearl (juce::Graphics& g, juce::Rectangle<float> r, float radius = 16.0f, bool glow = false)
 {
+    if (auto* p = painter()) { p->pearl (g, r, radius, glow); return; }
     const auto& s = skin();
     if (glow)
     {
@@ -529,6 +538,7 @@ inline void paintPearl (juce::Graphics& g, juce::Rectangle<float> r, float radiu
 
 inline void paintLabel (juce::Graphics& g, const juce::String& t, juce::Rectangle<int> r, juce::Justification j = juce::Justification::centredLeft, float size = 9.0f, juce::Colour c = C::label())
 {
+    if (auto* p = painter()) { p->label (g, t, r, j, size, c); return; }
     g.setFont (caps (size));
     g.setColour (col (skin().labelShadow));
     g.drawText (t.toUpperCase(), r.translated (0, 1), j, true);
@@ -539,6 +549,7 @@ inline void paintLabel (juce::Graphics& g, const juce::String& t, juce::Rectangl
 // a tile: a small coloured block with a word on it, selected or not, optionally ringed
 inline void paintTile (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, const juce::String& text, bool selected, juce::Colour ring = {})
 {
+    if (auto* p = painter()) { p->tile (g, r, fill, text, selected, ring); return; }
     if (selected) { g.setColour (C::glow().withAlpha (0.55f)); g.fillRoundedRectangle (r.expanded (3.0f), 8.0f); }
     if (! ring.isTransparent()) { g.setColour (ring.withAlpha (0.8f)); g.drawRoundedRectangle (r.expanded (1.5f), 7.0f, 2.0f); }
     g.setColour (fill); g.fillRoundedRectangle (r, 6.0f);
@@ -709,6 +720,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        if (auto* p = painter()) { p->knob (g, *this, getLocalBounds().toFloat(), label, toText ? toText (value) : juce::String (value, 2), juce::jlimit (0.0f, 1.0f, toNorm (value)), main, cycling); return; }
         const auto& s = skin();
         auto b = getLocalBounds();
         paintLabel (g, label, b.removeFromTop (12), juce::Justification::centred, 7.5f, main ? C::text() : C::label());
@@ -815,7 +827,7 @@ public:
 };
 
 // A row of mutually exclusive pills.
-class Segmented final : public juce::Component, public juce::SettableTooltipClient
+class Segmented final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     explicit Segmented (const juce::StringArray& items)
@@ -829,7 +841,12 @@ public:
         setSelected (0);
     }
     std::function<void (int)> onSelect;
-    void setSelected (int i) { selected = i; for (int k = 0; k < buttons.size(); ++k) buttons[k]->setToggleState (k == i, juce::dontSendNotification); }
+    void setSelected (int i)
+    {
+        selected = i; for (int k = 0; k < buttons.size(); ++k) buttons[k]->setToggleState (k == i, juce::dontSendNotification);
+        if (painter() == nullptr || thumb == (float) i) return;
+        if (isShowing()) startTimerHz (60); else { thumb = (float) i; speed = 0.0f; stopTimer(); repaint(); }        // (a Painter's thumb slides there)
+    }
     int getSelected() const noexcept { return selected; }
     void enablementChanged() override { setAlpha (isEnabled() ? 1.0f : 0.45f); }
     void setItemTooltip (int i, const juce::String& t) { if (i >= 0 && i < buttons.size()) buttons[i]->setTooltip (t); }
@@ -839,16 +856,29 @@ public:
         juce::SettableTooltipClient::setTooltip (t);
         for (auto* b : buttons) b->setTooltip (t);
     }
-    void paint (juce::Graphics& g) override { paintWell (g, getLocalBounds().toFloat(), std::min (skin().segmentedRadiusCap, (float) getHeight() * 0.5f)); }
+    void paint (juce::Graphics& g) override
+    {
+        if (auto* p = painter()) { p->segmented (g, *this, getLocalBounds().toFloat(), thumb, buttons.size()); return; }
+        paintWell (g, getLocalBounds().toFloat(), std::min (skin().segmentedRadiusCap, (float) getHeight() * 0.5f));
+    }
     void resized() override
     {
-        auto r = getLocalBounds().reduced (3);
+        auto r = getLocalBounds().reduced (painter() != nullptr ? 0 : 3);
         const int n = std::max (1, buttons.size()), w = r.getWidth() / n;
         for (int i = 0; i < buttons.size(); ++i) buttons[i]->setBounds (r.getX() + i * w, r.getY(), i == n - 1 ? r.getRight() - (r.getX() + i * w) : w, r.getHeight());
     }
 private:
+    // a spring that hardly overshoots: about a quarter of a second to the next button
+    void timerCallback() override
+    {
+        constexpr float dt = 1.0f / 60.0f, w = 24.0f; const float to = (float) selected;
+        speed += (w * w * (to - thumb) - 1.5f * w * speed) * dt; thumb += speed * dt;
+        if (std::abs (thumb - to) < 0.004f && std::abs (speed) < 0.05f) { thumb = to; speed = 0.0f; stopTimer(); }
+        repaint();
+    }
     juce::OwnedArray<Pill> buttons;
     int selected = 0;
+    float thumb = 0.0f, speed = 0.0f;
 };
 
 // A gem with a label, that toggles.

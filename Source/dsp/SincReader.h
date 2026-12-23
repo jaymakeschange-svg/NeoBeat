@@ -13,6 +13,7 @@
 // thread.
 #pragma once
 
+#include "../neobeat/dsp/FastMath.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -39,29 +40,32 @@ public:
 
     // one channel at position pos (in source samples), with the table chosen for the read speed
     float read (const std::vector<float>& x, double pos, int table) const noexcept { return read (x.data(), (int64_t) x.size(), pos, table); }
-    float read (const float* x, int64_t n, double pos, int table) const noexcept
+    float read (const float* x, int64_t n, double pos, int table) const noexcept { float l, r; readPair (x, x, n, pos, table, l, r); return l; }
+    // both channels at once: one set of taps, four at a time
+    void readPair (const float* L, const float* R, int64_t n, double pos, int table, float& l, float& r) const noexcept
     {
-        const int64_t i = (int64_t) std::floor (pos);
+        const int64_t i = pos >= 0.0 ? (int64_t) pos : (int64_t) std::floor (pos);
         const double ph = (pos - (double) i) * kPhases;
         const int p0 = std::min ((int) ph, kPhases - 1);
-        const float b = (float) (ph - p0);
         const float* t0 = coef.data() + ((size_t) table * (kPhases + 1) + (size_t) p0) * kTaps;
         const float* t1 = t0 + kTaps;
+        const F4 b ((float) (ph - p0));
         const int64_t first = i - kHalf + 1;
-        float acc = 0.0f;
-        if (first >= 0 && first + kTaps <= n)          // the whole window inside the sample: no checks per tap
+        std::array<float, kTaps> endL, endR;
+        const float* sL = endL.data(); const float* sR = endR.data();
+        if (first >= 0 && first + kTaps <= n) { sL = L + first; sR = R + first; }
+        else for (int k = 0; k < kTaps; ++k)             // near either end: what lies outside counts as silence
         {
-            const float* s = x + first;
-            for (int k = 0; k < kTaps; ++k) acc += s[k] * (t0[k] + b * (t1[k] - t0[k]));
-            return acc;
+            const int64_t j = first + k; const bool in = j >= 0 && j < n;
+            endL[(size_t) k] = in ? L[j] : 0.0f; endR[(size_t) k] = in ? R[j] : 0.0f;
         }
-        for (int k = 0; k < kTaps; ++k)                  // near either end: what lies outside counts as silence
+        F4 sumL, sumR;
+        for (int k = 0; k < kTaps; k += 4)
         {
-            const int64_t j = first + k;
-            if (j < 0 || j >= n) continue;
-            acc += x[j] * (t0[k] + b * (t1[k] - t0[k]));
+            const F4 a = F4::load (t0 + k), w = a + b * (F4::load (t1 + k) - a);
+            sumL += F4::load (sL + k) * w; sumR += F4::load (sR + k) * w;
         }
-        return acc;
+        float v[4]; sumL.store (v); l = (v[0] + v[1]) + (v[2] + v[3]); sumR.store (v); r = (v[0] + v[1]) + (v[2] + v[3]);
     }
 
 private:

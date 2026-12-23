@@ -157,11 +157,9 @@ public:
     void addTarget (ChaosTarget t) { targets.push_back (std::move (t)); }
     std::vector<ChaosTarget>& allTargets() noexcept { return targets; }
     const std::vector<ChaosTarget>& allTargets() const noexcept { return targets; }
-    int targetCount() const noexcept { return (int) targets.size(); }
 
     void setParams (const ChaosParams& p) noexcept { params = p; }
     const ChaosParams& getParams() const noexcept { return params; }
-    ChaosParams& editParams() noexcept { return params; }
 
     // ------------------------------------------------- the global randomiser: one press, once over
     //

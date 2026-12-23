@@ -135,11 +135,11 @@ struct VoicePlacement
 class PadVoice
 {
 public:
-    void prepare (float sampleRate)
+    void prepare (float sampleRate, const std::shared_ptr<const RateTables>& tables)
     {
         sr = sampleRate;
-        dry.prepare (sr);
-        feed.prepare (sr);
+        dry.prepare (sr, tables);
+        feed.prepare (sr, tables);
         chain.prepare (sr);
         body.prepare (sr);
         layer.prepare (sr);
@@ -217,7 +217,7 @@ public:
                     bp.decay = ts;
                     bp.width = placeIndex >= 0 ? spc.width : 1.0f; bp.fd = spc.f_d; bp.q = spc.q;
                     bp.seed = seed;
-                    s.startBody (lib.tables.bodies[(size_t) sd.material], bp, lib.tables.materialNoise);
+                    s.startBody (lib.tables, sd.material, bp);
                 }
                 else if (sd.kind == HitSource::Kind::Stretch)
                 {
@@ -227,9 +227,7 @@ public:
                     sp.level = std::max (v, 0.02f) / 0.8f;
                     sp.width = placeIndex >= 0 ? spc.width : 1.0f; sp.fd = spc.f_d; sp.q = spc.q;
                     sp.seed = seed;
-                    const auto& prepTable = lib.tables.rubberPrep;
-                    s.startStretch (lib.tables.rubbers[(size_t) sd.material], sp,
-                                    (size_t) sd.material < prepTable.size() ? &prepTable[(size_t) sd.material] : nullptr);
+                    s.startStretch (lib.tables, sd.material, sp);
                 }
                 else s.startPatch (lib.patches[(size_t) sd.patchIndex], vt, ps.tune, ts, ps.tone, seed, ps.patchRoom);
             };
@@ -503,7 +501,7 @@ private:
     float bodyAmt = 0.0f, fatAmt = 0.0f, spaceAmt = 0.0f, bodyGain = 0.0f, waveGain = 0.0f, preGain = 1.0f, postGain = 1.0f, levelComp = 1.0f;
     bool waveOn = false;
     int64_t tailSamples = 0, tailLeft = -1, sampleCount = 0, clean0 = 96;
-    float sideHpCoef = 0.03f, sideLow = 0.0f, sideLow2 = 0.0f, cleanRamp = 0.002f;
+    float sideHpCoef = 0.03f, cleanRamp = 0.002f;
 };
 
 class Engine
@@ -514,15 +512,11 @@ public:
     static constexpr int kVoicesPerPad = 4;
     static constexpr int kRoutes = 24, kMixBlock = 2048;
 
-    Engine() : libraryOwner (std::make_shared<Library>()), library (*libraryOwner) { library.build(); }
-    // A copy for another Drums layer (step 4): it plays from the same built sounds, so a copy costs no build
-    // time and no memory for them. All copies are prepared and played on the same thread.
-    explicit Engine (std::shared_ptr<Library> shared) : libraryOwner (std::move (shared)), library (*libraryOwner) {}
-    std::shared_ptr<Library> sharedLibrary() const noexcept { return libraryOwner; }
+    // howMany: voices at once. The one that plays has 48; the one that prepares single hits needs no more than a lane may
+    // use (a voice takes about 1.5 MB).
+    explicit Engine (int howMany = kVoices) : voices ((size_t) howMany), libraryOwner (Library::shared()), library (*libraryOwner) {}
 
-    // ownLibrary false: a copy for another Drums layer, whose built sounds belong to the first engine, which
-    // prepares them; a copy must never touch them, since the first engine may be playing while a copy is made.
-    void prepare (float sampleRate, bool ownLibrary = true)
+    void prepare (float sampleRate)
     {
         SincReader::get();          // the resampler's tables, built here rather than at the first hit
         sr = sampleRate;
@@ -534,24 +528,22 @@ public:
         chain.reset();
         routeL.fill (nullptr); routeR.fill (nullptr);
         limiter.prepare (sr, 120.0f);
-        for (auto& v : voices) v.prepare (sr);
-        if (ownLibrary) library.tables.materialNoise->prepare (sr);
-        if (ownLibrary && (library.tables.rubberPrep.size() != library.tables.rubbers.size()
-            || (! library.tables.rubberPrep.empty() && library.tables.rubberPrep[0].fs != sr)))
-        {
-            library.tables.rubberPrep.clear();
-            for (const auto& m : library.tables.rubbers) library.tables.rubberPrep.push_back (StretchVoice::makePrep (m, sr));
-        }
+        const auto tables = RateTables::of (library.tables.rubbers, sr);
+        for (auto& v : voices) v.prepare (sr, tables);
         // one shared room per MaterialLab place (spatial.room_ir), convolved on a bus
         for (int i = 0; i < kNumPlaces; ++i)
         {
             const PlaceSpec sp = placePreset (i);
             roomOn[(size_t) i] = sp.wet > 0.0f || sp.early > 0.0f;
             if (roomOn[(size_t) i]) rooms[(size_t) i].configure (sr, sp, i * 64);   // staggered block boundaries
+            roomTail[(size_t) i] = (int64_t) ((sp.rt60 * 1.6f + 0.6f) * sr);
         }
+        roomIn.assign ((size_t) ((kNumPlaces + 1) * kMixBlock), 0.0f);
+        roomIdle.fill ((int64_t) 1 << 40);          // empty, so it costs nothing until a voice sends to it (it ran five seconds of silence through all seven at every start)
+        roomUsed.fill (false);
         for (int i = 0; i <= kNumPlaces; ++i) gestures[(size_t) i] = gesturePreset (i);
         for (auto& g : gestureStart) g = -1;
-        sampleClock = 0; pendingCount = 0;
+        sampleClock = 0; pendingCount = 0; silentFor = 0;
     }
 
     // seconds from a pad's note-on to its snap (Stretch & Snap sounds): the sequencer starts those pads early
@@ -605,7 +597,6 @@ public:
         for (auto& v : voices) if (v.isActive() && v.fxRoute == route) v.kill();
         for (int k = 0; k < pendingCount; ) { if (pending[(size_t) k].route == route) pending[(size_t) k] = pending[(size_t) --pendingCount]; else ++k; }
     }
-    void chokeRoute (int route) noexcept { for (auto& v : voices) if (v.isActive() && v.fxRoute == route) v.choke(); }
 
     // ---- offline: one hit of a pad, dry (no master, no kit bus), until it has died away
     void renderHit (const PadSettings& settings, float velocity, float maxSeconds, Rendered& out)
@@ -613,7 +604,7 @@ public:
         for (auto& v : voices) { v.kill(); v.fxRoute = -1; }
         for (int b = 0; b < kNumPlaces; ++b)
         {
-            if (roomUsed[(size_t) b]) { rooms[(size_t) b].configure (sr, placePreset (b), b * 64); roomUsed[(size_t) b] = false; }
+            if (roomUsed[(size_t) b]) { rooms[(size_t) b].clear(); roomUsed[(size_t) b] = false; }
             roomIdle[(size_t) b] = (int64_t) 1 << 40;   // idle until a voice sends to it
         }
         pendingCount = 0; sampleClock = 0;
@@ -643,6 +634,7 @@ public:
         while (end > 1 && std::fabs (out.l[(size_t) end - 1]) < 2.0e-5f && std::fabs (out.r[(size_t) end - 1]) < 2.0e-5f) --end;
         end = std::max (end, std::min (n, 64));
         out.l.resize ((size_t) end); out.r.resize ((size_t) end);
+        out.l.shrink_to_fit(); out.r.shrink_to_fit();        // it was made for eight seconds (3 MB), and is kept
         for (auto& v : voices) v.kill();
     }
 
@@ -753,7 +745,19 @@ public:
     void renderVoices (int numSamples, float* tap, int tapPad, bool tapAdds = true) noexcept
     {
         routeLanes();
-        for (int i = 0; i < numSamples; ++i)
+        std::array<float*, kNumPlaces> send {};              // what the voices send to each room, from the first one on that does
+        // the voices that sound: gathered once, and again when a bounce starts another (asking all 48 at every sample cost
+        // as much as playing one)
+        std::array<PadVoice*, kVoices> sounding; int howMany = 0;
+        auto gather = [&] { howMany = 0; for (auto& v : voices) if (v.isActive()) sounding[(size_t) howMany++] = &v; };
+        gather();
+        if (howMany == 0 && pendingCount == 0)
+        {
+            std::fill (mixL.begin(), mixL.begin() + numSamples, 0.0f); std::fill (mixR.begin(), mixR.begin() + numSamples, 0.0f);
+            if (tap != nullptr && ! tapAdds) std::fill (tap, tap + numSamples, 0.0f);
+            sampleClock += numSamples;
+        }
+        else for (int i = 0; i < numSamples; ++i)
         {
             // scheduled bounces
             for (int k = 0; k < pendingCount; )
@@ -763,14 +767,15 @@ public:
                     const auto e = pending[(size_t) k];
                     pending[(size_t) k] = pending[(size_t) --pendingCount];
                     fire (e.pad, e.velocity, e.semis, e.route);
+                    gather();
                     continue;
                 }
                 ++k;
             }
             float L = 0.0f, R = 0.0f, T = 0.0f;
-            std::array<float, kNumPlaces> sends {};
-            for (auto& v : voices)
+            for (int q = 0; q < howMany; ++q)
             {
+                auto& v = *sounding[(size_t) q];
                 if (! v.isActive()) continue;
                 float l, r;
                 v.render (l, r);
@@ -789,30 +794,36 @@ public:
                     l *= d; r *= d;
                 }
                 float* yl = nullptr; float* yr = nullptr;
-                if (stage.pickLayer (v.mixLayer, yl, yr)) { yl[i] += l; yr[i] += r; }     // a layer on the stage as one node
+                const bool ownLane = v.mixLayer == kLayerDrums && laneL[(size_t) v.pad] != nullptr;       // before the tab's bus (Rt.h, LaneOut)
+                if (! ownLane && stage.pickLayer (v.mixLayer, yl, yr)) { yl[i] += l; yr[i] += r; }     // a layer on the stage as one node, or a tab with effects
                 else if (float* bl = laneL[(size_t) v.pad])      // the lane's own bus: transient designer, Stereoroom
                 {
                     bl[i] += l; laneR[(size_t) v.pad][i] += r;
                     laneUsed[(size_t) v.pad] = true;
                 }
                 else { L += l; R += r; }
-                if (v.bus() >= 0) sends[(size_t) v.bus()] += v.roomSend * lg;
+                if (const int b = v.bus(); b >= 0)
+                {
+                    float*& to = send[(size_t) b];
+                    if (to == nullptr) { to = roomIn.data() + (size_t) b * kMixBlock; std::fill (to, to + numSamples, 0.0f); }
+                    to[i] += v.roomSend * lg;
+                }
                 if (v.pad == tapPad) T += 0.5f * (l + r);
-            }
-            // the MaterialLab rooms
-            for (int b = 0; b < kNumPlaces; ++b)
-            {
-                if (! roomOn[(size_t) b]) continue;
-                if (sends[(size_t) b] != 0.0f) { roomIdle[(size_t) b] = 0; roomUsed[(size_t) b] = true; }
-                else if (roomIdle[(size_t) b] > roomTail (b)) continue;    // nothing in it: skip the convolution
-                ++roomIdle[(size_t) b];
-                float wl, wr;
-                rooms[(size_t) b].process (sends[(size_t) b], wl, wr);
-                L += wl; R += wr;
             }
             ++sampleClock;
             mixL[(size_t) i] = L; mixR[(size_t) i] = R;
             if (tap != nullptr) { if (tapAdds) tap[i] += T; else tap[i] = T; }
+        }
+        // the MaterialLab rooms
+        for (size_t b = 0; b < (size_t) kNumPlaces; ++b)
+        {
+            if (! roomOn[b]) continue;
+            if (send[b] != nullptr) { roomIdle[b] = 0; roomUsed[b] = true; }
+            else if (roomIdle[b] > roomTail[b]) continue;                      // nothing in it any more
+            else { roomIdle[b] += numSamples; send[b] = roomIn.data() + (size_t) kNumPlaces * kMixBlock; }      // silence
+            float* yl = mixL.data(); float* yr = mixR.data();
+            stage.pickLayer (kLayerDrums, yl, yr);                             // part of what the Drums tab plays, so its effects hear them too
+            rooms[b].process (send[b], yl, yr, numSamples);
         }
     }
 
@@ -849,11 +860,23 @@ public:
                 s->process (l, r, stage.L, stage.R, stage.sendL, stage.sendR, numSamples);
             }
             else
-                for (int i = 0; i < numSamples; ++i) { mixL[(size_t) i] += l[i]; mixR[(size_t) i] += r[i]; }
+            {
+                float* yl = mixL.data(); float* yr = mixR.data();
+                stage.pickLayer (kLayerDrums, yl, yr);                   // the Drums tab's bus, when it has effects
+                for (int i = 0; i < numSamples; ++i) { yl[i] += l[i]; yr[i] += r[i]; }
+            }
             std::fill (l, l + numSamples, 0.0f);
             std::fill (r, r + numSamples, 0.0f);
             laneUsed[(size_t) p] = false;
         }
+    }
+    // Everything the voices have put in the mix so far, handed over: the whole mix's own effects come before the
+    // sound chain (TabFx.h), so what is here has to join the rest first.
+    void takeMix (float* left, float* right, int numSamples) noexcept
+    {
+        mixLanes (numSamples);
+        for (int i = 0; i < numSamples; ++i) { left[i] += mixL[(size_t) i]; right[i] += mixR[(size_t) i]; }
+        std::fill (mixL.begin(), mixL.begin() + numSamples, 0.0f); std::fill (mixR.begin(), mixR.begin() + numSamples, 0.0f);
     }
     // ... then everything else (players, marks, live effects: addL/addR) into the sound chain: Colour, the
     // compressor, the transient designer, the disperser and the EQ at the reference level, then the master
@@ -865,17 +888,24 @@ public:
         float* L = mixL.data();
         float* R = mixR.data();
         const float ref = chainOn ? MasterChain::kReference : 1.0f;
+        float most = 0.0f;
         for (int i = 0; i < numSamples; ++i)
         {
             float l = L[i], r = R[i];
             if (addL != nullptr) { l += addL[i]; r += addR[i]; }
             L[i] = l * ref; R[i] = r * ref;
+            most = std::max (most, std::max (std::fabs (l), std::fabs (r)));
         }
         if (! chainOn)          // the bare path some tools measure with: the master and the old safety knee only
         {
             for (int i = 0; i < numSamples; ++i) { left[i] += safety (L[i] * master); right[i] += safety (R[i] * master); }
             return;
         }
+        // After three seconds of silence nothing comes out of the chain any more but its dither, and everything in it has
+        // come to rest: it stands still until there is sound again, so a NeoBeat that waits its turn costs next to nothing.
+        if (most > 0.0f) silentFor = 0;
+        else if (silentFor > (int64_t) (3.0f * sr)) return;
+        else silentFor += numSamples;
         chain.processTone (L, R, numSamples);
         for (int i = 0; i < numSamples; ++i)
         {
@@ -952,7 +982,6 @@ public:
     float glue = 0.4f;     // the old kit-bus glue's amount: kept for old projects, no longer heard (the chain replaced it)
 
 private:
-    int64_t roomTail (int b) const noexcept { return (int64_t) ((placePreset (b).rt60 * 1.6f + 0.6f) * sr); }
     struct Pending { int64_t at = 0; int pad = 0; float velocity = 0, semis = 0; int route = -1; };
     std::vector<float> mixL, mixR;
     std::array<float*, kRoutes> routeL {}, routeR {};
@@ -969,10 +998,12 @@ private:
     const VoiceMod* nextMod = nullptr;
     const PadAlgo* nextAlgo = nullptr;
     float nextAlgoOffset = 0.0f;
-    std::array<int64_t, kNumPlaces> roomIdle {};
-    std::shared_ptr<Library> libraryOwner;
-    Library& library;
-    std::array<PadVoice, kVoices> voices;
+    std::array<int64_t, kNumPlaces> roomIdle {}, roomTail {};      // how long nothing has come in, and how long the room answers
+    std::vector<float> roomIn;                                     // what goes into each, and a row of silence
+    std::shared_ptr<const Library> libraryOwner;
+    const Library& library;
+    std::vector<PadVoice> voices;
+    int64_t silentFor = 0;                                         // how long nothing has gone into the sound chain
     std::vector<float> laneMix;                          // [2 * pad + channel][kMixBlock]: lanes with a transient on
     std::array<float*, kPads> laneL {}, laneR {};         // each lane's bus in laneMix, or null (routeLanes)
     std::array<bool, kPads> laneUsed {};

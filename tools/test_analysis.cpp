@@ -1,5 +1,8 @@
+#include "../Source/engine/Library.h"
 #include "../Source/neobeat/shared/Learner.h"
+#include <clocale>
 #include <cstdio>
+#include <locale>
 using namespace nbk;
 static std::vector<float> synth (int kind, float sr, uint32_t seed)
 {
@@ -53,6 +56,20 @@ int main()
     const float likeBell = L.preference (pool[5].f, Bell), likeSnare = L.preference (pool[1].f, Snare), likeKick = L.preference (pool[0].f, Kick);
     std::printf ("after 12 ratings: bell %.2f snare %.2f kick (never rated) %.2f\n", likeBell, likeSnare, likeKick); ok += likeBell > 0.7f && likeSnare < 0.3f && likeKick > 0.3f && likeKick < 0.8f;
     L.save ("learner_test.txt"); Learner M; ok += M.load ("learner_test.txt") && M.numRatings() == L.numRatings() && std::fabs (M.preference (pool[5].f, Bell) - likeBell) < 1e-4f;
-    std::printf (ok == 11 ? "ANALYSIS PASS\n" : "ANALYSIS FAIL (%d / 11)\n", ok);
-    return ok == 11 ? 0 : 1;
+    // The computer's language settings decide how the library reads "0.35". One other plug-in in the project can switch them
+    // on, and with Italian ones half the stock sounds were gone. (Where Italian is not installed, only the streams are tested.)
+    {
+        auto sum = [] { nb::Library lib; lib.build(); double s = (double) lib.sounds.size(); for (const auto& p : lib.patches) s += p.hardness + p.roomSize + p.clickHz; for (const auto& b : lib.tables.bodies) { s += b.b1; for (float f : b.f) s += f; } return s; };
+        struct Comma : std::numpunct<char> { char do_decimal_point() const override { return ','; } char do_thousands_sep() const override { return '.'; } std::string do_grouping() const override { return "\3"; } };
+        const double english = sum(); std::string there;
+        for (const char* n : { "it-IT", "it_IT.UTF-8", "Italian_Italy" }) if (there.empty()) if (const char* got = std::setlocale (LC_ALL, n)) there = got;
+        const auto was = std::locale::global (std::locale (std::locale::classic(), new Comma));
+        const double italian = sum(); L.save ("learner_test.txt"); Learner I; const bool learnt = I.load ("learner_test.txt") && std::fabs (I.preference (pool[5].f, Bell) - likeBell) < 1e-4f;
+        const char* end = nullptr; const bool plain = nsr::plainNumber (" 0.35/4", &end) == 0.35 && *end == '/' && nsr::plainNumber ("+2e3") == 2000.0 && nsr::plainNumber ("x", &end) == 0.0 && *end == 'x';
+        std::locale::global (was); std::setlocale (LC_ALL, "C");
+        std::printf ("language settings %s: the stock sounds are %s, what was learnt is %s, numbers %s\n", there.empty() ? "of the streams only" : there.c_str(), english == italian ? "the same" : "NOT the same", learnt ? "the same" : "NOT the same", plain ? "read well" : "NOT read well");
+        ok += english == italian; ok += learnt && plain;
+    }
+    std::printf (ok == 13 ? "ANALYSIS PASS\n" : "ANALYSIS FAIL (%d / 13)\n", ok);
+    return ok == 13 ? 0 : 1;
 }

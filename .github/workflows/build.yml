@@ -16,7 +16,7 @@ jobs:
         run: cmake -B build -A x64
 
       - name: Build plugin, standalone and tools
-        run: cmake --build build --config Release --parallel --target NeoBeat_VST3 NeoBeat_Standalone NeoBeatFriction_VST3 NeoBeatFriction_Standalone NeoBeatBounce_VST3 NeoBeatBounce_Standalone neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain
+        run: cmake --build build --config Release --parallel --target NeoBeat_VST3 NeoBeat_Standalone NeoBeatFriction_VST3 NeoBeatFriction_Standalone NeoBeatBounce_VST3 NeoBeatBounce_Standalone neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
 
       - name: Sequencer timing test
         run: build\Release\test_sequencer.exe
@@ -38,6 +38,12 @@ jobs:
 
       - name: The sound engine (the chain stage by stage, each lane's effects and their switches, the sample reader)
         run: build\Release\test_chain.exe
+
+      - name: The effect chains (thirteen reverbs and delays, the game rooms, rows side by side, saving them)
+        run: build\Release\test_tabfx.exe
+
+      - name: Preset Design (every vibe, the patterns, what it looks for in a sound, levels, the scene lever)
+        run: build\Release\test_design.exe
 
       - name: Render a preset with the Windows build (sanity check)
         run: build\Release\neobeat_cli.exe preset 0 build\swingbeat_classic_check.wav 2

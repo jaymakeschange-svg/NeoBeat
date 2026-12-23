@@ -112,6 +112,8 @@ struct BandsState
     }
 
     BandsState() { fan(); }
+
+    void tidy() noexcept { dsp.tidy(); for (auto& pl : place) pl.tidy(); }      // from a file: every number within its limits
 };
 
 class BandsEngine
@@ -133,10 +135,10 @@ public:
     void setState (const BandsState& s)
     {
         state = s;
-        bank.setParams (s.dsp);
+        state.tidy();
+        bank.setParams (state.dsp);
     }
 
-    const BandsState& getState() const noexcept { return state; }
 
     // Where the placed bands' depth goes. Null is allowed and simply means no room: a band still
     // plays, it just has nothing behind it.

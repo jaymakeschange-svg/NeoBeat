@@ -17,6 +17,7 @@
 #pragma once
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "NumberIn.h"
 #include "PatternXml.h"
 
 namespace njq
@@ -150,8 +151,8 @@ inline bool load (const juce::File& file, Kit& kit, juce::String& error, bool sa
     if (xml == nullptr || ! xml->hasTagName ("NJQ")) { error = "Not a .NJQ file: " + file.getFileName(); return false; }
     kit.name = xml->getStringAttribute ("name", file.getFileNameWithoutExtension());
     kit.author = xml->getStringAttribute ("author"); kit.madeWith = xml->getStringAttribute ("madeWith");
-    kit.bpm = juce::jlimit (30.0, 300.0, xml->getDoubleAttribute ("bpm", 120.0));
-    kit.swing = (float) juce::jlimit (0.5, 0.75, xml->getDoubleAttribute ("swing", 0.62));
+    kit.bpm = juce::jlimit (30.0, 300.0, nsr::numberIn (*xml, "bpm", 120.0));
+    kit.swing = (float) juce::jlimit (0.5, 0.75, nsr::numberIn (*xml, "swing", 0.62));
     kit.patternIndex = xml->getIntAttribute ("patternIndex", -1);
     kit.kind = xml->getStringAttribute ("kind", "kit");
     kit.category = tidyCategory (xml->getStringAttribute ("category"));
@@ -174,11 +175,11 @@ inline bool load (const juce::File& file, Kit& kit, juce::String& error, bool sa
         Lane& ln = kit.lanes[(size_t) i];
         ln.set = true;
         ln.name = e->getStringAttribute ("name"); ln.role = juce::jlimit (0, 15, e->getIntAttribute ("role", i)); ln.stock = e->getStringAttribute ("stock");
-        ln.levelDb = (float) juce::jlimit (-30.0, 24.0, e->getDoubleAttribute ("level")); ln.tune = (float) juce::jlimit (-24.0, 24.0, e->getDoubleAttribute ("tune"));
-        ln.decay = (float) juce::jlimit (0.25, 4.0, e->getDoubleAttribute ("decay", 1.0)); ln.pan = (float) juce::jlimit (-1.0, 1.0, e->getDoubleAttribute ("pan"));
-        ln.width = (float) juce::jlimit (0.0, 2.0, e->getDoubleAttribute ("width", 1.0)); ln.tone = (float) juce::jlimit (-1.0, 1.0, e->getDoubleAttribute ("tone"));
-        ln.drive = (float) juce::jlimit (0.0, 1.0, e->getDoubleAttribute ("drive")); ln.hollow = (float) juce::jlimit (0.0, 1.0, e->getDoubleAttribute ("hollow"));
-        ln.evolve = (float) juce::jlimit (0.0, 1.0, e->getDoubleAttribute ("evolve", 0.5)); ln.choke = juce::jlimit (0, 4, e->getIntAttribute ("choke"));
+        ln.levelDb = (float) juce::jlimit (-30.0, 24.0, nsr::numberIn (*e, "level")); ln.tune = (float) juce::jlimit (-24.0, 24.0, nsr::numberIn (*e, "tune"));
+        ln.decay = (float) juce::jlimit (0.25, 4.0, nsr::numberIn (*e, "decay", 1.0)); ln.pan = (float) juce::jlimit (-1.0, 1.0, nsr::numberIn (*e, "pan"));
+        ln.width = (float) juce::jlimit (0.0, 2.0, nsr::numberIn (*e, "width", 1.0)); ln.tone = (float) juce::jlimit (-1.0, 1.0, nsr::numberIn (*e, "tone"));
+        ln.drive = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*e, "drive")); ln.hollow = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*e, "hollow"));
+        ln.evolve = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*e, "evolve", 0.5)); ln.choke = juce::jlimit (0, 4, e->getIntAttribute ("choke"));
         const auto path = e->getStringAttribute ("sample");
         if (path.isEmpty()) continue;
         ln.hasSample = true;

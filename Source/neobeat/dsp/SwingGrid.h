@@ -6,6 +6,8 @@
 // song's own (pairs start on the beat, like the sequencer); in ms mode it starts at the hit.
 #pragma once
 
+#include "../shared/KeepWithin.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -20,7 +22,11 @@ struct RateSpec
     float swing = 0.62f;      // swing bias: 0.5 straight .. 0.75
 
     double stepSeconds (double bpm) const noexcept { return tempo ? beats * 60.0 / std::max (bpm, 1.0) : ms / 1000.0; }
+    void tidy() noexcept;
 };
+
+using nsr::keepWithin;
+inline void RateSpec::tidy() noexcept { keepWithin (beats, 0.015625, 16.0, 0.25); keepWithin (ms, 1.0, 10000.0, 125.0); keepWithin (swing, 0.5, 0.75, 0.62); }
 
 struct SwingGrid
 {

@@ -4,16 +4,16 @@
 //
 //   NeoBeatStress [seconds] [seed] [play]     play: the same playback without browsing (the control)
 //
-// The message thread does what the SEQUENCER room's preset bar does on hover, through the bar's own
-// callbacks and in the same order (snapshot when the list opens; for each row crossed, load it, stop
-// the last audition, start this one; on leaving, put back what was there, or keep the last row as a
-// click does), plus the arrows, the kit menu and the user presets. The audio thread meanwhile plays
-// the transport in real time, with random MIDI notes and tempo changes, as a host does.
+// The message thread does what the preset window does on hover, through the window itself (every stock kit and pattern, the
+// user's own, and whole presets with their layers, effects and sounds): a snapshot when it opens, each row crossed tried at
+// once, and on leaving what was there put back, or a row loaded, as a whole or as another layer. Between the sweeps it works on
+// the project as a hand would: layers added and taken out, effects put on slots and tabs, sounds loaded and let go, undo and
+// redo. The audio thread meanwhile plays the transport in real time, with random MIDI notes and tempo changes, as a host does.
 //
 // Built normally it checks that the sound stays finite and that every hover lands. Built with
 // ThreadSanitizer (-DNEOBEAT_TSAN=ON, in a build folder of its own) it also reports every access
 // that the two threads make to the same memory without synchronising.
-#include "../Source/neobeat/shared/rooms/PresetBar.h"
+#include "../Source/ui/UI.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/plugin/PluginProcessor.h"
 #include "../Source/plugin/PluginEditor.h"
@@ -119,30 +119,66 @@ int main (int argc, char** argv)
     proc->setPlayConfigDetails (0, 2, kRate, kBlock);
     proc->prepareToPlay (kRate, kBlock);
 
-    // a few presets of the user's own, saved before the editor opens so the list shows them (its MINE rows)
+    // sounds to load, a few patterns of the user's own, and whole presets with layers, effects and those sounds, for the window to show
+    const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_stress_sounds"); work.deleteRecursively(); work.createDirectory();
+    juce::Array<juce::File> sounds;
+    for (int k = 0; k < 6; ++k)
+    {
+        juce::AudioBuffer<float> b (2, 9600); for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, 0.4f * (float) (rnd.nextFloat() - 0.5f) * std::exp (-(float) i / (600.0f * (float) (k + 1))));
+        sounds.add (work.getChildFile ("sound " + juce::String (k) + ".wav")); juce::WavAudioFormat wav;
+        if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor (new juce::FileOutputStream (sounds.getLast()), 44100.0, 2, 24, {}, 0) }; w != nullptr) w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    auto edit = [&]
+    {
+        auto& P = proc->project; const int what = rnd.nextInt (13), slot = rnd.nextInt (nb::kNumSlots), pad = rnd.nextInt (16);
+        switch (what)
+        {
+            case 0: proc->addDrumsLayer(); break;
+            case 1: if (! P.drums.empty()) proc->removeDrumsLayer (1 + rnd.nextInt ((int) P.drums.size())); break;
+            case 2: P.bd[(size_t) slot].on = rnd.nextBool(); P.bd[(size_t) slot].src = { nb::SourceKind::Pad, pad }; P.bd[(size_t) slot].p.surface = rnd.nextInt (10); P.bd[(size_t) slot].p.speed = rnd.nextFloat(); break;
+            case 3: P.fs[(size_t) slot].on = rnd.nextBool(); P.fs[(size_t) slot].src = { nb::SourceKind::Pad, pad }; P.fs[(size_t) slot].p.stretch = 1.0f + 12.0f * rnd.nextFloat(); P.fs[(size_t) slot].p.rollBody = rnd.nextInt (7); break;
+            case 4: P.padFx[(size_t) pad].inserts[(size_t) rnd.nextInt (nb::kNumInserts)] = rnd.nextBool() ? nb::CellFx() : nb::CellFx::library ((nb::MatrixFx) rnd.nextInt ((int) nb::MatrixFx::Count)); break;
+            case 5: { auto& C = P.tabFx[(size_t) rnd.nextInt (nb::kNumTabs)].chains[(size_t) rnd.nextInt (nb::kTabChains)]; C.slots[0] = rnd.nextInt (3) == 0 ? nb::TabEffect() : nb::newTabEffect (1 + rnd.nextInt (nb::kNumTabKinds - 1), 0); break; }
+            case 6: proc->loadSampleInto (rnd.nextInt ((int) P.drums.size() + 1), pad, sounds[rnd.nextInt (sounds.size())]); break;
+            case 7: proc->clearSample (pad); break;
+            case 8: proc->dropUnusedSounds(); break;
+            case 9: proc->undo (rnd.nextInt (3)); break;
+            case 10: proc->redo (rnd.nextInt (3)); break;
+            case 11: proc->addGridSounds (sounds, rnd.nextInt (64)); P.grid.play = true; for (int k = 0; k < 40; ++k) P.grid.patterns[0].cells[(size_t) rnd.nextInt (4096)] = nb::GridPattern::pack (200, 128, 128, nb::GridPattern::kOn); break;
+            default: proc->setParam ("lever" + juce::String (1 + rnd.nextInt (nb::kLevers)), rnd.nextFloat()); break;
+        }
+        proc->projectChanged(); proc->undoCommit (0);
+    };
+    const auto mine = NeoBeatProcessor::userRoot().getChildFile ("Pattern");
     for (int i = 0; i < 4; ++i) { proc->loadPreset (rnd.nextInt (nb::numPatterns())); proc->saveUserPreset ("Pattern", "Stress " + juce::String (i)); }
+    for (int i = 0; i < 5; ++i)
+    {
+        for (int k = 0; k < 12; ++k) edit();
+        juce::String error; NeoBeatProcessor::PresetInfo info; info.name = "Stress preset " + juce::String (i); proc->savePreset (proc->freePresetFile (info.name), info, error);
+    }
 
     auto ed = std::unique_ptr<juce::AudioProcessorEditor> (proc->createEditor());
     ed->setSize (1440, 900);
     auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0));
-    bc::PresetBar* bar = nullptr;
+    juce::Component* bar = nullptr;                                         // the preset window
     std::function<void (juce::Component*)> find = [&] (juce::Component* c)
-    { for (auto* ch : c->getChildren()) { if (auto* b = dynamic_cast<bc::PresetBar*> (ch)) bar = b; else find (ch); } };
-    if (shell != nullptr) { shell->ctx.room = 0; shell->ctx.refreshNow(); find (shell); }
-    if (bar == nullptr || ! bar->onLoadItem || ! bar->onSnapshot || ! bar->onRestore || ! bar->onAudition || ! bar->onAuditionStop)
+    { for (auto* ch : c->getChildren()) { if (ui::test::rows (ch) >= 0 && ch->getWidth() >= 1000) bar = ch; else find (ch); } };
+    auto open = [&] { shell->ctx.home = false; shell->ctx.browsing = true; shell->ctx.refreshNow(); };
+    if (shell != nullptr) { open(); find (shell); }
+    if (bar == nullptr || ui::test::rows (bar) < 150)
     {
-        std::printf ("FAIL: the SEQUENCER room's preset bar was not found, so nothing was tested.\n");
+        std::printf ("FAIL: the preset window was not found, so nothing was tested.\n");
         return 1;
     }
 
-    const int rows = bar->count();
+    const int rows = ui::test::rows (bar);
 
     if (browse) std::printf ("Sweeping the preset list (%d rows) for %.0f s while NeoBeat plays on its own audio thread (seed %lld).\n",
                              rows, seconds, (long long) seed);
     else std::printf ("Playing for %.0f s on NeoBeat's own audio thread with no browsing, the control (seed %lld).\n", seconds, (long long) seed);
     std::fflush (stdout);
     AudioThread audio (*proc, ph, seed);
-    long hovers = 0, sweeps = 0, refused = 0, steps = 0, kits = 0, userLoads = 0;
+    long hovers = 0, sweeps = 0, refused = 0, loads = 0, layers = 0, kits = 0, edits = 0;
     const auto end = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
     while (juce::Time::getMillisecondCounterHiRes() < end)
     {
@@ -150,25 +186,25 @@ int main (int argc, char** argv)
         if (pick > 1.0f) {}
         else if (pick < 0.75f)
         {
-            // one visit to the list: the snapshot, a sweep across 5 to 80 rows, then off the list or a click
-            ++sweeps;
-            auto before = bar->onSnapshot();
-            int row = rnd.nextInt (rows);
+            // one visit to the window: a sweep across 5 to 80 rows, then off it, or a click on the last one
+            ++sweeps; open(); const int there = ui::test::rows (bar);
+            int row = rnd.nextInt (there);
             const int dir = rnd.nextBool() ? 1 : -1, crossed = 5 + rnd.nextInt (76);
             for (int k = 0; k < crossed; ++k)
             {
-                row = (row + dir + rows) % rows;
-                if (bar->onLoadItem (row)) { bar->onAuditionStop(); bar->onAudition(); ++hovers; }
-                else ++refused;
+                row = (row + dir + there) % there;
+                ui::test::tryRow (bar, row);
+                if (ui::test::auditioned (bar) == row) ++hovers; else ++refused;
                 if (rnd.nextInt (3) == 0) pump (1);      // mouse moves arrive faster than the timer ticks
             }
             pump (rnd.nextInt (40));
-            bar->onAuditionStop();
-            if (before != nullptr && rnd.nextFloat() < 0.8f) bar->onRestore (*before);
+            const float then = rnd.nextFloat();
+            if (then < 0.7f) { ui::browserRestore (bar); shell->ctx.browsing = false; shell->ctx.refreshNow(); }
+            else if (then < 0.9f) { ui::test::pick (bar, row, 0); ++loads; }
+            else { if (proc->project.drums.size() < 3) { ui::test::pick (bar, row, 1); ++layers; } else ui::browserRestore (bar); }
         }
-        else if (pick < 0.85f) { bar->step (rnd.nextBool() ? 1 : -1); ++steps; }
-        else if (pick < 0.93f) { proc->loadKit (rnd.nextInt ((int) nb::kits().size())); proc->projectChanged(); ++kits; }
-        else if (proc->loadUserPreset ("Pattern", "Stress " + juce::String (rnd.nextInt (4)))) { proc->projectChanged(); ++userLoads; }
+        else if (pick < 0.80f) { proc->loadKit (rnd.nextInt ((int) nb::kits().size())); proc->projectChanged(); ++kits; }
+        else { for (int k = 0; k < 4; ++k) { edit(); ++edits; if (rnd.nextBool()) pump (rnd.nextInt (30)); } }
         if (rnd.nextFloat() < 0.01f) { ph.playing.store (! ph.playing.load()); }   // the host stops and starts
         if (rnd.nextFloat() < 0.01f) ph.ppq.store (rnd.nextFloat() * 64.0);       // and jumps
         pump (rnd.nextInt (8));
@@ -176,8 +212,8 @@ int main (int argc, char** argv)
     audio.stop();
 
     const double audioSeconds = (double) audio.blocks.load() * kBlock / kRate;
-    std::printf ("%ld rows auditioned in %ld sweeps (%.0f a second), %ld arrow steps, %ld kit changes, %ld user presets loaded; %ld rows refused.\n",
-                 hovers, sweeps, hovers / seconds, steps, kits, userLoads, refused);
+    std::printf ("%ld rows auditioned in %ld sweeps (%.0f a second), %ld loaded and %ld added as a layer, %ld kit changes, %ld edits; %ld rows refused.\n",
+                 hovers, sweeps, (double) hovers / seconds, loads, layers, kits, edits, refused);
     std::printf ("The audio thread played %.1f s of audio in %.1f s, with %ld MIDI notes. A block lasts %.1f ms; the slowest took %.1f ms by the clock\n"
                  "and %.2f ms of its own CPU time. %ld of %ld blocks were late, %ld of them because the block itself was heavy.\n",
                  audioSeconds, seconds, audio.notes.load(), 1000.0 * kBlock / kRate, audio.worstBlockMs.load(), audio.worstBlockCpuMs.load(),
@@ -192,6 +228,7 @@ int main (int argc, char** argv)
     ed.reset();
     proc->setPlayHead (nullptr);
     proc.reset();
-    sharedDir.deleteRecursively();
+    sharedDir.deleteRecursively(); work.deleteRecursively();
+    for (const auto& f : mine.findChildFiles (juce::File::findFiles, false, "Stress *.nbp")) f.deleteFile();
     return failures == 0 ? 0 : 1;
 }

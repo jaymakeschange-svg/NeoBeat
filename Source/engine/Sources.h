@@ -12,9 +12,14 @@
 #include "../dsp/Hollow.h"
 #include "../dsp/MaterialBody.h"
 #include "../dsp/Friction2.h"
+#include "../neobeat/dsp/LiveFriction.h"
 #include "MaterialData.h"
 #include "../dsp/SincReader.h"
+#include <algorithm>
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <vector>
 
 namespace nb
@@ -48,21 +53,48 @@ struct SampleData
     std::vector<float> left, right;
     float sampleRate = 48000.0f;
     std::string path;
+    int64_t written = 0;                  // when its file was last written, as it was read; 0: not read from a file of its own
+    // Every sound's own number, never used twice: what a kept render is named after. (Not its address: once a sound has
+    // been let go, another may be put in the same place, and the old render would play for it.)
+    uint64_t serial = next();
+    static uint64_t next() noexcept { static std::atomic<uint64_t> n { 0 }; return ++n; }
+    static uint64_t of (const std::shared_ptr<const SampleData>& s) noexcept { return s != nullptr ? s->serial : 0; }
 };
 
 enum class Recipe { HornBonk, BellClank, DrillHat, ScreechSnare, BarkKick, TrainDoor, BrakeStab, JetRiser };
 constexpr int kNumRecipes = 8;
+
+// What the living bodies and the rubbers need at one sample rate: the band noise, and every rubber's pull walked through
+// beforehand. Worked out once for a rate and shared by every voice that plays at it, in every NeoBeat; nothing changes it
+// afterwards, so any thread may read it.
+struct RateTables
+{
+    double rate = 0.0;
+    MaterialNoise noise;
+    std::vector<StretchPrep> rubbers;
+    static std::shared_ptr<const RateTables> of (const std::vector<FrictionMaterial>& rubbers, double fs)
+    {
+        static std::mutex mutex; static std::vector<std::weak_ptr<const RateTables>> kept;
+        std::lock_guard<std::mutex> lock (mutex);       // whoever asks for the same rate meanwhile waits for it, and shares it
+        for (const auto& k : kept) if (auto t = k.lock()) if (t->rate == fs) return t;
+        auto t = std::make_shared<RateTables>();
+        t->rate = fs; t->noise.prepare (fs);
+        for (const auto& m : rubbers) t->rubbers.push_back (StretchVoice::makePrep (m, (float) fs));
+        kept.erase (std::remove_if (kept.begin(), kept.end(), [] (const auto& k) { return k.expired(); }), kept.end());
+        kept.push_back (t);
+        return t;
+    }
+};
 
 // Shared, built once: the Wave-style tables and the parsed engine patches the recipes use.
 struct SharedTables
 {
     WaveTable hollow, city;
     ls::Patch innerTubeBonk, junkyardClank, metalHat, rubberSnare, drumheadKick, thudRubber, ding;
-    // MaterialLab: the learned bodies and rubbers, and the shared band noise of the living body
+    // MaterialLab: the learned bodies and rubbers
     std::vector<Engine2Material> bodies;
+    std::vector<RollBody> rolls;           // the same bodies as a roll of tape rings on them (Friction Stretch)
     std::vector<FrictionMaterial> rubbers;
-    std::vector<StretchPrep> rubberPrep;   // per rubber, at the engine's rate (Engine::prepare)
-    std::shared_ptr<MaterialNoise> materialNoise = std::make_shared<MaterialNoise>();
 };
 
 class HitSource final : public StereoSource
@@ -70,7 +102,8 @@ class HitSource final : public StereoSource
 public:
     enum class Kind { None, Patch, Recipe, Sample, Body, Stretch };
 
-    void prepare (float sampleRate)
+    // Everything asks for its memory here, not at a hit.
+    void prepare (float sampleRate, std::shared_ptr<const RateTables> tables)
     {
         sr = sampleRate;
         voice.prepare (sr);
@@ -79,20 +112,21 @@ public:
         cycle.prepare (sr);
         modal.prepare (sr);
         stretch.prepare (sr);
+        body.prepare (sr, std::shared_ptr<const MaterialNoise> (tables, &tables->noise));
+        rateTables = std::move (tables);
         kind = Kind::None;
     }
 
     // MaterialLab: a learned body struck (engine v3), or a rubber pulled off it (friction v2 + stretch)
-    void startBody (const Engine2Material& m, const BodyPlay& play, std::shared_ptr<const MaterialNoise> noise)
+    void startBody (const SharedTables& t, int which, const BodyPlay& play)
     {
-        if (bodyNoise != noise) { body.prepare (sr, noise); bodyNoise = noise; }
         kind = Kind::Body;
-        body.start (m, play);
+        body.start (t.bodies[(size_t) which], play);
     }
-    void startStretch (const FrictionMaterial& m, const StretchPlay& play, const StretchPrep* prep = nullptr)
+    void startStretch (const SharedTables& t, int which, const StretchPlay& play)
     {
         kind = Kind::Stretch;
-        stretch.start (m, play, prep);
+        stretch.start (t.rubbers[(size_t) which], play, (size_t) which < rateTables->rubbers.size() ? &rateTables->rubbers[(size_t) which] : nullptr);
     }
 
     // --- start one hit ------------------------------------------------------
@@ -115,9 +149,12 @@ public:
         if (! sample) return;
         pos = 0.0;
         step = (double) std::exp2 (semis / 12.0f) * sample->sampleRate / sr;
-        sincTable = SincReader::get().tableFor (step);
+        sinc = &SincReader::get(); sincTable = sinc->tableFor (step);
         gain = std::pow (clampf (velocity, 0.0f, 1.0f), 1.2f);
-        len = (double) sample->left.size();
+        const bool mono = sample->right.empty();
+        sampleL = sample->left.data(); sampleR = mono ? sampleL : sample->right.data();
+        sampleLen = (int64_t) (mono ? sample->left.size() : std::min (sample->left.size(), sample->right.size()));
+        len = (double) sampleLen;
         // Decay < 1 fades the sample out early; > 1 leaves it as recorded.
         fadeStart = timeScale < 1.0f ? len * timeScale * 0.5 : len;
         fadeLen = timeScale < 1.0f ? len * timeScale * 0.5 : 1.0;
@@ -276,17 +313,14 @@ private:
     void renderSample (float& l, float& r) noexcept
     {
         const int64_t i = (int64_t) pos;
-        const int64_t sz = (int64_t) sample->left.size();
-        if (i + 1 >= sz) { pos = len; return; }
+        if (i + 1 >= sampleLen) { pos = len; return; }
         if (step == 1.0 && pos == (double) i)          // at its own rate and speed: the sample as stored
         {
-            l = sample->left[(size_t) i]; r = sample->right[(size_t) i];
+            l = sampleL[i]; r = sampleR[i];
         }
         else                                           // between samples: band-limited, so the top end stays (fix N1)
         {
-            const auto& sinc = SincReader::get();
-            l = sinc.read (sample->left, pos, sincTable);
-            r = sinc.read (sample->right, pos, sincTable);
+            sinc->readPair (sampleL, sampleR, sampleLen, pos, sincTable, l, r);
         }
         float g = gain;
         if (pos > fadeStart) g *= (float) std::max (0.0, 1.0 - (pos - fadeStart) / fadeLen);
@@ -329,7 +363,8 @@ private:
     // sample
     std::shared_ptr<const SampleData> sample;
     double pos = 0.0, step = 1.0, len = 0.0, fadeStart = 0.0, fadeLen = 1.0;
-    int sincTable = 0;
+    const float* sampleL = nullptr; const float* sampleR = nullptr; int64_t sampleLen = 0;      // of the sample that plays
+    const SincReader* sinc = nullptr; int sincTable = 0;
     float gain = 1.0f;
     // recipe layers
     Recipe recipe = Recipe::HornBonk;
@@ -340,7 +375,7 @@ private:
     Horn horn; Bell bell; Drill drill; TireScreech screech; DogBark bark; BrakeSqueal brake; Jet jet; DoorHiss hiss;
     WaveVoice wave; CycleVoice cycle; ModalBody modal;
     MaterialBody body; StretchVoice stretch;
-    std::shared_ptr<const MaterialNoise> bodyNoise;
+    std::shared_ptr<const RateTables> rateTables;
     float hornMix = 0, hornL = 0, hornR = 0, bellMix = 0, bellL = 0, bellR = 0, drillMix = 0, drillL = 0, drillR = 0;
     float screechMix = 0, screechL = 0, screechR = 0, barkMix = 0, barkL = 0, barkR = 0, brakeMix = 0, brakeL = 0, brakeR = 0;
     float jetMix = 0, hissL = 0, hissR = 0, waveMix = 0, waveL = 0, waveR = 0, cycleMix = 0, modalMix = 0;

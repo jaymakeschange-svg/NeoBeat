@@ -432,7 +432,7 @@ int main (int argc, char** argv)
         base.project.chain = neutralChain();
         struct Way { const char* name; CellFx fx; };
         const Way ways[] = { { "its own voices", CellFx() }, { "through a live insert (Chorus)", CellFx::library (MatrixFx::Chorus) },
-                             { "through a prepared insert (Friction Stretch)", CellFx::friction (StretchParams()) } };
+                             { "through Friction Stretch", CellFx::friction (StretchParams()) } };
         for (const auto& way : ways)
         {
             RenderInputs a = base;
@@ -898,6 +898,17 @@ int main (int argc, char** argv)
         const Out firstOnly = run (on2first, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; });
         CHECK (db (rmsOf (c2Down)) < db (rmsOf (cMid)) - 0.5 && residualDb (firstOnly, mid) < -200.0,
                fmt ("a lever put on Drums 2's lanes moves only them: Drums 2 %+.1f dB, the first layer unchanged", db (rmsOf (c2Down)) - db (rmsOf (cMid))));
+        // a lane that has an effect: the hit that goes into it is the one the lever has shaped (it was the plain one until
+        // 22 December 2026), and a lever on one of a window's knobs turns that knob
+        RenderInputs fxd = base; for (auto& sc : fxd.scenes) { sc = Pattern(); sc.length = 16; }
+        fxd.scenes[0].steps[0][0].vel = 100; fxd.project.padFx[0].inserts[0] = CellFx::library (MatrixFx::Averaging);
+        auto late = [] (const Out& o) { double a = 0.0, b = 0.0; for (size_t i = 0; i < o.l.size(); ++i) (i > (size_t) (0.2f * SR) ? b : a) += (double) o.l[i] * o.l[i]; return 10.0 * std::log10 (std::max (1.0e-30, b) / std::max (1.0e-30, a)); };
+        const double lateUp = late (run (fxd, [] (int l, double) { return l == 1 ? 1.0f : 0.5f; })), lateDown = late (run (fxd, [] (int l, double) { return l == 1 ? 0.0f : 0.5f; }));
+        CHECK (lateUp > lateDown + 3.0, fmt ("Decay reaches a lane that goes through an effect: %.1f dB of it after 0.2 s with the lever up, %.1f dB with it down", lateUp, lateDown));
+        RenderInputs win = fxd; win.project.padFx[0].inserts[0] = {}; win.project.bd[0].on = true; win.project.bd[0].src = { SourceKind::Pad, 0 }; win.project.bd[0].p = BounceParams();
+        win.project.bd[0].p.wet = 0.5f; win.project.levers[0].targets = { { "bd/0/wet", 0.5f } };
+        const double wetUp = late (run (win, [] (int l, double) { return l == 0 ? 1.0f : 0.5f; })), wetDown = late (run (win, [] (int l, double) { return l == 0 ? 0.0f : 0.5f; }));
+        CHECK (wetUp > wetDown + 6.0, fmt ("a lever on a Bounce Delay window's level: its bounces %.1f dB against the hit with the lever up, %.1f dB with it down", wetUp, wetDown));
     }
 
     // ------------------------------------------------------------------------------------------------

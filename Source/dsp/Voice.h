@@ -927,7 +927,7 @@ private:
     float initialEnergy = -1.0f, tension = 1.0f, chokeFactor = 0.99f;
     uint32_t voiceSeed = 1u;
     Rng haloNoise;
-    float haloAmp = 1.0f, haloRadius = 0.99f, haloScale = 0.0f, reboundAmp = 0.0f;
+    float haloAmp = 1.0f, haloRadius = 0.99f, haloScale = 0.0f;
     bool haloActive = false;
     static constexpr int kMaxBounces = 8;
     std::array<int64_t, kMaxBounces> bounceSample {};

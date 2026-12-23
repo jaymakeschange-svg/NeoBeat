@@ -4,9 +4,8 @@
 // Scope decides where a source's clock starts:
 //   KIT   one clock for everything, locked to the song position
 //   PAD   restarts on every hit (so it moves level, pan, tone, drive and pitch through each hit)
-//   CELL  restarts on every One Shot cell (the same, for the rendered cells)
-// Destinations that are rendered ahead (cell and window parameters) take the source's value at the
-// hit's place in the song.
+//   CELL  restarts on every One Shot cell
+// An effect's settings (a node's, a window's) take the source's value at the hit's place in the song.
 #pragma once
 
 #include "Project.h"
@@ -19,7 +18,7 @@ enum class Dest : uint8_t
 {
     PadTune, PadDecay, PadTone, PadDrive, PadHollow, PadEvolve, PadPan, PadLevel, PadSpace,
     CellMain, FsParam, BdParam, SeqLevel, SeqPan, SeqPitch, GridLevel, GridPan, GridPitch, Master,
-    Swing, Jack, Count
+    Swing, Jack, Scene, Count
 };
 
 inline const std::vector<std::string>& padMacroNames()
@@ -29,12 +28,12 @@ inline const std::vector<std::string>& padMacroNames()
 }
 inline const std::vector<std::string>& fsModParams()
 {
-    static const std::vector<std::string> n { "stretch", "creep", "peel", "freeze", "screech", "adhesive", "rasp", "roll", "strip", "width", "decay", "wet" };
+    static const std::vector<std::string> n { "stretch", "creep", "peel", "freeze", "screech", "adhesive", "rasp", "roll", "strip", "width", "decay", "wet", "tear", "rush", "pan random", "drive", "low cut" };
     return n;
 }
 inline const std::vector<std::string>& bdModParams()
 {
-    static const std::vector<std::string> n { "bounciness", "distance start", "distance end", "speed", "pan random", "width", "room", "wet" };
+    static const std::vector<std::string> n { "bounciness", "distance start", "distance end", "speed", "pan random", "width", "room", "wet", "3d", "ring", "size", "climb", "low cut", "duck" };
     return n;
 }
 
@@ -73,6 +72,7 @@ inline bool parseDest (const std::string& s, Dest& dest, int& target, int& param
     if (p[0] == "master") { dest = Dest::Master; return true; }
     if (p[0] == "swing") { dest = Dest::Swing; return true; }      // the sequencer's swing (step 5's Swing lever)
     if (p[0] == "jack") { dest = Dest::Jack; return true; }        // IDM Jack's density (step 5's Jack lever)
+    if (p[0] == "scene") { dest = Dest::Scene; return true; }      // which scene plays (step 9: Flux's World lever)
     if (p.size() < 2) return false;
     if (p[0] == "seq" || p[0] == "grid")
     {
@@ -101,7 +101,6 @@ inline bool parseDest (const std::string& s, Dest& dest, int& target, int& param
     return false;
 }
 
-inline bool isBipolar (ModSrc s) { return s == ModSrc::Lfo1 || s == ModSrc::Lfo2 || s == ModSrc::Random || s == ModSrc::Key || isLever (s); }
 // a lever's value as a source: -1 at the bottom, 0 in the middle, +1 at the top
 inline float leverValue (const ModParams& m, ModSrc s) noexcept
 {
@@ -142,6 +141,7 @@ struct HitContext
     float height = 0.5f;
     float step = 0.0f;       // 0..1 through the main pattern
     uint32_t seed = 1;       // per hit (pad scope random) or per cell
+    float push = 0.0f;       // IDM Jack's push on this hit's effects, -1..1
 };
 
 // The value of a source at the start of a hit.

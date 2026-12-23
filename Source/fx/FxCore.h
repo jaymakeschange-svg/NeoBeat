@@ -13,7 +13,7 @@
 #pragma once
 
 #include "../neobeat/dsp/BounceDelay.h"
-#include "../dsp/FrictionStretch.h"
+#include "../engine/MatrixxxerFx.h"
 #include "../neobeat/dsp/MaterialSpace.h"
 #include "../engine/Library.h"
 #include "../engine/Players.h"
@@ -64,19 +64,6 @@ struct Live
 
 struct Transport { bool playing = false; double ppq = 0.0; double bpm = 120.0; double beatsPerBar = 4.0; };
 struct Midi { int offset = 0; bool on = true; int note = 60; float velocity = 1.0f; };
-
-inline void hashStretch (nb::Hasher& h, const nb::StretchParams& p)
-{
-    h.i (p.rate.tempo).d (p.rate.beats).d (p.rate.ms).f (p.rate.swing).f (p.stretch).f (p.creep).f (p.holdFade).f (p.snap).f (p.slipMs)
-     .f (p.grit).f (p.tape).f (p.attackMs).f (p.wet).u (p.seed).f (p.peel).f (p.freeze).f (p.screechHz).f (p.adhesive).f (p.grainMs)
-     .f (p.rasp).f (p.roll).i (p.rollBody).f (p.rollSize).f (p.strip).f (p.width).d (p.gateBeats).d (p.gateMs).f (p.decayMs);
-    for (const auto& l : p.lines) h.i (l.on).f (l.fLo).f (l.fHi).f (l.offset).f (l.tilt).f (l.spray).f (l.edge).f (l.level).f (l.pan);
-}
-inline void hashBounce (nb::Hasher& h, const nb::BounceParams& p)
-{
-    h.i (p.rate.tempo).d (p.rate.beats).d (p.rate.ms).f (p.rate.swing).d (p.gridBeats).d (p.gridMs).f (p.bounciness).i (p.maxBounces)
-     .f (p.distStart).f (p.distEnd).f (p.speed).f (p.panRandom).f (p.panCenter).f (p.width).f (p.room).f (p.wet).f (p.tail).u (p.seed);
-}
 
 // The built-in hit, so a fresh plugin makes a sound at once: a dull metal clank (a few inharmonic
 // partials and a burst of noise), 0.45 s.
@@ -131,8 +118,7 @@ public:
 
     explicit Renderer (Kind k) : kind (k)
     {
-        library = std::make_unique<nb::Library>();
-        library->build();
+        library = nb::Library::shared();
     }
     ~Renderer() { stop(); }
 
@@ -181,13 +167,9 @@ public:
         if (n < 8) return std::make_shared<const Rendered> (std::move (o));
         if (kind == Kind::Friction)
         {
-            const auto& rub = library->tables.rubbers;
-            const auto& bodies = library->tables.bodies;
-            if (rub.empty()) { o.l.assign (l, l + n); o.r.assign (r, r + n); return std::make_shared<const Rendered> (std::move (o)); }
-            const nb::Engine2Material* roll = bodies.empty() ? nullptr : &bodies[(size_t) std::max (0, std::min (s.fs.rollBody, (int) bodies.size() - 1))];
             nb::StretchParams p = s.fs; p.wet = std::max (0.0f, std::min (1.0f, p.wet));
             nb::FrictionStretch f;
-            f.render (p, rub[0], bpm, hitTime, 0.0, l, r, n, fs, o.l, o.r, roll);
+            f.render (p, bpm, hitTime, 0.0, l, r, n, fs, o.l, o.r, library->tables.rolls.data(), (int) library->tables.rolls.size());
             // an accent: at most 24 s
             const int cap = (int) (24.0f * fs), fade = (int) (0.5f * fs);
             if ((int) o.l.size() > cap)
@@ -216,12 +198,10 @@ public:
                 o.l.resize ((size_t) (len + tail), 0.0f); o.r.resize ((size_t) (len + tail), 0.0f);
                 const int lat = nb::RoomBus::kB;   // the convolution's one block of latency, taken back out
                 const float g = 0.9f * s.bd.wet;
-                for (int i = 0; i < len + tail + lat; ++i)
-                {
-                    float wl, wr; bus.process (i < len ? send[(size_t) i] : 0.0f, wl, wr);
-                    const int oi = i - lat;
-                    if (oi >= 0 && oi < len + tail) { o.l[(size_t) oi] += g * wl; o.r[(size_t) oi] += g * wr; }
-                }
+                const size_t all = (size_t) (len + tail + lat);
+                std::vector<float> wl (all, 0.0f), wr (all, 0.0f); send.resize (all, 0.0f);
+                bus.process (send.data(), wl.data(), wr.data(), (int) all);
+                for (size_t i = 0; i < (size_t) (len + tail); ++i) { o.l[i] += g * wl[i + (size_t) lat]; o.r[i] += g * wr[i + (size_t) lat]; }
             }
         }
         for (auto& v : o.l) if (! std::isfinite (v)) v = 0.0f;
@@ -340,7 +320,7 @@ private:
     bool newer() { std::lock_guard<std::mutex> lock (mutex); return quit || loadDirty; }
 
     Kind kind;
-    std::unique_ptr<nb::Library> library;
+    std::shared_ptr<const nb::Library> library;
     std::thread worker;
     std::mutex mutex, shownMutex;
     std::condition_variable cv;

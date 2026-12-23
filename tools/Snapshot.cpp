@@ -3,6 +3,14 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/plugin/PluginProcessor.h"
 #include "../Source/plugin/PluginEditor.h"
+#include "../Source/plugin/PresetDesigner.h"
+#include "../Source/ui/Glass.h"
+#include <atomic>
+#include <chrono>
+#include <thread>
+#if JUCE_LINUX
+ #include <time.h>
+#endif
 
 static void pump (NeoBeatProcessor& proc, int ms)
 {
@@ -67,6 +75,39 @@ int main (int argc, char** argv)
     auto& ctx = shell->ctx;
     pump (*proc, 6000);   // let the renders land
 
+   #if JUCE_LINUX
+    // "NeoBeatSnapshot <folder> bench": what the window costs. It stands on the screen while the sequence plays on a
+    // thread of its own, and the message thread's own time is counted, room by room, playing and then still.
+    if (argc > 2 && juce::String (argv[2]) == "bench")
+    {
+        std::atomic<bool> go { true };
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi; auto next = std::chrono::steady_clock::now();
+            while (go) { proc->processBlock (buf, midi); midi.clear(); next += std::chrono::microseconds (10667); std::this_thread::sleep_until (next); }
+        });
+        auto spent = [] { timespec t; clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t); return (double) t.tv_sec + 1.0e-9 * (double) t.tv_nsec; };
+        auto* loop = juce::MessageManager::getInstance();
+        ed->addToDesktop (0); ed->setVisible (true); loop->runDispatchLoopUntil (3000);
+        const char* names[] = { "Drums", "Matrixxxer", "Layermax", "Key map", "Jack", "FX", "Mod", "Mix", "Stereo" };
+        for (int still = 0; still < 2; ++still)
+        {
+            if (auto* run = proc->apvts.getParameter ("run")) run->setValueNotifyingHost (still ? 0.0f : 1.0f);
+            for (int r : { 0, 1, 2, 7, 8 })
+            {
+                ctx.room = r; ctx.refreshNow(); loop->runDispatchLoopUntil (1200);
+                const double a = spent(); loop->runDispatchLoopUntil (4000);
+                std::printf ("%s, %s: %.1f%% of one core\n", names[r], still ? "still" : "playing", (spent() - a) / 4.0 * 100.0);
+            }
+        }
+        ctx.room = 0; ctx.refreshNow();
+        const double a = spent(); for (int i = 0; i < 20; ++i) ed->createComponentSnapshot (ed->getLocalBounds(), false); std::printf ("the whole window drawn once: %.1f ms\n", (spent() - a) * 50.0);
+        { const double b = spent(); auto g = ui::glass::choice(); g.colour = 7; ui::glass::choose (g, false); ed->createComponentSnapshot (ed->getLocalBounds(), false); std::printf ("another colour of glass, first time: %.0f ms\n", (spent() - b) * 1000.0); }
+        { const double b = spent(); for (int i = 0; i < 10; ++i) { auto g = ui::glass::choice(); g.night = 0.1f * (float) i; ui::glass::choose (g, false); ed->createComponentSnapshot (ed->getLocalBounds(), false); } std::printf ("one step of its transparency: %.0f ms\n", (spent() - b) * 100.0); }
+        go = false; audio.join(); ed.reset(); return 0;
+    }
+   #endif
+
     // the browsers in the editor: the shown one, or the small pattern window (hidden until opened)
     std::function<juce::Component* (juce::Component*, bool, bool)> walkB = [&] (juce::Component* c, bool showing, bool small) -> juce::Component*
     {
@@ -86,6 +127,20 @@ int main (int argc, char** argv)
     auto findBrowser = [&] (bool showing, bool small) { return walkB (ed.get(), showing, small); };
     const auto presetDir = outDir.getChildFile ("presets");
     juce::String oldPresetFolder;
+    // Preset Design's row: the folder heard, a vibe or two, and one candidate playing
+    auto designed = [&] (int how)
+    {
+        auto& d = proc->designer();
+        const juce::File folder (juce::SystemStats::getEnvironmentVariable ("NEOBEAT_DESIGN_FOLDER", {}));
+        auto finish = [&] { for (int i = 0; i < 3000 && d.busy() != PresetDesigner::Busy::No; ++i) { juce::Thread::sleep (10); juce::MessageManager::getInstance()->runDispatchLoopUntil (20); } };
+        if (! folder.isDirectory()) return;
+        if (d.heard().folder != folder) { d.listen (folder); finish(); }
+        d.choices.vibes = how == 1 ? juce::StringArray ("Detroit", "Latex") : how == 2 ? juce::StringArray ("Flux") : juce::StringArray();
+        if (how == 0) { ctx.refreshNow(); return; }
+        d.seed = 7; d.design(); finish();
+        if (how == 1) { d.rate (1, 4); d.play (2); } else d.play (0);
+        ctx.refreshNow();
+    };
     struct Shot { const char* name; std::function<void()> set; };
     std::vector<Shot> shots {
         { "00_start_screen", [&] { ctx.home = true; ctx.refreshNow(); } },
@@ -124,8 +179,8 @@ int main (int argc, char** argv)
         { "31_room_mod", [&] { ctx.layer = -1; ctx.room = 6; ctx.dockSrc = nb::ModSrc::Lfo1; ctx.select ({ ui::Sel::Pad, 2 }, 2); } },
         { "32_room_mix", [&] { ctx.layer = -1; ctx.room = 7; ctx.select ({ ui::Sel::Pad, 2 }, 0); } },
         { "33_layer_tab", [&] { ctx.layer = 0; ctx.room = 0; P.layerMix[2].mute = false; P.layerMix[0].levelDb = 0.0f; proc->projectChanged(); ctx.select ({ ui::Sel::Pad, 2 }, 3); } },
-        { "34_folded", [&] { ctx.inspectorFolded = true; ctx.stripFolded = true; ctx.select ({ ui::Sel::Pad, 2 }, 0); ctx.refreshNow(); } },
-        { "35_unfolded", [&] { ctx.inspectorFolded = false; ctx.stripFolded = false; ctx.layer = 2; ctx.room = 2; ctx.select ({ ui::Sel::Grid, 0 }, 0); ctx.refreshNow(); } },
+        { "34_skins", [&] { ctx.skins = true; ctx.select ({ ui::Sel::Pad, 2 }, 0); ctx.refreshNow(); } },
+        { "35_layermax", [&] { ctx.skins = false; ctx.layer = 2; ctx.room = 2; ctx.select ({ ui::Sel::Grid, 0 }, 0); ctx.refreshNow(); } },
         // step 4: a second Drums layer with another kit and a pattern of its own, open in the Drums room
         { "36_drums_2", [&] {
             const int d = proc->addDrumsLayer();
@@ -238,7 +293,35 @@ int main (int argc, char** argv)
             ctx.refreshNow();
             if (auto* bt = findSave (ed.get())) bt->triggerClick();
         } },
+        // 22 December: a tab through reverbs and delays. Three chains on Drums, one of them two effects in a row, the
+        // tape echo's knobs shown; then a delay in milliseconds; then the card that says the tab goes through them
+        { "50_tab_chains", [&] {
+            auto& T = P.tabFx[0]; T = {};
+            auto put = [&] (int c, int s, nb::TabKind k) { if (! T.chains[(size_t) c].used()) T.chains[(size_t) c].levelDb = nb::newTabLevel ((int) k); T.chains[(size_t) c].slots[(size_t) s] = nb::newTabEffect ((int) k, s); };
+            put (0, 0, nb::TabKind::TapeDelay); put (0, 1, nb::TabKind::CloudCoat);
+            put (1, 0, nb::TabKind::GameRoom); T.chains[1].slots[0].p[0] = 9.0f / 15.0f;
+            put (2, 0, nb::TabKind::PitchDelay); put (2, 1, nb::TabKind::Galactic); put (2, 2, nb::TabKind::Plate); T.chains[2].levelDb = -11.0f;
+            P.tabFx[(size_t) nb::kTabWhole].chains[0].slots[0] = nb::newTabEffect ((int) nb::TabKind::ClearCoat, 0);
+            proc->projectChanged();
+            ctx.home = false; ctx.browsing = false; ctx.layer = 0; ctx.drums = 0; ctx.room = 0; ctx.chainTab = 0; ctx.chainRow = 0; ctx.chainSlot = 0; ctx.select ({ ui::Sel::Pad, 2 }, 0);
+        } },
+        { "51_tab_chains_free", [&] { P.tabFx[0].chains[2].slots[0].free = true; P.tabFx[0].chains[2].on = false; proc->projectChanged(); ctx.chainRow = 2; ctx.refreshNow(); } },
+        { "52_tab_cards", [&] { ctx.chainTab = -1; ctx.layer = -1; ctx.room = 5; ctx.refreshNow(); } },
+        { "53_tab_empty", [&] { ctx.chainTab = nb::kLayerGrid; ctx.refreshNow(); } },
+        // Preset Design: the start screen with its tile, the empty room, a folder heard, sixty candidates and one playing.
+        // The folder is named in NEOBEAT_DESIGN_FOLDER; without one only the first two are of use
+        { "54_start_tiles", [&] { ctx.chainTab = -1; ctx.home = true; ctx.refreshNow(); } },
+        { "55_design_empty", [&] { ctx.home = true; ctx.designing = true; ctx.refreshNow(); } },
+        { "56_design_heard", [&] { ctx.home = true; ctx.designing = true; ctx.refreshNow(); designed (0); } },
+        { "57_design_row", [&] { ctx.home = true; ctx.designing = true; ctx.refreshNow(); designed (1); } },
+        { "58_design_flux", [&] { ctx.home = true; ctx.designing = true; ctx.refreshNow(); designed (2); } },
+        // the glass changed while the window is open: everything drawn follows it (what is kept as a picture is made again)
+        { "60_to_day", [&] { ctx.home = ctx.designing = false; ctx.room = 0; ctx.layer = 0; auto g = ui::glass::choice(); g.day = true; g.light = 0.0f; ui::glass::choose (g, false); } },
+        { "61_to_night_blue", [&] { auto g = ui::glass::choice(); g.day = false; g.night = 0.75f; g.colour = 15; ui::glass::choose (g, false); } },
     };
+    // only the ones whose names start with what is given after the folder
+    if (argc > 2)
+        shots.erase (std::remove_if (shots.begin(), shots.end(), [&] (const Shot& x) { for (int i = 2; i < argc; ++i) if (juce::String (x.name).startsWith (argv[i])) return false; return true; }), shots.end());
     for (auto& s : shots)
     {
         s.set();

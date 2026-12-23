@@ -4,7 +4,7 @@
 // room uses the same file to audition a kit.
 #pragma once
 
-#include "Presets.h"
+#include "DesignPatterns.h"
 #include <algorithm>
 #include <random>
 
@@ -18,17 +18,28 @@ inline const char* roleName (int lane)
     return n[std::max (0, std::min (lane, 15))];
 }
 
-// ------------------------------------------------------------------ main sequencer: 144 patterns
+// ------------------------------------------------------------------ main sequencer: 166 patterns
 // The 50 hand-written presets, then 78 variations of them (ghost-note fills, triplet hat rolls,
-// pushed kicks, open-hat lifts), named after their parents, then the 16 house and techno patterns.
+// pushed kicks, open-hat lifts), named after their parents, then the 16 house and techno patterns, and
+// (December 2026) 16 breakbeats and Flux's six, seven bars long. New ones go at the end, so no number moves.
 constexpr int kSwingPatterns = 128;        // the new jack swing patterns and their variations
-inline int numPatterns() { return kSwingPatterns + (int) clubPresets().size(); }
+inline const std::vector<const std::vector<Preset>*>& laterPresets()
+{
+    static const std::vector<const std::vector<Preset>*> l { &clubPresets(), &breakPresets(), &fluxPresets() };
+    return l;
+}
+inline int numPatterns()
+{
+    int n = kSwingPatterns; for (const auto* l : laterPresets()) n += (int) l->size();
+    return n;
+}
 inline Preset patternPreset (int index)
 {
     if (index >= kSwingPatterns)
     {
-        const auto& club = clubPresets();
-        return club[(size_t) std::min (index - kSwingPatterns, (int) club.size() - 1)];
+        int i = index - kSwingPatterns;
+        for (const auto* l : laterPresets()) { if (i < (int) l->size()) return (*l)[(size_t) i]; i -= (int) l->size(); }
+        return laterPresets().back()->back();
     }
     const auto& base = presets();
     if (index < (int) base.size()) return base[(size_t) std::max (0, index)];

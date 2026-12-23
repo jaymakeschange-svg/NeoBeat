@@ -1,11 +1,12 @@
 // NeoBeat — the Matrixxxer's cell effects: what a One Shot cell does to the hit it sits on, or a Sample
 // cell to its slice. A cell can hold any of the 24 library effects (MatrixFx.h), Friction Stretch or
-// Bounce Delay, each with its own settings. Everything renders offline, when the cell changes.
+// Bounce Delay, each with its own settings. A One Shot cell's runs live (LiveState.h); a Sample cell's is made when it changes.
 #pragma once
 
 #include "../neobeat/dsp/MatrixFx.h"
-#include "../dsp/FrictionStretch.h"
-#include "../neobeat/dsp/BounceDelay.h"
+#include "../neobeat/dsp/LiveFriction.h"
+#include "../neobeat/dsp/LiveBounce.h"
+#include "Rt.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -25,15 +26,6 @@ struct CellFx
     static CellFx library (MatrixFx f) { CellFx c; c.kind = Library; c.fx = f; c.settings = FxSettings::defaults (f); return c; }
     static CellFx friction (const StretchParams& p) { CellFx c; c.kind = FrictionStretchFx; c.stretch = p; return c; }
     static CellFx bouncing (const BounceParams& p) { CellFx c; c.kind = BounceDelayFx; c.bounce = p; return c; }
-    // mod-matrix destinations: "<effect id>.<param name>"
-    std::vector<std::string> destinations() const
-    {
-        std::vector<std::string> d;
-        if (kind == Library) for (const auto& q : matrixFxInfo()[(size_t) fx].params) d.push_back (std::string (matrixFxInfo()[(size_t) fx].id) + "." + q.name);
-        else if (kind == FrictionStretchFx) for (const char* n : { "stretch", "rate", "swing", "yank", "rip", "rasp", "glue", "roll", "strip", "freeze", "grit", "gate", "decay" }) d.push_back (std::string ("frictionstretch.") + n);
-        else if (kind == BounceDelayFx) for (const char* n : { "rate", "grid", "swing", "bounciness", "distance start", "distance end", "speed", "pan random", "width", "room" }) d.push_back (std::string ("bouncedelay.") + n);
-        return d;
-    }
 };
 
 // ------------------------------------------------------------------ cell height -> main control
@@ -131,10 +123,25 @@ inline float heightOf (const CellFx& c)
     return 0.0f;
 }
 
-// Render one cell's effect on a sound (stereo). hitTime/bpm put the tempo-synced effects on the song's grid.
-// The result may be longer than the input (tails); for Bounce Delay it holds the dry sound plus the bounces.
-inline void renderCell (const CellFx& c, const float* inL, const float* inR, int n, float fs, double bpm, double hitTime,
-                        const FrictionMaterial* rubber, const Engine2Material* roll,
+// What the settings are, as a number: the same settings, the same number.
+inline void hashRate (Hasher& h, const RateSpec& r) { h.i (r.tempo).d (r.beats).d (r.ms).f (r.swing); }
+inline void hashBounce (Hasher& h, const BounceParams& p)
+{
+    hashRate (h, p.rate);
+    h.d (p.gridBeats).d (p.gridMs).f (p.bounciness).i (p.maxBounces).f (p.distStart).f (p.distEnd).f (p.speed).f (p.panRandom).f (p.panCenter).f (p.width).f (p.room).f (p.wet).f (p.tail)
+     .u (p.seed).f (p.around).f (p.space).i (p.surface).f (p.ring).f (p.size).f (p.climb).f (p.lowCut).f (p.duck).bytes (p.panAt.data(), p.panAt.size()).bytes (p.distAt.data(), p.distAt.size());
+}
+inline void hashStretch (Hasher& h, const StretchParams& p)
+{
+    hashRate (h, p.rate);
+    h.f (p.stretch).f (p.creep).f (p.holdFade).f (p.snap).f (p.slipMs).f (p.grit).f (p.tear).f (p.tape).f (p.attackMs).f (p.wet).u (p.seed).f (p.peel).f (p.freeze).f (p.screechHz).f (p.adhesive)
+     .f (p.grainMs).f (p.rasp).f (p.roll).i (p.rollBody).f (p.rollSize).f (p.strip).f (p.width).d (p.gateBeats).d (p.gateMs).f (p.decayMs).f (p.rush).f (p.panRandom).f (p.drive).f (p.lowCut).i ((int64_t) p.lines.size());
+    for (const auto& l : p.lines) h.i (l.on).f (l.fLo).f (l.fHi).f (l.edge).f (l.offset).f (l.tilt).f (l.spray).f (l.level).f (l.pan);
+}
+
+// Render one effect on a sound (stereo), for the Sample view's boxes. hitTime/bpm put the tempo-synced effects on the song's
+// grid. The result may be longer than the input (tails); for Bounce Delay it holds the dry sound plus the bounces.
+inline void renderCell (const CellFx& c, const float* inL, const float* inR, int n, float fs, double bpm, double hitTime, const std::vector<RollBody>& rolls,
                         std::vector<float>& outL, std::vector<float>& outR)
 {
     switch (c.kind)
@@ -143,18 +150,11 @@ inline void renderCell (const CellFx& c, const float* inL, const float* inR, int
         case CellFx::Library: { MatrixFxEngine e; e.process (c.fx, c.settings, inL, inR, n, fs, outL, outR); return; }
         case CellFx::FrictionStretchFx:
         {
-            if (rubber == nullptr) { outL.assign (inL, inL + n); outR.assign (inR, inR + n); return; }
-            FrictionStretch f; f.render (c.stretch, *rubber, bpm, hitTime, 0.0, inL, inR, n, fs, outL, outR, roll); return;
+            FrictionStretch f; f.render (c.stretch, bpm, hitTime, 0.0, inL, inR, n, fs, outL, outR, rolls.data(), (int) rolls.size()); return;
         }
         case CellFx::BounceDelayFx:
         {
-            BounceDelay b; const auto plan = b.plan (c.bounce, bpm, hitTime, 0.0);
-            const int len = n + (int) (((plan.empty() ? 0.0 : plan.back().t - hitTime) + c.bounce.tail + 0.2) * fs);
-            outL.assign ((size_t) len, 0.0f); outR.assign ((size_t) len, 0.0f);
-            for (int i = 0; i < n; ++i) { outL[(size_t) i] = inL[i]; outR[(size_t) i] = inR[i]; }
-            // plan times are on the song; render relative to the hit
-            std::vector<Bounce> rel = plan; for (auto& x : rel) x.t -= hitTime;
-            b.render (c.bounce, rel, 0.0, inL, inR, n, fs, outL.data(), outR.data(), nullptr, len);
+            BouncedHit::render (c.bounce, bpm, hitTime, inL, inR, n, fs, outL, outR, rolls.data(), (int) rolls.size());
             return;
         }
     }

@@ -176,8 +176,6 @@ int main (int argc, char** argv)
         load (*w, c);
         std::printf ("     prepared in %.0f ms\n", ms() - t);
         const RtState* st = w->publisher.peek();
-        bool none = true; for (const auto& rc : st->cells) none &= ! rc.audio;
-        CHECK (none, "nothing is rendered ahead for live nodes");
         CHECK (st->padDry[role::Snare][0] && st->padDry[role::Snare][1] && st->padDry[role::Snare][2], "the lane's own hit is ready at three strengths");
         Out o = play (*w, c, 4.0);
         CHECK (finite (o), "finite");
@@ -255,8 +253,6 @@ int main (int argc, char** argv)
         c.project.padFx[role::Snare].inserts[0] = CellFx::library (MatrixFx::CombFilterbank);
         c.project.padFx[role::Snare].inserts[1] = CellFx::library (MatrixFx::Chorus);
         load (*w, c);
-        const RtState* st = w->publisher.peek();
-        CHECK (! st->hasInserts[role::Snare] && ! st->insertAudio[role::Snare][2], "nothing rendered ahead");
         Out o = play (*w, c, 3.0);
         CHECK (finite (o) && diff (o, base) > 1.0e-4, "the inserts are heard");
         CHECK (peak (o) < 1.0f, "under full scale");
@@ -271,12 +267,11 @@ int main (int argc, char** argv)
         std::printf ("     three spectral inserts: the snare's first 20 ms %.4f (plain %.4f)\n", rms (o3, snareAt, snareAt + 960), rms (base, snareAt, snareAt + 960));
         CHECK (rms (o3, snareAt, snareAt + 960) > 0.15 * rms (base, snareAt, snareAt + 960), "three spectral inserts in a row still land on the step");
         CHECK ((w->lateHits() + w->lateSeqHits()) == late0, "no hit was late");
-        // an insert with Friction Stretch in it is made ahead, as before
+        // Friction Stretch is an insert like any other: live, and it can stand anywhere in the row
         RenderInputs f = in;
-        f.project.padFx[role::Snare].inserts[0] = CellFx::friction (StretchParams());
+        f.project.padFx[role::Snare].inserts[0] = CellFx::library (MatrixFx::Chorus);
+        f.project.padFx[role::Snare].inserts[1] = CellFx::friction (StretchParams());
         load (*w, f);
-        st = w->publisher.peek();
-        CHECK (st->hasInserts[role::Snare] && st->insertAudio[role::Snare][2] && st->insertAudio[role::Snare][0], "Friction Stretch inserts are rendered at three strengths");
         Out of = play (*w, f, 2.0);
         CHECK (finite (of) && diff (of, base) > 1.0e-4, "and heard");
     }
@@ -288,11 +283,7 @@ int main (int argc, char** argv)
         c.project.bd[0].on = true; c.project.bd[0].src = { SourceKind::Pad, role::Kick };
         const double t = ms();
         load (*w, c);
-        std::printf ("     rendered in %.0f ms\n", ms() - t);
-        const RtState* st = w->publisher.peek();
-        int fsOk = 0; for (const auto& s : st->slots) if (s.fs && s.audio[0] && s.audio[1]) ++fsOk;
-        CHECK (fsOk == 1, "the Friction Stretch slot rendered for even and odd steps");
-        CHECK (st->padSlots[role::Snare].size() == 1 && st->padSlots[role::Kick].empty(), "the snare plays its rendered slot; the kick's Bounce Delay is live");
+        std::printf ("     the sounds they start from: ready in %.0f ms\n", ms() - t);
         Out o = play (*w, c, 4.0);
         CHECK (finite (o) && peak (o) < 1.0f, "finite, under full scale");
         CHECK (diff (o, base) > 1.0e-4, "the windows are heard");
@@ -305,14 +296,17 @@ int main (int argc, char** argv)
         load (*w, b2, false);
         Out ob2 = play (*w, b2, 3.0);
         CHECK (diff (ob1, base) > 1.0e-4 && diff (ob1, ob2) > 1.0e-5, "Bounce Delay is live: a moved control is heard without any render");
-        // a 64x stretch on a slot (the extreme case)
-        RenderInputs e = c; e.project.fs[0].p.stretch = 64.0f;
-        const double t2 = ms();
-        load (*w, e);
-        const RtState* s2 = w->publisher.peek();
-        float len = 0.0f; for (const auto& s : s2->slots) if (s.fs && s.audio[0]) len = s.audio[0]->size() / SR;
-        std::printf ("     64x stretch: %.1f s of audio in %.0f ms\n", len, ms() - t2);
-        CHECK (len > 4.0f, "64x stretch renders a long accent");
+        // the same for Friction Stretch, and for the level of a window
+        RenderInputs f1 = in; f1.project.fs[0].on = true; f1.project.fs[0].src = { SourceKind::Pad, role::Snare };
+        load (*w, f1); Out of1 = play (*w, f1, 3.0);
+        RenderInputs f2 = f1; f2.project.fs[0].p.screechHz = 3000.0f; load (*w, f2, false); Out of2 = play (*w, f2, 3.0);
+        RenderInputs f3 = f1; f3.project.fs[0].level = 0.0f; load (*w, f3, false); Out of3 = play (*w, f3, 3.0);
+        CHECK (diff (of1, base) > 1.0e-4 && diff (of1, of2) > 1.0e-5 && diff (of1, of3) > 1.0e-5, "Friction Stretch is live too: a moved control and the window's level are heard without any render");
+        // a 64x stretch on one hit (the extreme case): it goes on ripping long after the hit
+        RenderInputs e = in; for (auto& sc : e.scenes) { sc = Pattern(); sc.length = 64; sc.steps[role::Snare][0].vel = 110; }
+        e.project.fs[0].on = true; e.project.fs[0].src = { SourceKind::Pad, role::Snare }; e.project.fs[0].p.stretch = 64.0f;
+        load (*w, e); Out oe = play (*w, e, 6.0);
+        CHECK (rms (oe, (int) (4.0 * SR), (int) (6.0 * SR)) > 1.0e-3 && finite (oe) && peak (oe) < 1.0f, "a 64x stretch goes on for a long time after its hit");
     }
 
     std::printf ("5. key map: a keytracked sample zone, velocity layers and round robin\n");
@@ -648,6 +642,21 @@ int main (int argc, char** argv)
         Out rest = play (*w, in, 15.0);
         (void) rest;
         CHECK (w->activeUnits() == 0, "the tails end and the units are given back");
+
+        // Effects that play the hit again need a recorder each. More of them than there are recorders: the hits that find
+        // none are played plain, and none is lost.
+        RenderInputs m = in;
+        for (auto& sc : m.scenes) { sc = Pattern(); sc.length = 16; for (int s2 = 0; s2 < 16; s2 += 4) for (int p = 0; p < 16; ++p) sc.steps[(size_t) p][(size_t) s2].vel = 100; }
+        for (int p = 0; p < 16; ++p)
+        {
+            m.project.padFx[(size_t) p].inserts[0] = CellFx::library (MatrixFx::Freezing);
+            for (int k = 1; k < kNumInserts; ++k) { auto& f = m.project.padFx[(size_t) p].inserts[(size_t) k]; f.kind = k % 2 == 1 ? CellFx::BounceDelayFx : CellFx::FrictionStretchFx; f.bounce.wet = 1.0f; f.stretch.wet = 1.0f; }
+        }
+        load (*w, m); Out many = play (*w, m, 4.0);
+        std::printf ("     16 lanes at once, each through Bounce Delay and Friction Stretch behind another effect: peak %.2f\n", peak (many));
+        CHECK (finite (many) && peak (many) > 0.05f && peak (many) <= 1.0f, "more of them than there are recorders: nothing breaks, nothing falls silent");
+        load (*w, in); play (*w, in, 20.0);
+        CHECK (w->activeUnits() == 0, "and they all end");
     }
 
     std::printf ("16. export: the pattern as sound (what you hear, effects and all), stems, and a MIDI file\n");
@@ -683,6 +692,15 @@ int main (int argc, char** argv)
         int tracks = 0; for (size_t i = 0; i + 4 <= file.size(); ++i) if (file[i] == 'M' && file[i + 1] == 'T' && file[i + 2] == 'r' && file[i + 3] == 'k') ++tracks;
         CHECK (header && tracks == 4, "a type 1 MIDI file: a tempo track and one track per lane");
         if (! outdir.empty()) { Out wv; wv.l = mix.l; wv.r = mix.r; writeWav (outdir + "/16_export.wav", wv); std::ofstream mf (outdir + "/16_export.mid", std::ios::binary); mf.write ((const char*) file.data(), (std::streamsize) file.size()); }
+        {   // what you hear: a muted lane is not in it, and the levers are
+            RenderInputs q = c; q.mute[role::Kick] = true; const Rendered without = renderSong (q, SR, r); Out wo; wo.l = without.l; wo.r = without.r; int left = 0; for (const auto& n : songNotes (q, r, q.swing)) left += n.lane == role::Kick;
+            CHECK (rms (mo, 0, 4800) > 0.01 && rms (wo, 0, 4800) < 1.0e-4 && left == 0, "a muted lane is in neither file");
+            q = c; q.levers[0] = 1.0f; const Rendered bright = renderSong (q, SR, r); double apart = 0.0, whole = 0.0;
+            for (int i = 0; i < body; ++i) { apart += std::pow (bright.l[(size_t) i] - mix.l[(size_t) i], 2.0); whole += std::pow (mix.l[(size_t) i], 2.0); }
+            q.project.levers[1].targets = { { "swing", 1.0f } }; q.levers[1] = 1.0f; const float before = heardSwing (c), after = heardSwing (q);
+            std::printf ("     the Tone lever all the way up changes the file by %.1f dB; a lever on the swing takes it from %.2f to %.2f\n", 10.0 * std::log10 (apart / whole), before, after);
+            CHECK (apart > 0.01 * whole && std::fabs (before - 0.5f) < 1.0e-6f && std::fabs (after - 0.75f) < 1.0e-6f, "the levers are heard in the file, and the MIDI file has the swing you hear");
+        }
         // the chain as one file
         RenderInputs ch = c; ch.scenes[1] = Pattern(); ch.scenes[1].length = 16;
         ch.project.song.chainOn = true; ch.project.song.numLinks = 2; ch.project.song.chain[0] = { 0, 2 }; ch.project.song.chain[1] = { 1, 1 };

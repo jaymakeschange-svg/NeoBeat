@@ -43,6 +43,12 @@ endif()
 # NeoBeat 3.1 is a plugin of its own beside the installed NeoBeat (the user, 19 Dec): its own plugin code,
 # bundle id and file names, so Ableton lists both and nothing is replaced. Sets saved with 3.1 open in 3.1; the
 # presets folder is shared.
+# The reverbs and delays a tab can be sent to. The Airwindows code is large, so it is compiled once here and
+# every program that runs the workstation links to it.
+add_library (neobeat_tabfx STATIC Source/engine/TabFx.cpp)
+target_include_directories (neobeat_tabfx PRIVATE Source)
+set_target_properties (neobeat_tabfx PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 juce_add_plugin (NeoBeat
     COMPANY_NAME "Marbelite"
     BUNDLE_ID "com.marbelite.neobeat31"
@@ -58,8 +64,16 @@ juce_add_plugin (NeoBeat
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Instrument Drum)
 
+# The glass box's pictures and the two typefaces (tools/glass makes the pictures; the typefaces are under the SIL Open
+# Font License, whose text is beside them). In a library of their own, so they are compiled once.
+file (GLOB NEOBEAT_GLASS_FILES CONFIGURE_DEPENDS Resources/glass/*.jpg Resources/glass/*.png Resources/glass/*.ttf)
+juce_add_binary_data (NeoBeatGlass HEADER_NAME GlassData.h NAMESPACE glassdata SOURCES ${NEOBEAT_GLASS_FILES})
+set_target_properties (NeoBeatGlass PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 set (NEOBEAT_UI_SOURCES
     Source/ui/Look.cpp
+    Source/ui/Glass.cpp
+    Source/ui/Blocks.cpp
     Source/ui/Shell.cpp
     Source/ui/KitRoom.cpp
     Source/ui/Inspector.cpp
@@ -68,16 +82,18 @@ set (NEOBEAT_UI_SOURCES
     Source/ui/Windows.cpp
     Source/ui/Panels.cpp
     Source/ui/JackRoom.cpp
-    Source/ui/StereoRoom.cpp
+    Source/ui/StereoRoom.cpp Source/ui/DesignRoom.cpp
     Source/ui/Browser.cpp
     Source/ui/BandsWindow.cpp
     Source/ui/ToneWindow.cpp
+    Source/ui/ChainsWindow.cpp
     Source/ui/Frame.cpp
     Source/neobeat/shared/rooms/BandsRoomUi.cpp
     Source/neobeat/shared/rooms/PresetBar.cpp)
 
 target_sources (NeoBeat PRIVATE
     Source/plugin/PluginProcessor.cpp
+    Source/plugin/PresetDesigner.cpp
     Source/plugin/PluginEditor.cpp
     ${NEOBEAT_UI_SOURCES})
 
@@ -90,7 +106,7 @@ target_compile_definitions (NeoBeat PUBLIC
 
 target_link_libraries (NeoBeat
     PRIVATE
-        juce::juce_audio_utils
+        neobeat_tabfx NeoBeatGlass juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
@@ -140,10 +156,13 @@ add_executable (test_room tools/test_room.cpp)
 target_include_directories (test_room PRIVATE Source)
 add_executable (test_analysis tools/test_analysis.cpp)
 add_executable (test_chain tools/test_chain.cpp)
+add_executable (test_tabfx tools/test_tabfx.cpp)
+add_executable (test_design tools/test_design.cpp)
 find_package (Threads REQUIRED)
-target_link_libraries (test_workstation PRIVATE Threads::Threads)
-target_link_libraries (test_jack PRIVATE Threads::Threads)
-target_link_libraries (test_chain PRIVATE Threads::Threads)
+target_link_libraries (test_workstation PRIVATE neobeat_tabfx Threads::Threads)
+target_link_libraries (test_jack PRIVATE neobeat_tabfx Threads::Threads)
+target_link_libraries (test_chain PRIVATE neobeat_tabfx Threads::Threads)
+target_link_libraries (test_tabfx PRIVATE neobeat_tabfx Threads::Threads)
 # The workstation test is one long main() with dozens of project copies in it, and MSVC gives each block its
 # own stack space: 8 MB for its main thread (the engine's own threads keep Windows' 1 MB, as in the plugin).
 # The sound-engine test is the same kind: its main() needs about 1.2 MB laid out that way (gcc with
@@ -151,6 +170,7 @@ target_link_libraries (test_chain PRIVATE Threads::Threads)
 if (MSVC)
     target_link_options (test_workstation PRIVATE /STACK:8388608)
     target_link_options (test_chain PRIVATE /STACK:8388608)
+    target_link_options (test_tabfx PRIVATE /STACK:8388608)
 endif()
 target_include_directories (test_fx PRIVATE Source)
 target_link_libraries (test_fx PRIVATE Threads::Threads)
@@ -158,9 +178,9 @@ target_link_libraries (test_fx PRIVATE Threads::Threads)
 # Linux only: render the editor to a PNG (UI check without a display server).
 if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
     juce_add_console_app (NeoBeatSnapshot PRODUCT_NAME "NeoBeatSnapshot")
-    target_sources (NeoBeatSnapshot PRIVATE tools/Snapshot.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_sources (NeoBeatSnapshot PRIVATE tools/Snapshot.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries (NeoBeatSnapshot PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    target_link_libraries (NeoBeatSnapshot PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
     foreach (fx "Friction;0" "Bounce;1")
         list (GET fx 0 fxName)
         list (GET fx 1 fxKind)
@@ -171,19 +191,24 @@ if (UNIX AND NOT APPLE AND NEOBEAT_SNAPSHOT)
         target_link_libraries (Fx${fxName}HostTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
     endforeach()
     juce_add_console_app (NeoBeatHostTest PRODUCT_NAME "NeoBeatHostTest")
-    target_sources (NeoBeatHostTest PRIVATE tools/HostTest.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_sources (NeoBeatHostTest PRIVATE tools/HostTest.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatHostTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries (NeoBeatHostTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    target_link_libraries (NeoBeatHostTest PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
     # every factory preset rendered through the whole plugin, so two builds can be compared (tools/compare_renders.py)
     juce_add_console_app (NeoBeatRender PRODUCT_NAME "NeoBeatRender")
-    target_sources (NeoBeatRender PRIVATE tools/RenderPresets.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_sources (NeoBeatRender PRIVATE tools/RenderPresets.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries (NeoBeatRender PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    target_link_libraries (NeoBeatRender PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
     # presets loaded as fast as the mouse sweeps the list while NeoBeat plays on its own audio thread (fix 8)
     juce_add_console_app (NeoBeatStress PRODUCT_NAME "NeoBeatStress")
-    target_sources (NeoBeatStress PRIVATE tools/PresetStress.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_sources (NeoBeatStress PRIVATE tools/PresetStress.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
     target_compile_definitions (NeoBeatStress PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries (NeoBeatStress PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    target_link_libraries (NeoBeatStress PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    # Preset Design from the command line: a folder and a vibe in, candidates played and measured (step 9)
+    juce_add_console_app (NeoBeatDesign PRODUCT_NAME "NeoBeatDesign")
+    target_sources (NeoBeatDesign PRIVATE tools/DesignPresets.cpp Source/plugin/PluginProcessor.cpp Source/plugin/PresetDesigner.cpp Source/plugin/PluginEditor.cpp ${NEOBEAT_UI_SOURCES})
+    target_compile_definitions (NeoBeatDesign PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries (NeoBeatDesign PRIVATE neobeat_tabfx NeoBeatGlass juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
 # every target here waits for the shared-code check

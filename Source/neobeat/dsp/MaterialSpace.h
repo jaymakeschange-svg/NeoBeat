@@ -21,10 +21,13 @@
 #pragma once
 
 #include "Butterworth.h"
+#include "FastMath.h"
+#include "LiveFft.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
-#include <complex>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <vector>
 
@@ -110,10 +113,9 @@ inline void roomImpulse (double fs, const PlaceSpec& sp, std::vector<float>& lef
         double coh = arg == 0.0 ? 1.0 : std::sin (3.14159265358979 * arg) / (3.14159265358979 * arg);
         coh = std::min (1.0, std::max (0.0, coh));
         SosCascade fa (butterBandpass (2, edges[b], edges[b + 1], fs)), fb (butterBandpass (2, edges[b], edges[b + 1], fs));
-        const double k = -6.91 / std::max (rt, 0.02);
-        for (int i = 0; i < m; ++i)
+        const double fall = std::exp (-6.91 / std::max (rt, 0.02) / fs); double env = 1.0;
+        for (int i = 0; i < m; ++i, env *= fall)
         {
-            const double env = std::exp (k * i / fs);
             const double a = fa.process (w1[(size_t) i]), c = fb.process (w2[(size_t) i]);
             tl[(size_t) i] += a * env;
             tr[(size_t) i] += (coh * a + std::sqrt (1.0 - coh * coh) * c) * env;
@@ -131,153 +133,191 @@ inline void roomImpulse (double fs, const PlaceSpec& sp, std::vector<float>& lef
 }
 
 // ---------------------------------------------------------------------------
-// Uniformly partitioned convolution (mono in, stereo out): the room bus
+// The room bus: mono in, stereo out, one block of 512 samples late
 // ---------------------------------------------------------------------------
-class RoomBus
+// What a place answers, cut into blocks and turned into spectra: the first 8192 samples in blocks of 512, the rest in
+// blocks of 4096. Worked out once for a sample rate and shared by every room of that kind that is open, in every NeoBeat
+// (each engine had its own: 27 MB, and a fifth of a second to make).
+struct RoomShape
 {
-public:
-    static constexpr int kB = 512, kN = 1024;
+    static constexpr int kB = 512, kN = 2 * kB, kRow = kB + 4;                           // a row: 513 bins, and room for fours
+    static constexpr int kBigB = 4096, kBigN = 2 * kBigB, kBigRow = kBigB + 4, kHead = kBigN / kB;
+    int parts = 1, rest = 0;                  // how many blocks of each size
+    std::vector<float> first, later;          // block after block: left (real, imaginary), right (real, imaginary)
 
-    // phase: where in its 512-sample block this room starts, so the rooms of a bus do their FFTs on
-    // different samples (the output is the same for any phase: the latency is always one block)
-    void configure (double fs, const PlaceSpec& sp, int phase = 0)
+    static std::shared_ptr<const RoomShape> of (double fs, const PlaceSpec& sp)
     {
-        if ((int) tw.size() != kN / 2)
-        {
-            tw.resize (kN / 2);
-            for (int i = 0; i < kN / 2; ++i) tw[(size_t) i] = std::polar (1.0, -2.0 * 3.14159265358979 * i / kN);
-        }
-        spec = sp;
-        std::vector<float> l, r;
-        roomImpulse (fs, sp, l, r);
-        parts = std::max (1, (int) ((l.size() + kB - 1) / kB));
-        HL.assign ((size_t) parts * kN, {}); HR.assign ((size_t) parts * kN, {});
-        for (int p = 0; p < parts; ++p)
-        {
-            std::vector<std::complex<float>> a (kN), b (kN);
-            for (int i = 0; i < kB; ++i)
-            {
-                const size_t s = (size_t) (p * kB + i);
-                if (s < l.size()) { a[(size_t) i] = l[s]; b[(size_t) i] = r[s]; }
-            }
-            fft (a, false); fft (b, false);
-            std::copy (a.begin(), a.end(), HL.begin() + (ptrdiff_t) p * kN);
-            std::copy (b.begin(), b.end(), HR.begin() + (ptrdiff_t) p * kN);
-        }
-        X.assign ((size_t) parts * kN, {});
-        inBuf.assign (kN, 0.0f); outL.assign (kB, 0.0f); outR.assign (kB, 0.0f);
-        accL.assign (kN, {}); accR.assign (kN, {}); scratch.assign (kN, {});
-        nextL.assign (kN / 2 + 1, {}); nextR.assign (kN / 2 + 1, {});
-        nextPart = parts; pendingHead = 0;
-        sliceParts = std::max (1, (parts - 1 + (kB / 16) - 1) / (kB / 16));
-        pos = ((phase % kB) + kB) % kB; head = 0; inUse = true; silentBlocks = 0;
+        struct Kept { double fs; std::array<float, 6> what; std::weak_ptr<const RoomShape> shape; };
+        static std::mutex mutex; static std::vector<Kept> kept;
+        const std::array<float, 6> what { sp.room, sp.rt60, sp.hf_ratio, sp.wet, sp.early, sp.ears };
+        std::lock_guard<std::mutex> lock (mutex);       // whoever asks for the same one meanwhile waits for it, and shares it
+        for (const auto& k : kept) if (k.fs == fs && k.what == what) if (auto s = k.shape.lock()) return s;
+        auto s = std::make_shared<const RoomShape> (fs, sp);
+        kept.erase (std::remove_if (kept.begin(), kept.end(), [] (const Kept& k) { return k.shape.expired(); }), kept.end());
+        kept.push_back ({ fs, what, s });
+        return s;
     }
 
-    bool configured() const noexcept { return ! HL.empty(); }
-    const PlaceSpec& place() const noexcept { return spec; }
-
-    // one sample in, one stereo sample out (one block of latency-free direct path is the caller's)
-    void process (float in, float& l, float& r) noexcept
+    RoomShape (double fs, const PlaceSpec& sp)
     {
-        inBuf[(size_t) (kB + pos)] = in;
-        l = outL[(size_t) pos]; r = outR[(size_t) pos];
-        if (++pos == kB) block();
-        else if ((pos & 15) == 0) accumulate (sliceParts);   // the past blocks' share, spread over the block
+        std::vector<float> l, r;
+        roomImpulse (fs, sp, l, r);
+        const int n = (int) l.size();
+        parts = std::max (1, std::min (kHead, (n + kB - 1) / kB));
+        rest = std::max (0, (n - kHead * kB + kBigB - 1) / kBigB);
+        first.assign ((size_t) (4 * parts * kRow), 0.0f); later.assign ((size_t) (4 * rest * kBigRow), 0.0f);
+        for (int p = 0; p < parts; ++p) cut<kN> (l, r, p * kB, kB, &first[(size_t) (4 * p * kRow)], kRow);
+        for (int p = 0; p < rest; ++p) cut<kBigN> (l, r, kHead * kB + p * kBigB, kBigB, &later[(size_t) (4 * p * kBigRow)], kBigRow);
     }
 
 private:
-    // Time-distributed partitioned convolution: during each block the partitions that use past input
-    // (p >= 1) are summed a slice at a time, so the block boundary only does the newest partition and
-    // the FFTs. The audio thread never sees one big burst of work.
-    void accumulate (int count) noexcept
+    // both sides in one transform: left as the real part, right as the imaginary one
+    template <int N>
+    static void cut (const std::vector<float>& l, const std::vector<float>& r, int from, int count, float* out, int row)
     {
-        constexpr int half = kN / 2;
-        const int end = std::min (parts, nextPart + count);
-        for (int p = nextPart; p < end; ++p)
+        std::vector<float> a ((size_t) N, 0.0f), b ((size_t) N, 0.0f);
+        for (int i = 0; i < count && from + i < (int) l.size(); ++i) { a[(size_t) i] = l[(size_t) (from + i)]; b[(size_t) i] = r[(size_t) (from + i)]; }
+        QuickFft<N>::run (a.data(), b.data(), false);
+        for (int k = 0; k <= N / 2; ++k)
         {
-            mac (reinterpret_cast<float*> (nextL.data()), reinterpret_cast<float*> (nextR.data()),
-                 reinterpret_cast<const float*> (&X[(size_t) ((pendingHead + p - 1) % parts) * kN]),
-                 reinterpret_cast<const float*> (&HL[(size_t) p * kN]), reinterpret_cast<const float*> (&HR[(size_t) p * kN]), half + 1);
+            const float x = a[(size_t) k], y = b[(size_t) k], u = a[(size_t) ((N - k) & (N - 1))], v = b[(size_t) ((N - k) & (N - 1))];
+            out[k] = 0.5f * (x + u); out[row + k] = 0.5f * (y - v); out[2 * row + k] = 0.5f * (y + v); out[3 * row + k] = 0.5f * (u - x);
         }
-        nextPart = std::max (nextPart, end);
+    }
+};
+
+// One room at work. The long part of its answer is worked out in blocks of 4096, over the time the next 4096 samples take
+// to come in, a slice every 16 samples: no moment has much to do. (In blocks of 512 all the way, as until 22 December
+// 2026, a hall took a tenth of a core.)
+class RoomBus
+{
+    using S = RoomShape;
+public:
+    static constexpr int kB = S::kB;
+
+    // phase: where in its blocks this room starts, so that several rooms do their transforms at different moments (the
+    // output is the same for any phase: the latency is always one block of 512). Asks for memory; clear() does not.
+    void configure (double fs, const PlaceSpec& sp, int phase = 0)
+    {
+        shape = S::of (fs, sp);
+        start = ((phase % kB) + kB) % kB; startBig = (start / 64) % (S::kBigB / kB) * kB;
+        came.assign ((size_t) (2 * shape->parts * S::kRow), 0.0f); cameBig.assign ((size_t) (2 * shape->rest * S::kBigRow), 0.0f);
+        sum.assign ((size_t) (4 * S::kRow), 0.0f); sumBig.assign ((size_t) (shape->rest > 0 ? 4 * S::kBigRow : 0), 0.0f);
+        const size_t big = shape->rest > 0 ? (size_t) S::kBigN : 0;
+        inBig.assign (big, 0.0f); workRe.assign (big, 0.0f); workIm.assign (big, 0.0f);
+        const size_t half = shape->rest > 0 ? (size_t) S::kBigB : 0;
+        for (auto* v : { &playL, &playR, &nextL, &nextR }) v->assign (half, 0.0f);
+        clear();
+    }
+    // silence, as it was configured
+    void clear() noexcept
+    {
+        for (auto* v : { &came, &cameBig, &sum, &sumBig, &inBig, &playL, &playR, &nextL, &nextR }) std::fill (v->begin(), v->end(), 0.0f);
+        in.fill (0.0f); outL.fill (0.0f); outR.fill (0.0f);
+        pos = start; bigAt = startBig; head = headBig = 0; part = shape->parts; job = -1;
     }
 
-    void block()
+    // adds what the room answers to l and r
+    void process (const float* x, float* l, float* r, int n) noexcept
+    {
+        while (n > 0)
+        {
+            const int m = std::min (n, 16 - (pos & 15));
+            for (int i = 0; i < m; ++i) { in[(size_t) (kB + pos + i)] = x[i]; l[i] += outL[(size_t) (pos + i)]; r[i] += outR[(size_t) (pos + i)]; }
+            pos += m; x += m; l += m; r += m; n -= m;
+            if (pos == kB) block(); else if ((pos & 15) == 0) slice();
+        }
+    }
+
+private:
+    // what came in some blocks ago, times part p of the answer
+    void addFirst (int p, int ago) noexcept { gather (sum.data(), &came[(size_t) (2 * ((head + ago) % shape->parts) * S::kRow)], &shape->first[(size_t) (4 * p * S::kRow)], S::kRow); }
+    void addLater (int p) noexcept { gather (sumBig.data(), &cameBig[(size_t) (2 * ((headBig + p) % shape->rest) * S::kBigRow)], &shape->later[(size_t) (4 * p * S::kBigRow)], S::kBigRow); }
+
+    // the next piece of work: first what the coming block of 512 needs (that block itself has no spectrum yet, so the
+    // newest one there is is one block old by then), after that the long part
+    void slice() noexcept
+    {
+        if (part < shape->parts) { addFirst (part, part - 1); ++part; }
+        else for (int k = 0; k <= shape->rest / 120 && job >= 0; ++k) laterWork();       // 128 slices are left for it in 4096 samples
+    }
+    void laterWork() noexcept
+    {
+        if (job < shape->rest) { addLater (job++); return; }
+        back<S::kBigN> (sumBig.data(), S::kBigRow, workRe.data(), workIm.data());
+        std::copy_n (workRe.data() + S::kBigB, S::kBigB, nextL.data()); std::copy_n (workIm.data() + S::kBigB, S::kBigB, nextR.data());
+        job = -1;
+    }
+
+    void block() noexcept
     {
         pos = 0;
-        accumulate (parts);   // whatever the slices did not reach
-        // input spectrum of the last 2B samples (overlap-save)
-        std::vector<std::complex<float>>& xs = scratch;
-        for (int i = 0; i < kN; ++i) xs[(size_t) i] = inBuf[(size_t) i];
-        fft (xs, false);
-        head = (head + parts - 1) % parts;
-        std::copy (xs.begin(), xs.end(), X.begin() + (ptrdiff_t) head * kN);
-        constexpr int half = kN / 2;
-        mac (reinterpret_cast<float*> (nextL.data()), reinterpret_cast<float*> (nextR.data()),
-             reinterpret_cast<const float*> (xs.data()), reinterpret_cast<const float*> (&HL[0]), reinterpret_cast<const float*> (&HR[0]), half + 1);
-        // both outputs are real, so one inverse FFT does the pair: z = L + iR, Z[N-k] = conj(L[k]) + i conj(R[k])
-        auto& z = accL;
-        for (int k = 0; k <= half; ++k)
+        for (; part < shape->parts; ++part) addFirst (part, part - 1);        // whatever the slices did not reach
+        std::array<float, S::kN> re = in, im {};
+        QuickFft<S::kN>::run (re.data(), im.data(), false);
+        head = (head + shape->parts - 1) % shape->parts;
+        float* c = &came[(size_t) (2 * head * S::kRow)];
+        std::copy_n (re.data(), kB + 1, c); std::copy_n (im.data(), kB + 1, c + S::kRow);
+        addFirst (0, 0);
+        back<S::kN> (sum.data(), S::kRow, re.data(), im.data());
+        std::copy_n (re.data() + kB, kB, outL.data()); std::copy_n (im.data() + kB, kB, outR.data());
+        std::fill (sum.begin(), sum.end(), 0.0f); part = 1;
+        if (shape->rest > 0)
         {
-            const auto a = nextL[(size_t) k], b = nextR[(size_t) k];
-            z[(size_t) k] = { a.real() - b.imag(), a.imag() + b.real() };
-            if (k > 0 && k < half) z[(size_t) (kN - k)] = { a.real() + b.imag(), b.real() - a.imag() };
+            for (int i = 0; i < kB; ++i) { outL[(size_t) i] += playL[(size_t) (bigAt + i)]; outR[(size_t) i] += playR[(size_t) (bigAt + i)]; }
+            std::copy_n (in.data() + kB, kB, inBig.data() + S::kBigB + bigAt);
+            if ((bigAt += kB) == S::kBigB) bigBlock();
         }
-        fft (z, true);
-        for (int i = 0; i < kB; ++i) { outL[(size_t) i] = z[(size_t) (kB + i)].real(); outR[(size_t) i] = z[(size_t) (kB + i)].imag(); }
-        // slide the input
-        for (int i = 0; i < kB; ++i) inBuf[(size_t) i] = inBuf[(size_t) (kB + i)];
-        // start the next block's sum of past partitions
-        std::fill (nextL.begin(), nextL.end(), std::complex<float>());
-        std::fill (nextR.begin(), nextR.end(), std::complex<float>());
-        pendingHead = head; nextPart = 1;
+        std::copy_n (in.data() + kB, kB, in.data());
     }
-
-    static void mac (float* accL, float* accR, const float* x, const float* hl, const float* hr, int bins) noexcept
+    void bigBlock() noexcept
     {
-        for (int k = 0; k < 2 * bins; k += 2)
-        {
-            const float xr = x[k], xi = x[k + 1];
-            accL[k] += xr * hl[k] - xi * hl[k + 1]; accL[k + 1] += xr * hl[k + 1] + xi * hl[k];
-            accR[k] += xr * hr[k] - xi * hr[k + 1]; accR[k + 1] += xr * hr[k + 1] + xi * hr[k];
-        }
+        bigAt = 0;
+        while (job >= 0) laterWork();                                  // done long ago
+        std::swap (playL, nextL); std::swap (playR, nextR);
+        std::copy_n (inBig.data(), S::kBigN, workRe.data()); std::fill (workIm.begin(), workIm.end(), 0.0f);
+        QuickFft<S::kBigN>::run (workRe.data(), workIm.data(), false);
+        headBig = (headBig + shape->rest - 1) % shape->rest;
+        float* c = &cameBig[(size_t) (2 * headBig * S::kBigRow)];
+        std::copy_n (workRe.data(), S::kBigB + 1, c); std::copy_n (workIm.data(), S::kBigB + 1, c + S::kBigRow);
+        std::copy_n (inBig.data() + S::kBigB, S::kBigB, inBig.data());
+        std::fill (sumBig.begin(), sumBig.end(), 0.0f); job = 0;
     }
 
-    void fft (std::vector<std::complex<float>>& v, bool inverse) const noexcept
+    // s += x * h, four bins at a time; every row is `row` long, one after the other
+    static void gather (float* s, const float* x, const float* h, int row) noexcept
     {
-        const int n = kN;
-        auto* a = reinterpret_cast<float*> (v.data());
-        for (int i = 1, j = 0; i < n; ++i)
+        for (int k = 0; k < row; k += 4)
         {
-            int bit = n >> 1;
-            for (; j & bit; bit >>= 1) j ^= bit;
-            j ^= bit;
-            if (i < j) { std::swap (a[2 * i], a[2 * j]); std::swap (a[2 * i + 1], a[2 * j + 1]); }
+            const F4 xr = F4::load (x + k), xi = F4::load (x + row + k);
+            for (int side = 0; side < 2; ++side)
+            {
+                const F4 hr = F4::load (h + 2 * side * row + k), hi = F4::load (h + (2 * side + 1) * row + k);
+                float* a = s + 2 * side * row + k; float* b = s + (2 * side + 1) * row + k;
+                (F4::load (a) + xr * hr - xi * hi).store (a); (F4::load (b) + xr * hi + xi * hr).store (b);
+            }
         }
-        for (int len = 2; len <= n; len <<= 1)
+    }
+    // both sides are real, so one transform brings back the pair: left in re, right in im
+    template <int N>
+    static void back (const float* s, int row, float* re, float* im) noexcept
+    {
+        for (int k = 0; k <= N / 2; ++k)
         {
-            const int halfLen = len / 2, stride = n / len;
-            for (int i = 0; i < n; i += len)
-                for (int j = 0; j < halfLen; ++j)
-                {
-                    const auto& w = tw[(size_t) (j * stride)];
-                    const float wr = (float) w.real(), wi = inverse ? -(float) w.imag() : (float) w.imag();
-                    float* u = a + 2 * (i + j);
-                    float* t = a + 2 * (i + j + halfLen);
-                    const float vr = t[0] * wr - t[1] * wi, vi = t[0] * wi + t[1] * wr;
-                    t[0] = u[0] - vr; t[1] = u[1] - vi;
-                    u[0] += vr; u[1] += vi;
-                }
+            const float a = s[k], b = s[row + k], c = s[2 * row + k], d = s[3 * row + k];
+            re[k] = a - d; im[k] = b + c;
+            if (k > 0 && k < N / 2) { re[N - k] = a + d; im[N - k] = c - b; }
         }
-        if (inverse) { const float s = 1.0f / (float) n; for (int i = 0; i < 2 * n; ++i) a[i] *= s; }
+        QuickFft<N>::run (re, im, true);
     }
 
-    PlaceSpec spec;
-    int parts = 0, pos = 0, head = 0, silentBlocks = 0, nextPart = 0, pendingHead = 0, sliceParts = 1;
-    bool inUse = false;
-    std::vector<std::complex<float>> HL, HR, X, accL, accR, scratch, nextL, nextR;
-    std::vector<std::complex<double>> tw;   // e^{-2 pi i k / N}
-    std::vector<float> inBuf, outL, outR;
+    std::shared_ptr<const RoomShape> shape;
+    int pos = 0, start = 0, head = 0, part = 0;                      // the blocks of 512
+    int bigAt = 0, startBig = 0, headBig = 0, job = -1;              // the blocks of 4096; job: which part of the long answer comes next (-1: done)
+    std::array<float, S::kN> in {};
+    std::array<float, S::kB> outL {}, outR {};
+    std::vector<float> came, cameBig, sum, sumBig;                   // the spectra of what came in, the newest at head; the sums
+    std::vector<float> inBig, workRe, workIm, playL, playR, nextL, nextR;
 };
 
 // ---------------------------------------------------------------------------
@@ -291,7 +331,6 @@ struct Gesture
     float sendLo = 1, sendHi = 1;            // room send
     float widthLo = 1, widthHi = 1;          // side signal of the two listening points
     float panLo = 0, panHi = 0;
-    bool doppler = true;
     float seconds = 3.0f;                    // how long the stroke takes
 
     float y (float u) const noexcept
@@ -384,9 +423,8 @@ public:
     // live controls (Matrixxxer effects / modulation matrix destinations), set once per block
     void setDistance (float m) noexcept { distance = std::max (m, 0.2f); setAir(); }
     void setWidth (float x) noexcept { width = x; }
-    void setSend (float x) noexcept { send = x; }
-    void setPan (float x) noexcept { pan = std::min (1.0f, std::max (-1.0f, x)); }
-    void setReference (float m) noexcept { r0 = std::max (m, 0.2f); }
+    void setSend (float x) noexcept { send = x; setLevels(); }
+    void setPan (float x) noexcept { pan = std::min (1.0f, std::max (-1.0f, x)); setLevels(); }
 
     // dry object in; direct stereo out; mono room send out
     void process (float inL, float inR, float& outL, float& outR, float& roomSend) noexcept
@@ -401,21 +439,24 @@ public:
         l = readFrac (dl, curDelay); r = readFrac (dr, curDelay);
         w = (w + 1) & (size - 1);
         // 1/r and air
-        const float rr = std::max (distance, 0.2f);
         lpL += airCoef * (l - lpL); lpR += airCoef * (r - lpR);
-        const float al = airOn ? lpL : l, ar = airOn ? lpR : r;
-        const float gl = std::sqrt (std::max (0.0f, 1.0f - pan)), gr = std::sqrt (std::max (0.0f, 1.0f + pan));
-        outL = al / rr * gl; outR = ar / rr * gr;
-        // the room hears the source whatever its distance: its share grows as the direct sound fades
+        outL = (airOn ? lpL : l) * levelL; outR = (airOn ? lpR : r) * levelR;
         const float m = 0.5f * (l + r);
         lpM += airCoef * (m - lpM);
-        roomSend = (airOn && airOnWet ? lpM : m) * send / std::sqrt (rr) * 0.5f * (gl + gr);
+        roomSend = (airOn && airOnWet ? lpM : m) * levelRoom;
     }
 
 private:
     float delayFor (float m) const noexcept { return 2.0f + std::max (0.0f, m - r0) / kSpeedOfSound * fs; }
+    // the direct sound falls as 1/r; the room hears the source whatever its distance, so its share grows as that fades
+    void setLevels() noexcept
+    {
+        const float rr = std::max (distance, 0.2f), gl = std::sqrt (std::max (0.0f, 1.0f - pan)), gr = std::sqrt (std::max (0.0f, 1.0f + pan));
+        levelL = gl / rr; levelR = gr / rr; levelRoom = send / std::sqrt (rr) * 0.5f * (gl + gr);
+    }
     void setAir() noexcept
     {
+        setLevels();
         airOn = distance > 1.0f;
         const float fc = std::min (0.45f * fs, std::max (1500.0f, 20000.0f / (1.0f + (distance - 1.0f) / 12.0f)));
         // first-order Butterworth low-pass as a one-pole (matched at the cutoff)
@@ -431,7 +472,7 @@ private:
     }
 
     float fs = 48000.0f, distance = 1.0f, r0 = 1.0f, width = 1.0f, send = 1.0f, pan = 0.0f, curDelay = 2.0f, airCoef = 1.0f;
-    float lpL = 0, lpR = 0, lpM = 0;
+    float lpL = 0, lpR = 0, lpM = 0, levelL = 1, levelR = 1, levelRoom = 1;
     bool airOn = false, airOnWet = true;
     std::vector<float> dl, dr;
     int size = 1, w = 0;
