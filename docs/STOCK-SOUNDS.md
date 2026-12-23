@@ -32,7 +32,7 @@ Levels in dB against the whole hit: 20-60, 60-150, 150-400, 400-1k, 1-3k, 3-6k, 
 | Karatejaq, pipes and metals (middle of 15) | -20 | -13 | -2 | -8 | -15 | -20 | -30 | 150 |
 
 - Kicks fall in semitones, not in hertz: 27 to 30 above the note, a 30 to 40 ms step, with a very fast zap before it, and they stay
-  at full level for 50 to 75 ms. They are driven: 10 to 20 dB more between 1 and 6 kHz than the first new kick had.
+  at full level for about 50 ms. They are driven: 10 to 20 dB more between 1 and 6 kHz than the first new kick had.
 - The snare is as much wire as skin, falls evenly in all bands and lasts 195 ms.
 - Hats live between 2 and 5 kHz and drop steeply above 7; more breath than tone; 27 to 103 ms.
 - Pipes and metals ring close to 1 : 2 : 3.07 : 4.1, on a lowest partial between 134 and 302 Hz; their weight is between 150 and
