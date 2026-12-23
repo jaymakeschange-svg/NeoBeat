@@ -26,6 +26,14 @@ constexpr const char* kCtrl = "Cmd"; constexpr const char* kShowFile = "Show in 
 constexpr const char* kCtrl = "Ctrl"; constexpr const char* kShowFile = "Show in folder"; constexpr const char* kToBin = "Delete (to the bin)"; constexpr const char* kBin = "the bin";
 #endif
 
+// The words speak of Ableton, which is what NeoBeat was made for. A tester may have another music program.
+inline juce::String here (const char* words)
+{
+    juce::String t (words); if (! nb::kTester) return t;
+    if (t.startsWith ("Ableton")) t = "Your music program" + t.substring (7);
+    return t.replace (". Ableton", ". Your music program").replace ("Ableton", "your music program");
+}
+
 class LaneShapes;
 
 // The window's parts, in its own 1440 x 900. The board, the chips, the lamps and the keys in the picture of the box are

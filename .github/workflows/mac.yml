@@ -22,7 +22,7 @@ jobs:
           grep '^project' CMakeLists.txt
 
       # what was built before and hasn't changed is not built again (for two kinds of processor it all takes most of an hour)
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
@@ -30,16 +30,26 @@ jobs:
 
       - name: Configure
         run: |
-          which ccache || brew install --quiet ccache; ccache -M 4G; ccache -z
-          L="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
+          # ccache comes from its own makers: Homebrew has nothing ready-made for Intel Macs since September 2026 and would build it, and
+          # all it needs, from source. Without it everything still builds, only slower.
+          V=4.12; curl -sSfL --max-time 120 -o ccache.tgz "https://github.com/ccache/ccache/releases/download/v$V/ccache-$V-darwin.tar.gz" && shasum -a 256 ccache.tgz && tar xzf ccache.tgz || echo "(no ccache)"
+          C="$PWD/ccache-$V-darwin/ccache"; L=""
+          if [ -x "$C" ] && "$C" -M 4G && "$C" -z; then L="-DCMAKE_C_COMPILER_LAUNCHER=$C -DCMAKE_CXX_COMPILER_LAUNCHER=$C -DCMAKE_OBJC_COMPILER_LAUNCHER=$C -DCMAKE_OBJCXX_COMPILER_LAUNCHER=$C"; echo "CCACHE=$C" >> "$GITHUB_ENV"; fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEOBEAT_TESTER=ON -DNEOBEAT_SNAPSHOT=ON $L | tail -5
           cmake -B build_tests -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" $L | tail -3
 
       - name: Build the plug-in, the program and the test that runs the whole of it
-        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest && ccache -s | head -12
+        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest && { [ -z "${CCACHE:-}" ] || "$CCACHE" -s | head -12; }
 
       - name: Build the tests of the sound engine, with every sound NeoBeat has
         run: cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
+
+      # kept here, before the tests: a test that fails must not cost the next build this hour again
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
       - name: The sound engine, tested
         run: tools/mac/engine_tests.sh build_tests

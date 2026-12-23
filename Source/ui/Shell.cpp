@@ -114,7 +114,7 @@ public:
         for (auto* d : { &tempo, &swing, &master }) addAndMakeVisible (d);
         tempo.attach (ctx.proc.apvts.getParameter ("tempo"));
         tempo.text = [this] { const double b = ctx.proc.displayBpm.load(); return juce::String (b, std::abs (b - std::round (b)) < 0.05 ? 0 : 1) + " bpm"; };
-        tempo.setTooltip ("The tempo. Ableton's while NeoBeat runs in it; on its own, drag up or down");
+        tempo.setTooltip (here ("The tempo. Ableton's while NeoBeat runs in it; on its own, drag up or down"));
         swing.attach (ctx.proc.apvts.getParameter ("swing"));
         swing.text = [this] { return "swing " + juce::String (juce::roundToInt (ctx.proc.getParam ("swing") * 100.0f)) + "%"; };
         swing.setTooltip ("How late every second step plays: 50% is straight. Drag up or down, double-click for the usual 64%");
@@ -124,7 +124,7 @@ public:
         master.setTooltip ("The volume of everything, after the sound chain's EQ and before the peak control. Drag up or down, double-click for 0 dB");
         addAndMakeVisible (play);
         play.onClick = [this] { ctx.proc.setParam ("run", ctx.proc.getParam ("run") > 0.5f ? 0.0f : 1.0f); tick(); };
-        play.setTooltip ("Play NeoBeat's sequences without Ableton's transport, or stop them");
+        play.setTooltip (here ("Play NeoBeat's sequences without Ableton's transport, or stop them"));
         // the name and tags of what was just saved, in place of the preset's name for a few seconds
         for (auto* e : { &nameEd, &tagsEd })
         {

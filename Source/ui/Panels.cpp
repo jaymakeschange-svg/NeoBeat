@@ -247,7 +247,7 @@ public:
             g.setColour (C::teal()); g.fillRoundedRectangle (bar.reduced (3).withWidth ((bar.getWidth() - 6) * ctx.proc.exportProgress()), 5.0f);
         }
         else paintText (g, ctx.proc.exportResult(), { 204, 350, 430, 36 }, 12.0f);
-        if (! drags.isEmpty()) paintLabel (g, "Drag a file straight into Ableton", { 20, 400, 400, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
+        if (! drags.isEmpty()) paintLabel (g, here ("Drag a file straight into Ableton"), { 20, 400, 400, 16 }, juce::Justification::centredLeft, 8.5f, C::label());
     }
 private:
     Ctx& ctx;

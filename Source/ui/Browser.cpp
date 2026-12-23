@@ -66,7 +66,7 @@ public:
         list.owner = this;
         addAndMakeVisible (auditionOn);
         auditionOn.setToggleState (true, juce::dontSendNotification);
-        auditionOn.setTooltip ("Play a row when the pointer rests on it for a moment, or when the arrow keys reach it. Nothing reaches Ableton until you load.");
+        auditionOn.setTooltip (here ("Play a row when the pointer rests on it for a moment, or when the arrow keys reach it. Nothing reaches Ableton until you load."));
         auditionOn.onClick = [this] { if (! auditionOn.getToggleState()) restore(); };
         if (closable)
         {

@@ -689,13 +689,13 @@ public:
         screen.clear.onClick = [this] { ctx.clearScene (ctx.scene()); ctx.changed(); };
         screen.clear.setTooltip ("Empty this scene (its nodes and where they are sent)");
         modes.onSelect = [this] (int i) { ctx.setMode (i); refresh(); };
-        modes.setItemTooltip (0, "Host: the sequence plays with Ableton's transport");
+        modes.setItemTooltip (0, here ("Host: the sequence plays with Ableton's transport"));
         modes.setItemTooltip (1, "Key: any key starts the sequence, C3 as written - or only the keys of a Drums sequence zone in the key map (right-click a key on the keyboard for one)");
         modes.setItemTooltip (2, "Pads: each key plays one lane, nothing runs by itself");
         // KEY mode's settings (step 8, fix N2), in the display while KEY is on
-        screen.keyHold.setTooltip ("Held: it plays while a key is down. Latch: a key starts it and it keeps playing until a key is pressed again, or Ableton stops");
+        screen.keyHold.setTooltip (here ("Held: it plays while a key is down. Latch: a key starts it and it keeps playing until a key is pressed again, or Ableton stops"));
         screen.keyHold.onSelect = [this] (int i) { ctx.keys().hold = i; ctx.changed (false); };
-        screen.keyStart.setTooltip ("Where it starts: on Ableton's next bar, on the next beat, or at once. With Ableton stopped it starts at once");
+        screen.keyStart.setTooltip (here ("Where it starts: on Ableton's next bar, on the next beat, or at once. With Ableton stopped it starts at once"));
         screen.keyStart.onSelect = [this] (int i) { ctx.keys().start = i; ctx.changed (false); };
         screen.keyTranspose.setTooltip ("The key moves the pitch of every lane, C3 as written. Off: every key plays it as written");
         screen.keyTranspose.onClick = [this] { ctx.keys().transpose = screen.keyTranspose.getToggleState(); ctx.changed (false); };

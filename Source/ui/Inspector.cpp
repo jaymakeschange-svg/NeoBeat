@@ -805,7 +805,7 @@ private:
         auto noteText = [] (float v) { return noteName (juce::roundToInt (v)); };
         auto& kl = f.knob ("LOWEST KEY", 0.0f, 127.0f, (float) m.keyLo, false,
                            [set] (float v) { set ([v] (nb::LayerMix& x) { x.keyLo = juce::roundToInt (v); x.keyHi = std::max (x.keyHi, x.keyLo); }); }, {}, noteText);
-        kl.setTooltip ("The lowest key that plays this layer, from Ableton or from NeoBeat's own keys. Keys below it pass it by.");
+        kl.setTooltip (here ("The lowest key that plays this layer, from Ableton or from NeoBeat's own keys. Keys below it pass it by."));
         auto& kh = f.knob ("HIGHEST KEY", 0.0f, 127.0f, (float) m.keyHi, false,
                            [set] (float v) { set ([v] (nb::LayerMix& x) { x.keyHi = juce::roundToInt (v); x.keyLo = std::min (x.keyLo, x.keyHi); }); }, {}, noteText);
         kh.setTooltip ("The highest key that plays this layer. Two layers can share keys, or split the keyboard between them.");
