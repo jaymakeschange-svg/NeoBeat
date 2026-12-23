@@ -217,5 +217,5 @@ dict(id='remove', part=K, time='1 minute', title='Take it off your Mac', steps=[
     'Open `Components`. Drag `NeoBeat 3.1` to the Trash.',
     'Open `VST3`. Drag `NeoBeat 3.1` to the Trash.',
     'Open your Applications. Drag `NeoBeat 3.1` to the Trash.'],
-    draw='remove', hear='NeoBeat is gone from your music program the next time you open it.', help_title='Your beats', help='They stay in your Music folder, in `Marbelite`. Throw that away too if you want nothing left.'),
+    draw='remove', hear='NeoBeat is gone from your music program the next time you open it.', help_title='Your beats', help='They stay in your Music folder, in `Marbelite`. Throw that away too if you don’t need them any more.'),
 ]

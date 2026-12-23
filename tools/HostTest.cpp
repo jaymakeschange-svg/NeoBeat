@@ -44,6 +44,9 @@ static void calmX()
    #endif
 }
 
+// A new NeoBeat empties its history once it has settled: half a second in, on a slow Mac a little later. Whoever tries its undo waits for that.
+static void settled (const NeoBeatProcessor& p) { for (int k = 0; k < 100 && ! p.historyBegun(); ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (100); }
+
 static bool shownLayersEmpty (const nb::Project& P) { for (int k = 0; k < nb::kNumLayers; ++k) if (nb::layerExists (P, k)) return false; return true; }
 
 struct Host
@@ -281,6 +284,8 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+   #endif
+   #if JUCE_LINUX || JUCE_MAC
     // NeoBeatHostTest --window [one of the names]: what the window costs while NeoBeat plays, room by room, and what a
     // step of undo takes
     if (argc > 1 && juce::String (argv[1]) == "--window")
@@ -747,8 +752,7 @@ int main (int argc, char** argv)
         CHECK (! p3->padUsesSample (0) && ! p3->padUsesSample (4), "one undo takes the whole import back");
         {   // sounds that nothing names any more are let go, and read again when an undo or a redo brings them back
             Host h4 (*p3); h4.prepare (48000.0, 512); h4.run (0.2, false);
-            for (int k = 0; k < 100 && ! p3->historyBegun(); ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);       // (half a second, or a few on a slow Mac)
-            p3->importFolder (folder, true); p3->undoCommit (0); p3->undo (0);
+            settled (*p3); p3->importFolder (folder, true); p3->undoCommit (0); p3->undo (0);
             auto settle = [&] { for (int k = 0; k < 4; ++k) { h4.run (0.1, false); juce::MessageManager::getInstance()->runDispatchLoopUntil (150); p3->dropUnusedSounds(); } return p3->files.size(); };
             const size_t none = settle(); p3->redo (0); const bool again = p3->padUsesSample (0) && p3->padUsesSample (4);
             const auto other = tmp.getChildFile ("other.wav"); writeWav (other, 1, 0.5f);
@@ -1704,7 +1708,7 @@ int main (int argc, char** argv)
         if (shell != nullptr)
         {
             auto& ctx = shell->ctx; auto& P = p->project;
-            p->undoCommit (0);
+            settled (*p); p->undoCommit (0);
             const int cloud = 100 + (int) nb::TabKind::CloudCoat, tape = 100 + (int) nb::TabKind::TapeDelay;
             const bool took = ui::tabFxMenu (ctx, 0, 100, cloud) && ui::tabFxMenu (ctx, 0, 100, tape) && ui::tabFxMenu (ctx, 0, 100, 140 + 9);
             const auto& T = P.tabFx[0];
@@ -1981,7 +1985,7 @@ int main (int argc, char** argv)
         auto twice = [&] (juce::Component* c, juce::Point<float> a) { c->mouseDoubleClick (event (c, a, a, 2)); pump (30); };
 
         auto& bd = p->project.bd[0]; bd.on = true; bd.src = { nb::SourceKind::Pad, 0 }; bd.p = nb::BounceParams(); bd.p.panRandom = 0.8f; p->projectChanged(); ctx.commit();
-        ctx.openWindow (false, 0); ctx.refreshNow(); pump (900);       // (a new NeoBeat empties its history half a second in)
+        ctx.openWindow (false, 0); ctx.refreshNow(); pump (900); settled (*p);
         auto* room = find (ed.get(), "BouncePicture"); CHECK (room != nullptr && room->isShowing() == ed->isShowing(), "the Bounce window shows its room");
         if (room != nullptr)
         {   // a bounce is where the pointer turns into a hand
@@ -2077,6 +2081,7 @@ int main (int argc, char** argv)
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor()); ed->setSize (1440, 900); calmX(); ed->addToDesktop (0); ed->setVisible (true);
         auto* shell = dynamic_cast<ui::Shell*> (ed->getChildComponent (0)); auto& ctx = shell->ctx; auto loop = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
         auto show = [&] (int room, int layer) { ctx.home = false; ctx.overlay = 0; ctx.room = room; ctx.layer = layer; ctx.refreshNow(); loop (40); };
+        settled (*p);
         // every part of the window on view that takes files, the window itself last
         auto targets = [&] { std::vector<juce::Component*> v; std::function<void (juce::Component*)> look = [&] (juce::Component* c) { if (! c->isShowing()) return; for (auto* ch : c->getChildren()) look (ch); if (dynamic_cast<juce::FileDragAndDropTarget*> (c) != nullptr) v.push_back (c); }; look (ed.get()); return v; };
         auto dropOn = [&] (juce::Component* c, juce::Point<int> at, const juce::Array<juce::File>& files)

@@ -21,14 +21,31 @@ jobs:
           sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu; xcodebuild -version; cmake --version | head -1
           grep '^project' CMakeLists.txt
 
-      # what was built before and hasn't changed is not built again (for two kinds of processor it all takes most of an hour)
+      # What was built from the very same source is taken as it is, so a change to a test, to the manual or to these steps doesn't cost
+      # the better part of an hour again (all of it is made for two kinds of processor, and put together as one piece at the end).
+      - id: plugin
+        uses: actions/cache/restore@v4
+        with:
+          path: build/NeoBeat_artefacts
+          key: plugin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', 'Source/**') }}
+      - id: tests
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/NeoBeatHostTest_artefacts
+            build_tests/test_*
+            build_tests/neobeat_cli
+          key: tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', 'Source/**', 'tools/*.cpp', 'tools/*.h') }}
+      # and of what did change, only the files that did
       - uses: actions/cache/restore@v4
+        if: steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true'
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Configure
+        if: steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true'
         run: |
           # ccache comes from its own makers: Homebrew has nothing ready-made for Intel Macs since September 2026 and would build it, and
           # all it needs, from source. Without it everything still builds, only slower.
@@ -38,23 +55,66 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEOBEAT_TESTER=ON -DNEOBEAT_SNAPSHOT=ON $L | tail -5
           cmake -B build_tests -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" $L | tail -3
 
-      - name: Build the plug-in, the program and the test that runs the whole of it
-        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest && { [ -z "${CCACHE:-}" ] || "$CCACHE" -s | head -12; }
-
-      - name: Build the tests of the sound engine, with every sound NeoBeat has
-        run: cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
-
-      # kept here, before the tests: a test that fails must not cost the next build this hour again
+      - name: Build the plug-in and the program
+        if: steps.plugin.outputs.cache-hit != 'true'
+        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone && { [ -z "${CCACHE:-}" ] || "$CCACHE" -s | head -12; }
       - uses: actions/cache/save@v4
-        if: always()
+        if: steps.plugin.outputs.cache-hit != 'true'
+        with:
+          path: build/NeoBeat_artefacts
+          key: ${{ steps.plugin.outputs.cache-primary-key }}
+
+      - name: Pack it into one installer
+        run: |
+          tools/mac/make_installer.sh build dist "$(sed -n 's/^project (NeoBeat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          cp "docs/manual/NeoBeat manual.pdf" "dist/1 Read this first.pdf"
+
+      # From here every step is done even when one before it failed (what is wrong is found in one go), and the build still counts as failed
+      - name: Install it here, as the tester will, and let Apple's own checker and pluginval go over it
+        if: ${{ !cancelled() }}
+        run: tools/mac/check_installed.sh "dist/2 Install NeoBeat.pkg" 2
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: NeoBeat-3.1-Mac-tester
+          path: dist
+
+      - name: Build the tests, the sound engine's with every sound NeoBeat has
+        if: ${{ !cancelled() && steps.tests.outputs.cache-hit != 'true' }}
+        run: |
+          cmake --build build --parallel 4 --target NeoBeatHostTest
+          cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.tests.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            build/NeoBeatHostTest_artefacts
+            build_tests/test_*
+            build_tests/neobeat_cli
+          key: ${{ steps.tests.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && (steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true') }}
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
-      # From here every step is done even when one before it failed (what is wrong is found in one go), and the build still counts as failed
-      - name: The sound engine, tested
+      - name: What the other Macs need for their tests
         if: ${{ !cancelled() }}
-        run: tools/mac/engine_tests.sh build_tests
+        run: |
+          mkdir -p tests && cp build_tests/test_* build_tests/neobeat_cli tests/ && cp build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest tests/ && cp -R tools/mac tests/mac
+          tar czf tests.tgz tests
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: tests
+          path: tests.tgz
+          retention-days: 2
+
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: tools/mac/pictures.sh
 
       - name: Sounds as an iPhone, Voice Memos and this Mac record them, opened as the tester's own
         if: ${{ !cancelled() }}
@@ -68,39 +128,12 @@ jobs:
           mkdir -p out && cd out
           for seed in 11 2026; do r=0; ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || r=$?; grep -B6 "FAIL:" host_$seed.txt || true; grep -E "libc\+\+abi|terminating" host_$seed.txt || true; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL:' host_$seed.txt) failed; it ended with $r" | tee -a ends.txt; done
           tail -3 host_11.txt
+          echo "What the window costs on this Mac:"; perl -e 'alarm 240; exec @ARGV' ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest --window || true
           ! grep -v "ended with 0" ends.txt
 
-      - name: Pack it into one installer
+      - name: The sound engine, tested
         if: ${{ !cancelled() }}
-        run: |
-          tools/mac/make_installer.sh build dist "$(sed -n 's/^project (NeoBeat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
-          cp "docs/manual/NeoBeat manual.pdf" "dist/1 Read this first.pdf" || echo "(no manual yet)"
-
-      - name: Install it here, as the tester will, and let Apple's own checker and pluginval go over it
-        if: ${{ !cancelled() }}
-        run: tools/mac/check_installed.sh "dist/2 Install NeoBeat.pkg" 2
-
-      - name: Pictures
-        if: ${{ !cancelled() }}
-        run: tools/mac/pictures.sh
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: NeoBeat-3.1-Mac-tester
-          path: dist
-
-      - name: What the other Macs need for their tests
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p tests && cp build_tests/test_* build_tests/neobeat_cli tests/ && cp build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest tests/ && cp -R tools/mac tests/mac
-          tar czf tests.tgz tests
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: tests
-          path: tests.tgz
-          retention-days: 2
+        run: tools/mac/engine_tests.sh build_tests
 
   # The same installer on other Macs: Apple's own processor, on this macOS, the one before it, and the newest
   others:
@@ -127,7 +160,9 @@ jobs:
       - name: The sound engine and the whole plug-in, tested
         run: |
           tests/mac/engine_tests.sh tests
-          cd tests; r=0; ./NeoBeatHostTest 20 7 > host.txt 2>&1 || r=$?; grep -B6 "FAIL:" host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL: host.txt) failed; it ended with $r"; tail -2 host.txt; [ $r = 0 ]
+          cd tests; r=0; ./NeoBeatHostTest 20 7 > host.txt 2>&1 || r=$?; grep -B6 "FAIL:" host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL: host.txt) failed; it ended with $r"; tail -2 host.txt
+          echo "What the window costs on this Mac:"; perl -e 'alarm 240; exec @ARGV' ./NeoBeatHostTest --window || true; [ $r = 0 ]
       - name: Pictures
-        if: always()
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
         run: tests/mac/pictures.sh

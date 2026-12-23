@@ -21,7 +21,10 @@ else echo "No crash report of NeoBeat, auval or pluginval"; fi
 PKG="dist/2 Install NeoBeat.pkg"
 if [ -f "$PKG" ]; then
     echo "Gatekeeper: $(spctl --status 2>&1)"; cp "$PKG" "$HOME/Downloads/Install NeoBeat.pkg"; xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$HOME/Downloads/Install NeoBeat.pkg"
-    open "$HOME/Downloads/Install NeoBeat.pkg" 2>&1 | head -3; sleep 8; screen installer_opened
-    perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application "System Events" to key code 53' > /dev/null 2>&1; sleep 2; open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security" 2>&1 | head -3; sleep 8; screen privacy_and_security
+    # (open comes back only when the question it leads to has been answered)
+    open "$HOME/Downloads/Install NeoBeat.pkg" > /dev/null 2>&1 & sleep 10; screen installer_opened
+    perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application "System Events" to key code 53' > /dev/null 2>&1; sleep 3; screen after_escape
+    pkill -x open; pkill -x Installer; open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security" > /dev/null 2>&1 & sleep 10; screen privacy_and_security
+    perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application "System Events" to key code 119' > /dev/null 2>&1; sleep 3; screen privacy_and_security_end
 fi
 exit $bad
