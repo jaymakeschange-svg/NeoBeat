@@ -648,6 +648,7 @@ while it does them: a step that doesn't work stops the manual.
 | Call | Why |
 |---|---|
 | The installer isn't signed with an Apple account | There is none (99 dollars a year). The tester allows it once, by hand; the manual's first page shows how |
+| In the tester's edition the lines that name Ableton say "your music program" | He may work in Logic or GarageBand. NeoBeat itself still says Ableton |
 | Presets and exports go to Music, not Documents | macOS asks for permission before a program may open Documents, and a "no" makes saving fail without a word. Ableton's library is in Music too |
 | Esc closes the window on top, one window is open at a time, and the name boxes after Save go when you are done with them | Found while writing the manual: a window opened under another, and the name boxes lay over Home, Undo and Save for eight seconds |
 | A preset neither starts nor stops the playing | A beat that was saved while it played started by itself when it was opened, also in a set with Ableton stopped; and one saved while it stood stopped the beat that was playing |
@@ -667,6 +668,11 @@ Walking through every page as a tester would found faults that no test had looke
   didn't open.
 - **Recent forgot a preset** that was renamed after saving, and a start-up sequence was lost the same way.
 - **A trackpad's many small messages** each counted as a whole notch of a wheel: knobs and hits flew to their ends.
+- **FFT on Matrixxxer's Draw page was some 25 dB louder than ADD and FM**, on the limiter all the time (since NeoBeat 2.0). Its bands of
+  noise come out of their filters the louder, the sharper they are, and that had never been taken out again. Now the same mark in ADD, FM
+  and FFT is equally loud, drawn thirty ways, to 1.6 dB. *A set with FFT drawings sounds different now: they are quieter in it.* Found because
+  a test of these drawings failed on the Mac; the test itself was wrong (it listened to three seconds with the drums taken out, and what
+  passed was the tail of the drawing before).
 - The search box on the start screen showed no word of what it is for; an empty project was called "Swingbeat Classic"; the kit's name stayed
   when all sixteen sounds were your own; a file without a sound in it was refused without a word (now it says so, and what can be read).
 
@@ -1319,3 +1325,5 @@ keyboard strip, the FX, Mod and Mix rooms), the top bar and layout in `Source/ui
 | Save over the preset that is loaded: one-click SAVE always makes a new numbered file; is a "Save over <name>" item in SAVE's right-click menu wanted? | 19 Dec (steps 7 and 8) | **Closed 22 Dec:** *"Always save as a numbered file"*; no such item |
 | Latch: any key press stops a latched sequence. Should a different key instead move it to that key's pitch and keep playing, with only the same key stopping it? | 19 Dec | **Closed 22 Dec:** yes, a different key moves the pitch; built |
 | Layermax pattern zones in the key map: give them HELD/LATCH, the start and groups too (they play while held now)? | 19 Dec | **Closed 22 Dec:** yes; built |
+| SMP on Matrixxxer's Draw page (grains of a lane's own sound) is 8 to 24 dB quieter than ADD, FM and FFT, depending on the sound. Bring it up to them? | 23 Dec, not asked yet | Left as it is: the Warble drawings that Preset Design makes are balanced with it, and he approved those. New drawings only would be possible |
+| The 31 Draw presets put their marks in other places on a Mac than on Windows (the compilers' own random numbers) | 23 Dec, a note | Nothing now: the tester's edition has none of them. Before the full NeoBeat goes to a Mac, the Windows places have to be written down as they are, so a preset is the same drawing everywhere |

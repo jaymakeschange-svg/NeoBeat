@@ -575,6 +575,30 @@ int main (int argc, char** argv)
         }
         std::printf ("     %d / 31\n", ok);
         CHECK (ok == 31, "31 / 31 Draw presets play");
+
+        // The same mark in each sound: ADD, FM and FFT are as loud as one another, whatever kind of mark it is and wherever it is drawn
+        // (FFT was 25 dB above the others, on the limiter, until 23 Dec 2026).
+        const MarkType kinds[5] = { MarkType::Dot, MarkType::Dash, MarkType::Warble, MarkType::Tick, MarkType::Spray };
+        const MarkEngine sounds[3] = { MarkEngine::Add, MarkEngine::FM, MarkEngine::FFT };
+        double worst = 0.0, most[3] = {};
+        for (int k = 0; k < 5; ++k)
+            for (int row : { 4, 14, 28 })
+                for (float hard : { 0.3f, 0.9f })
+                {
+                    double db[3];
+                    for (int e = 0; e < 3; ++e)
+                    {
+                        load (*w, rest); play (*w, rest, 1.5);
+                        RenderInputs c = rest; auto& p = c.project.matrix.seq; p.engine = sounds[e]; p.bars = 1; p.level = 0.55f;
+                        Mark m; m.type = kinds[k]; m.start = 1.0f; m.length = kinds[k] == MarkType::Dot || kinds[k] == MarkType::Tick ? 1.0f : 8.0f; m.row = row; m.intensity = hard; m.inertia = 0.1f; m.level = 0.6f; p.marks = { m };
+                        load (*w, c);
+                        const Out o = play (*w, c, 1.5);
+                        db[e] = 20.0 * std::log10 (std::max (1.0e-7, rms (o, 0, (int) o.l.size()))); most[e] = std::max (most[e], (double) peak (o));
+                    }
+                    worst = std::max ({ worst, std::fabs (db[0] - db[1]), std::fabs (db[0] - db[2]) });
+                }
+        std::printf ("     one mark in ADD, FM and FFT, thirty ways: never more than %.1f dB apart; the loudest peaks %.2f, %.2f and %.2f\n", worst, most[0], most[1], most[2]);
+        CHECK (worst < 6.0, "ADD, FM and FFT draw equally loud");
         load (*w, in);
     }
 

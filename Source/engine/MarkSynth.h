@@ -62,7 +62,12 @@ public:
                 if (! bands[(size_t) k].on) continue;
                 bands[(size_t) k].g = (float) std::tan (3.14159265358979 * f / sr);
                 bands[(size_t) k].k = 1.0f / q;
-                bands[(size_t) k].gain = 0.35f * std::sqrt ((float) (sr * q / (2.0 * f))) / (float) (k + 1) * 0.35f;
+                // Noise comes out of such a band the louder, the higher and the sharper it is. This brings every one to the loudness it
+                // is meant to have, and the engine to that of ADD and FM (until 23 Dec 2026 it was some 25 dB above them, on the limiter).
+                const float ring = std::sqrt ((float) (3.14159265358979 * f * q / (3.0 * sr)));      // how high the ringing goes, by itself
+                bands[(size_t) k].gain = 0.68f / (ring * (float) (k + 1));
+                // and it rings already when the mark begins: a band this sharp takes longer to wake up than a dot lasts
+                const float at = 6.2831853f * rand01(); bands[(size_t) k].s1 = ring * std::cos (at); bands[(size_t) k].s2 = ring * std::sin (at);
             }
         }
         active = true;
