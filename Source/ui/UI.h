@@ -441,6 +441,8 @@ void askName (juce::Component& asker, const juce::String& title, const juce::Str
 void openLayer (Ctx&, int layer);
 void loadSampleOnto (Ctx&, int lane);
 void laneMenu (Ctx&, int lane);                          // a lane's right-click: load a sample, mute, send it to a window
+juce::PopupMenu soundList (Ctx&, int lane);             // the library's sounds, by group: the newer ones first, the older in a menu of their own (item: the sound's number, from 1)
+juce::PopupMenu kitList (int now);                      // the stock kits the same way (now: the one that is on, or -1)
 void soundMenu (Ctx&, int lane, juce::Component* from);  // the library's sounds, by group
 std::unique_ptr<juce::Component> makeRouteList (Ctx&);
 std::unique_ptr<juce::Component> makeExportPanel (Ctx&);

@@ -6,7 +6,8 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 23 December 2026, morning (Bounce Delay and Friction Stretch made again, the audit of the whole code, the glass look in
+Last updated 23 December 2026, noon (the stock sounds made again: 83 new ones and twelve kits; the first kit's lanes, which played the
+wrong sounds, put right). That morning: (Bounce Delay and Friction Stretch made again, the audit of the whole code, the glass look in
 every room, and the one Windows build that carries all of it; `CARRY-OVER.md` lists what the other plug-ins need from it). 22 December,
 evening (a checklist of what is finished at the top of the handoff, at the user's request; the
 effect chains and Preset Design built and heard; the glass look approved and being built). Earlier that day: (NeoBeat 3.1 after
@@ -47,13 +48,15 @@ building anything; keep it up to date with every part that is finished.
 | Bounce Delay and Friction Stretch, made again (asked 22 Dec, 20:19 to 20:24), with seven additions (21:36) | Done 23 Dec, clips sent 01:13, no word on them yet. In the download of 23 Dec. `DECISIONS.md`, 23 December | The models, the surfaces, the windows |
 | The audit (asked 22 Dec, 20:24): every fault found and fixed, less work for the computer, less memory | Done 23 Dec. `DECISIONS.md`, 23 December, "the audit" | What is listed there |
 | What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
+| The stock sounds, made again (asked 23 Dec, 07:33 to 08:23): 83 new sounds, twelve kits | Done 23 Dec, clips heard: *"These sounds are great, keep all of them as factory sounds"* (the three rounds); the kits' loops sent 09:05, no word on them yet. `STOCK-SOUNDS.md`; `DECISIONS.md`, 23 December | The sounds, the kits and their balance; the measurements of his three records |
+| Four faults found on the way: the first kit's lanes played the wrong sounds, steps struck twice by NeoBeat's own clock, sounds that begin before their hit came late, Stretch & Snap nearly silent at 96 kHz | Done 23 Dec, each with a test | |
 | The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
 
-**Next, asked 23 Dec, 07:33 to 07:58** (nothing in the plug-in yet):
+**Next, asked 23 Dec, 07:33 to 07:58** (1 is done; 2 to 5 are not begun):
 
 | | Asked (the user) | Settled so far |
 |---|---|---|
-| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | 07:57: *"These are my personal records. Tune the percussion sounds against the ones here"* (Karatejaq, AEON_BEAT, PVCBlock); 07:58: *"Send the first versions and seconds versions when so i can hear the difference"*. Seven sounds made twice, the second time against those records; both sets of clips sent. All of it, with the measurements and the open questions: docs/STOCK-SOUNDS.md. Nothing in the plug-in yet |
+| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | **Done 23 Dec** (the checklist above). His word on the versions: *"keep all of them as factory sounds, all the kicks, snares, the brighter clank and make 10 to 15 variations for the new stock kits"* (08:23) |
 | 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A") |
 | 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
 | 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |

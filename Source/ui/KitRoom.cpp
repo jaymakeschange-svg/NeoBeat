@@ -10,8 +10,17 @@
 
 namespace ui
 {
+// the stock kits, the newer ones first (an item's number is its kit's, counted from 1)
+juce::PopupMenu kitList (int now)
+{
+    juce::PopupMenu m, older; const auto& ks = nb::kits();
+    for (int i = nb::kFirstKit; i < (int) ks.size(); ++i) m.addItem (i + 1, ks[(size_t) i].name, true, i == now);
+    for (int i = 0; i < nb::kFirstKit; ++i) older.addItem (i + 1, ks[(size_t) i].name, true, i == now);
+    m.addSeparator(); m.addSubMenu ("Older kits", older, true, nullptr, now >= 0 && now < nb::kFirstKit); return m;
+}
+
 // ------------------------------------------------------------------ a lane's menus, for its name here and in the inspector
-void soundMenu (Ctx& ctx, int p, juce::Component* from)
+juce::PopupMenu soundList (Ctx& ctx, int p)
 {
     juce::PopupMenu m, older; juce::String group; juce::PopupMenu sub; bool inIt = false, inOlder = false;
     const auto& sounds = ctx.proc.library().sounds; const int now = ctx.laneUsesSample (p) ? -1 : NeoBeatProcessor::whole (ctx.lane (p, "sound")), first = ctx.proc.library().firstForge;
@@ -28,9 +37,12 @@ void soundMenu (Ctx& ctx, int p, juce::Component* from)
         close();
     };
     list (first, (int) sounds.size(), m); list (0, first, older);
-    m.addSeparator(); m.addSubMenu ("Older sounds", older, true, nullptr, inOlder);
+    m.addSeparator(); m.addSubMenu ("Older sounds", older, true, nullptr, inOlder); return m;
+}
+void soundMenu (Ctx& ctx, int p, juce::Component* from)
+{
     juce::PopupMenu::Options o; if (from != nullptr) o = o.withTargetComponent (from);
-    m.showMenuAsync (o, [&c = ctx, p] (int r)
+    soundList (ctx, p).showMenuAsync (o, [&c = ctx, p] (int r)
     {
         if (r <= 0) return;
         c.setLane (p, "sound", (float) (r - 1)); if (c.firstDrums()) c.proc.clearSample (p);
@@ -603,12 +615,8 @@ private:
     }
     void kitMenu()
     {
-        juce::PopupMenu m; const auto& ks = nb::kits(); const int now = ctx.kitShown();
-        for (int i = nb::kFirstKit; i < (int) ks.size(); ++i) m.addItem (i + 1, ks[(size_t) i].name, true, i == now);
-        juce::PopupMenu older; for (int i = 0; i < nb::kFirstKit; ++i) older.addItem (i + 1, ks[(size_t) i].name, true, i == now);
-        m.addSeparator(); m.addSubMenu ("Older kits", older, true, nullptr, now < nb::kFirstKit);
         juce::Component::SafePointer<DrumsDisplay> safe (this);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&kit), [safe] (int r) { if (safe == nullptr || r <= 0) return; safe->ctx.loadKit (r - 1); safe->ctx.changed(); safe->ctx.commit(); });
+        kitList (ctx.kitShown()).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&kit), [safe] (int r) { if (safe == nullptr || r <= 0) return; safe->ctx.loadKit (r - 1); safe->ctx.changed(); safe->ctx.commit(); });
     }
     juce::Image pic, hot;
     float made = 0.0f, headShown = -1.0f;

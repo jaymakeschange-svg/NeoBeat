@@ -937,6 +937,18 @@ int main (int argc, char** argv)
             CHECK (good, "every stock kit switches Space on for the sounds that have a room, and the four older kits have none");
             CHECK (quiet.isEmpty(), ("all " + std::to_string (nb::kits().size()) + " stock kits are heard, whole and under full scale on the first pattern: the loudest sample is " + std::to_string (loudest) + (quiet.isEmpty() ? std::string() : " - not " + quiet.toStdString())).c_str());
             h3.playing = false; p3->loadKit (nb::kFirstKit);
+            {   // the menus: every sound and every kit once, under its own number, the older ones in a menu of their own
+                ui::Ctx cx (*p3); const auto& snd = p3->library().sounds; std::vector<int> times (snd.size(), 0), kitTimes (nb::kits().size(), 0); juce::StringArray wrong; int ticked = 0;
+                const auto sounds = ui::soundList (cx, 0), kits = ui::kitList (cx.kitShown());
+                for (juce::PopupMenu::MenuItemIterator it (sounds, true); it.next();)
+                    if (const auto& m = it.getItem(); m.itemID > 0) { if (m.itemID > (int) snd.size() || m.text != juce::String (snd[(size_t) m.itemID - 1].name)) wrong.add (m.text); else ++times[(size_t) m.itemID - 1]; if (m.isTicked) ticked = m.itemID; }
+                for (juce::PopupMenu::MenuItemIterator it (kits, true); it.next();)
+                    if (const auto& m = it.getItem(); m.itemID > 0) { if (m.itemID > (int) nb::kits().size() || m.text != juce::String (nb::kits()[(size_t) m.itemID - 1].name)) wrong.add (m.text); else ++kitTimes[(size_t) m.itemID - 1]; }
+                int top = 0, under = 0; for (juce::PopupMenu::MenuItemIterator it (sounds, false); it.next();) { const auto& m = it.getItem(); if (m.subMenu == nullptr) continue; int n = 0; for (juce::PopupMenu::MenuItemIterator in (*m.subMenu, true); in.next();) n += in.getItem().itemID > 0 ? 1 : 0; (m.text == "Older sounds" ? under : top) += n; }
+                const bool once = std::all_of (times.begin(), times.end(), [] (int n) { return n == 1; }) && std::all_of (kitTimes.begin(), kitTimes.end(), [] (int n) { return n == 1; });
+                CHECK (once && wrong.isEmpty() && ticked == NeoBeatProcessor::whole (p3->getParam (p3->paramId (0, "sound"))) + 1, ("the menus hold every sound and kit once, under its own name, with the lane's ticked" + (wrong.isEmpty() ? juce::String() : ": not " + wrong.joinIntoString (", "))).toRawUTF8());
+                CHECK (under == p3->library().firstForge && top == (int) snd.size() - under, ("the " + std::to_string (top) + " newer sounds first, the " + std::to_string (under) + " older ones under Older sounds").c_str());
+            }
             const int older = p3->library().find ("round5/R5_08_rubber_snare"), roomy = (int) p3->getParam (p3->paramId (2, "sound"));
             p3->setLaneValue (0, 2, "sound", (float) older); const bool off = ! p3->project.lanes[2].spaceOn;
             p3->setLaneValue (0, 2, "sound", (float) roomy); const bool on = p3->project.lanes[2].spaceOn && p3->project.lanes[2].space < 0.0f;
