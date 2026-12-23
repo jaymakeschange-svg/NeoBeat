@@ -213,6 +213,19 @@ int main (int argc, char** argv)
    #endif
 
     juce::ScopedJuceInitialiser_GUI init;
+    // NeoBeatHostTest --sounds <folder>: every sound in it, found as a dropped folder's are and opened onto a lane. For the Mac, where
+    // the system reads what an iPhone or Voice Memos records (.m4a).
+    if (argc > 2 && juce::String (argv[1]) == "--sounds")
+    {
+        auto pr = std::make_unique<NeoBeatProcessor>(); pr->prepareToPlay (48000.0, 512); int bad = 0;
+        const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[2])); const auto found = NeoBeatProcessor::soundsIn ({ dir.getFullPathName() });
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
+        {
+            const bool in = found.contains (f), opens = pr->loadSample (0, f); const auto s = opens ? pr->loadFile (f) : nullptr; double peak = 0.0; if (s != nullptr) for (float v : s->left) peak = std::max (peak, (double) std::abs (v));
+            std::printf ("%s: %s, %s, %d samples, peak %.3f\n", f.getFileName().toRawUTF8(), in ? "found in its folder" : "NOT FOUND in its folder", opens ? "opens" : "DOES NOT OPEN", s != nullptr ? (int) s->left.size() : 0, peak); if (! in || ! opens || peak < 0.01) ++bad;
+        }
+        return bad;
+    }
    #if JUCE_LINUX
     // NeoBeatHostTest --memory: how much one NeoBeat takes, step by step
     if (argc > 1 && juce::String (argv[1]) == "--memory")
@@ -254,19 +267,6 @@ int main (int argc, char** argv)
             std::printf ("%s %s\n", tag.toRawUTF8(), file.getFileName().toRawUTF8()); std::fflush (stdout);
         }
         return 0;
-    }
-    // NeoBeatHostTest --sounds <folder>: every sound in it, found as a dropped folder's are and opened onto a lane. For the Mac, where
-    // the system reads what an iPhone or Voice Memos records (.m4a).
-    if (argc > 2 && juce::String (argv[1]) == "--sounds")
-    {
-        auto pr = std::make_unique<NeoBeatProcessor>(); pr->prepareToPlay (48000.0, 512); int bad = 0;
-        const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[2])); const auto found = NeoBeatProcessor::soundsIn ({ dir.getFullPathName() });
-        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
-        {
-            const bool in = found.contains (f), opens = pr->loadSample (0, f); const auto s = opens ? pr->loadFile (f) : nullptr; double peak = 0.0; if (s != nullptr) for (float v : s->left) peak = std::max (peak, (double) std::abs (v));
-            std::printf ("%s: %s, %s, %d samples, peak %.3f\n", f.getFileName().toRawUTF8(), in ? "found in its folder" : "NOT FOUND in its folder", opens ? "opens" : "DOES NOT OPEN", s != nullptr ? (int) s->left.size() : 0, peak); if (! in || ! opens || peak < 0.01) ++bad;
-        }
-        return bad;
     }
     // NeoBeatHostTest --state <files>: opens each state (as a host keeps it, or as XML), plays three seconds and says whether
     // the sound stays a number
@@ -747,7 +747,8 @@ int main (int argc, char** argv)
         CHECK (! p3->padUsesSample (0) && ! p3->padUsesSample (4), "one undo takes the whole import back");
         {   // sounds that nothing names any more are let go, and read again when an undo or a redo brings them back
             Host h4 (*p3); h4.prepare (48000.0, 512); h4.run (0.2, false);
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (600); p3->importFolder (folder, true); p3->undoCommit (0); p3->undo (0);       // (a new NeoBeat's history begins half a second in)
+            for (int k = 0; k < 100 && ! p3->historyBegun(); ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);       // (half a second, or a few on a slow Mac)
+            p3->importFolder (folder, true); p3->undoCommit (0); p3->undo (0);
             auto settle = [&] { for (int k = 0; k < 4; ++k) { h4.run (0.1, false); juce::MessageManager::getInstance()->runDispatchLoopUntil (150); p3->dropUnusedSounds(); } return p3->files.size(); };
             const size_t none = settle(); p3->redo (0); const bool again = p3->padUsesSample (0) && p3->padUsesSample (4);
             const auto other = tmp.getChildFile ("other.wav"); writeWav (other, 1, 0.5f);
@@ -2082,7 +2083,10 @@ int main (int argc, char** argv)
         {
             auto* peer = ed->getPeer(); if (peer == nullptr) return false;
             juce::ComponentPeer::DragInfo i; for (const auto& f : files) i.files.add (f.getFullPathName()); i.position = peer->getComponent().getLocalPoint (c, at);
-            peer->handleDragMove (i); const bool taken = peer->handleDragDrop (i); loop (80); return taken;
+            peer->handleDragMove (i); const bool taken = peer->handleDragDrop (i); loop (80);
+            // (what was dropped is handed over by a message; on a slow Mac 80 ms go by with drawing. Ours is behind it in the row)
+            auto through = std::make_shared<bool> (false); juce::MessageManager::callAsync ([through] { *through = true; }); for (int k = 0; k < 200 && ! *through; ++k) loop (20);
+            return taken;
         };
         show (0, 0); auto t0 = targets();
         CHECK (saved && t0.size() == 3 && t0.back() == shell, "in the Drums room the names, the steps and the window take files");

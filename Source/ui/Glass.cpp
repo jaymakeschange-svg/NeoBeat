@@ -197,11 +197,22 @@ struct BoxCache
 bool drawAgain = false;
 constexpr int kSoftX = 40, kSoftY = 60, kSoftW = 240, kSoftH = 700;        // that part of the window
 Box lastBox = Box::Drums;
-BoxCache& cacheOf (Box b) { static BoxCache c[2]; return c[b == Box::Drums ? 0 : 1]; }
+struct Small { juce::Image pic; int seen = 0; };
+// Everything that is kept between two drawings: the pictures and the fonts. It goes when JUCE does, with the last NeoBeat that is open,
+// and is made again for the next one. It must not wait for the program itself to end. On a Mac a font that goes asks JUCE's list of fonts
+// to forget it; by then that list is gone, and the music program would close with "quit unexpectedly".
+struct Kept final : private juce::DeletedAtShutdown
+{
+    BoxCache boxes[2]; Small small[3]; std::map<int, juce::Image> lamps; juce::Typeface::Ptr faces[4];
+    static Kept& here() { if (one == nullptr) one = new Kept(); return *one; }
+    ~Kept() override { one = nullptr; }
+private:
+    static inline Kept* one = nullptr;
+};
+BoxCache& cacheOf (Box b) { return Kept::here().boxes[b == Box::Drums ? 0 : 1]; }
 
 // the small things: what each adds, and how much of what is behind it is left. Cut from the renders by tools/glass/develop.py
 // as two pictures side by side - added on the left, let through on the right - with the panes in a third.
-struct Small { juce::Image pic; int seen = 0; };
 juce::Image smallPicture (const char* clearData, int clearSize, const char* milkyData, int milkySize)
 {
     const auto a = decode (clearData, clearSize), b = decode (milkyData, milkySize);
@@ -222,7 +233,7 @@ juce::Image smallPicture (const char* clearData, int clearSize, const char* milk
 }
 const juce::Image& small (int which)       // 0 a knob's cap, 1 a plate, 2 the levers' eight beads
 {
-    static Small s[3]; auto& m = s[which];
+    auto& m = Kept::here().small[which];
     if (m.seen == changes) return m.pic;
     m.seen = changes; const bool day = chosen().day;
     using namespace glassdata;
@@ -234,8 +245,7 @@ const juce::Image& small (int which)       // 0 a knob's cap, 1 a plate, 2 the l
 // a light alone, in a layer's colour: only added to what is behind it (its pixels carry colour and no cover)
 const juce::Image& lampPicture (Light l, int layer)
 {
-    static std::map<int, juce::Image> made;
-    auto& im = made[(int) l * 16 + juce::jlimit (0, 9, layer)];
+    auto& im = Kept::here().lamps[(int) l * 16 + juce::jlimit (0, 9, layer)];
     if (im.isValid()) return im;
     using namespace glassdata;
     const char* d[] = { lit_lanes_jpg, lit_rim_jpg, lit_play_jpg, lit_slab_jpg, lit_keys_jpg }; const int n[] = { lit_lanes_jpgSize, lit_rim_jpgSize, lit_play_jpgSize, lit_slab_jpgSize, lit_keys_jpgSize };
@@ -428,7 +438,7 @@ namespace
 {
 juce::Typeface::Ptr face (int which)
 {
-    static juce::Typeface::Ptr f[4];
+    auto& f = Kept::here().faces;
     if (f[which] == nullptr)
     {
         using namespace glassdata;

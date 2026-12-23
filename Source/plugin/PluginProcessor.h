@@ -159,6 +159,7 @@ public:
     // ---- undo: one history per room. Call undoCommit after every gesture; what changed since the last
     // call becomes one step in that room's history.
     void undoCommit (int room);
+    bool historyBegun() const noexcept { return startupDone; }      // it begins once a new NeoBeat has settled, about half a second in
     uint64_t editStamp() const;                 // the same for as long as nothing an edit can change has changed
     bool browsing = false;          // the browser is trying presets (message thread): no undo steps meanwhile
     // What Ableton saves while a preset is only being tried: what was there before, not the one being tried. Whoever

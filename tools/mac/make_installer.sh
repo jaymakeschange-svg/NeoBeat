@@ -20,7 +20,9 @@ done
 # every part goes where it says here, also when an older copy lies somewhere else
 pkgbuild --analyze --root "$ROOT" "$WORK/parts.plist" > /dev/null
 i=0; while /usr/libexec/PlistBuddy -c "Print :$i" "$WORK/parts.plist" > /dev/null 2>&1; do
-    /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$WORK/parts.plist"; /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" "$WORK/parts.plist"; i=$((i + 1)); done
+    for k in BundleIsRelocatable BundleIsVersionChecked; do        # (macOS 26 leaves out what it would say "no" to anyway)
+        /usr/libexec/PlistBuddy -c "Set :$i:$k false" "$WORK/parts.plist" 2> /dev/null || /usr/libexec/PlistBuddy -c "Add :$i:$k bool false" "$WORK/parts.plist"; done
+    i=$((i + 1)); done
 pkgbuild --root "$ROOT" --component-plist "$WORK/parts.plist" --scripts "$HERE/scripts" --identifier com.marbelite.neobeat31.installer --version "$VERSION" --install-location / "$WORK/NeoBeat.pkg" > /dev/null
 sed "s/@VERSION@/$VERSION/g" "$HERE/distribution.xml" > "$WORK/distribution.xml"
 productbuild --distribution "$WORK/distribution.xml" --package-path "$WORK" --resources "$HERE/pages" "$OUT/2 Install NeoBeat.pkg" > /dev/null

@@ -668,6 +668,10 @@ Walking through every page as a tester would found faults that no test had looke
   didn't open.
 - **Recent forgot a preset** that was renamed after saving, and a start-up sequence was lost the same way.
 - **A trackpad's many small messages** each counted as a whole notch of a wheel: knobs and hits flew to their ends.
+- **On a Mac every program with a NeoBeat in it would have ended with "quit unexpectedly".** The fonts were kept until the very end of the
+  program, and there a Mac's font asks for something that has already gone. Found by the first run of the whole plug-in's test on a Mac:
+  217 of its 218 checks passed, and then it stopped as it closed. (On Windows nothing of the kind happens.) The one check that failed was the
+  test's own: it gave a new NeoBeat 0.6 s to settle, and that Mac needs longer.
 - **FFT on Matrixxxer's Draw page was some 25 dB louder than ADD and FM**, on the limiter all the time (since NeoBeat 2.0). Its bands of
   noise come out of their filters the louder, the sharper they are, and that had never been taken out again. Now the same mark in ADD, FM
   and FFT is equally loud, drawn thirty ways, to 1.6 dB. *A set with FFT drawings sounds different now: they are quieter in it.* Found because

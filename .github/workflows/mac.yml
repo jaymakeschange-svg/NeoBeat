@@ -66,9 +66,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p out && cd out
-          for seed in 11 2026; do ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || true; grep -E "FAIL|^All|failures|^[0-9]+ " host_$seed.txt | tail -12; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL' host_$seed.txt) failed"; done
+          for seed in 11 2026; do r=0; ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || r=$?; grep -B6 "FAIL:" host_$seed.txt || true; grep -E "libc\+\+abi|terminating" host_$seed.txt || true; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL:' host_$seed.txt) failed; it ended with $r" | tee -a ends.txt; done
           tail -3 host_11.txt
-          ! grep -q FAIL host_*.txt
+          ! grep -v "ended with 0" ends.txt
 
       - name: Pack it into one installer
         if: ${{ !cancelled() }}
@@ -127,7 +127,7 @@ jobs:
       - name: The sound engine and the whole plug-in, tested
         run: |
           tests/mac/engine_tests.sh tests
-          cd tests && ./NeoBeatHostTest 20 7 > host.txt 2>&1 || true; grep FAIL host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL host.txt) failed"; tail -2 host.txt; ! grep -q FAIL host.txt
+          cd tests; r=0; ./NeoBeatHostTest 20 7 > host.txt 2>&1 || r=$?; grep -B6 "FAIL:" host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL: host.txt) failed; it ended with $r"; tail -2 host.txt; [ $r = 0 ]
       - name: Pictures
         if: always()
         run: tests/mac/pictures.sh
