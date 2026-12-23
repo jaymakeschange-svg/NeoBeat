@@ -52,12 +52,12 @@ building anything; keep it up to date with every part that is finished.
 | Four faults found on the way: the first kit's lanes played the wrong sounds, steps struck twice by NeoBeat's own clock, sounds that begin before their hit came late, Stretch & Snap nearly silent at 96 kHz | Done 23 Dec, each with a test | |
 | The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
 
-**Next, asked 23 Dec, 07:33 to 07:58** (1 is done; 2 to 5 are not begun):
+**Next, asked 23 Dec, 07:33 to 07:58** (1 is done, 2 is on hold at his word, 3 waits for his idea; 4 and 5 are not begun):
 
 | | Asked (the user) | Settled so far |
 |---|---|---|
 | 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | **Done 23 Dec** (the checklist above). His word on the versions: *"keep all of them as factory sounds, all the kicks, snares, the brighter clank and make 10 to 15 variations for the new stock kits"* (08:23) |
-| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A"). Planned and drawn 23 Dec, five questions asked: "NeoBeat live" below |
+| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A"). **On hold** since 23 Dec, 12:00: *"I need to do a bit more research"*. A first plan and drawing: "NeoBeat live" below |
 | 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
 | 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |
 | 5. A blank Mac version | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"* | Planned as NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel; no stock sounds, kits, patterns, vibes or learned materials; the manual as a PDF in the download |
@@ -459,7 +459,10 @@ build with g++ alone (for N1: `g++ -std=c++17 -O2 -I<tree> -I<tree>/Source`). pl
 github.com/Tracktion/pluginval. Push with `git -c push.negotiate=true push`; mark docs-only commits `[skip ci]`. For
 step 9's tests on real sounds the user can connect `D:\01TxtSamplerSounds\Learner` (ask first).
 
-## NeoBeat live - asked 23 Dec, *planned, nothing built*
+## NeoBeat live - asked 23 Dec, ***on hold***, *nothing built*
+
+**On hold (the user, 23 Dec, 12:00):** *"Wait on building then live version, I need to do a bit more research"*. Not to be begun until he
+says so. The plan below was written before that and he has not commented on it; what his research brings comes first.
 
 **Asked (07:33):** *"There needs to be a live version of neobeat"*. Asked which kind, he chose (07:41) the one for performing: big
 controls for scenes, mutes, levers, Jack and effects.
@@ -483,7 +486,7 @@ opens in it as it is, there is one program to look after, and everything on the 
 mutes, levers and Jack are host parameters; the effects would become eight more). Every pad and fader takes a pad or knob of a
 controller by touching both. About five hours of Claude's work, the Windows build included.
 
-**Asked in the chat, 23 Dec, noon:**
+**For when he comes back to it** (not asked in the chat yet):
 
 1. What will you play it with: the mouse, a touch screen, or a controller with pads and knobs, and which one?
 2. Where does it run on stage: inside Ableton, or NeoBeat by itself?
