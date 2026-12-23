@@ -6,7 +6,8 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 23 December 2026, noon (the stock sounds made again: 83 new ones and twelve kits; the first kit's lanes, which played the
+Last updated 23 December 2026, evening (the Mac version for a tester and its manual, done; faults found on the way fixed in the Windows
+NeoBeat too). Noon: (the stock sounds made again: 83 new ones and twelve kits; the first kit's lanes, which played the
 wrong sounds, put right). That morning: (Bounce Delay and Friction Stretch made again, the audit of the whole code, the glass look in
 every room, and the one Windows build that carries all of it; `CARRY-OVER.md` lists what the other plug-ins need from it). 22 December,
 evening (a checklist of what is finished at the top of the handoff, at the user's request; the
@@ -52,8 +53,10 @@ building anything; keep it up to date with every part that is finished.
 | The Windows download with the new sounds and those four faults fixed | Commit `93fb595`, Windows run 51314105382, sent 23 Dec, 12:25. Every test and pluginval pass on Windows. After it, for the next one: Space works on the four new sounds that were made without a room (`8a572c3`) | |
 | Four faults found on the way: the first kit's lanes played the wrong sounds, steps struck twice by NeoBeat's own clock, sounds that begin before their hit came late, Stretch & Snap nearly silent at 96 kHz | Done 23 Dec, each with a test | |
 | The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
+| The Mac version for a tester, and its manual (asked 23 Dec, 07:41, 12:26 and 14:16) | Done 23 Dec: 27 pages, every step done in the real window by a program before the PDF is made; installed, checked and played on a real Mac. The manual was sent 15:03, no word on it yet | The one kit, the 45 patterns, the manual's words |
+| Faults found with them, in the Windows NeoBeat too: work that could be lost, FFT drawings 25 dB too loud, and more (`DECISIONS.md`, "Found and fixed on the way") | Done 23 Dec, version 3.1.2. The Windows download with all of them: commit `c073f93`, run 51402449192 | |
 
-**Next, asked 23 Dec, 07:33 to 07:58** (1 is done, 2 is on hold at his word, 3 waits for his idea; 4 and 5 are not begun):
+**Next, asked 23 Dec, 07:33 to 07:58** (1 and 5 are done, 2 is on hold at his word, 3 waits for his idea; 4 is not begun):
 
 | | Asked (the user) | Settled so far |
 |---|---|---|
@@ -61,7 +64,7 @@ building anything; keep it up to date with every part that is finished.
 | 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A"). **On hold** since 23 Dec, 12:00: *"I need to do a bit more research"*. A first plan and drawing: "NeoBeat live" below |
 | 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
 | 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |
-| 5. The Mac version for a tester | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"*; then, 23 Dec, 12:26: *"Write the manual for someone with adhd. And instead of it being blank, just provide the cleanest kit sounds into one kit, have a handful of patterns from each genre, and the rest will come from the testers own sounds"*; and 14:16: *"Take preset design out of the mac version"* | **Being finished, 23 Dec.** NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel, one installer, the manual beside it. One Clean Kit, 45 patterns, no Preset Design. `DECISIONS.md`, 23 December, "the Mac version for a tester" |
+| 5. The Mac version for a tester | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"*; then, 23 Dec, 12:26: *"Write the manual for someone with adhd. And instead of it being blank, just provide the cleanest kit sounds into one kit, have a handful of patterns from each genre, and the rest will come from the testers own sounds"*; and 14:16: *"Take preset design out of the mac version"* | **Done 23 Dec.** NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel, one installer, the manual beside it. One Clean Kit, 45 patterns, no Preset Design. The download: commit `846a8ca`, Mac run 51419332848. `DECISIONS.md`, 23 December, "the Mac version for a tester" |
 
 *MidiJaQ, Claude's advice (for the user to decide):* keep it a plug-in of its own, rebuilt on NeoBeat 3.1's frame (layers, browser,
 Stereoroom, effect chains, levers, the glass look), with his new sequencer in the middle and without its own CUT, LOOPS and KEYS, which

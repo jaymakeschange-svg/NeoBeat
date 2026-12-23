@@ -680,6 +680,19 @@ Walking through every page as a tester would found faults that no test had looke
 - The search box on the start screen showed no word of what it is for; an empty project was called "Swingbeat Classic"; the kit's name stayed
   when all sixteen sounds were your own; a file without a sound in it was refused without a word (now it says so, and what can be read).
 
+### Measured
+
+| | |
+|---|---|
+| The tester's download | Commit `846a8ca`, Mac run 51419332848: installer and manual, 50 MB as a zip |
+| An Intel Mac, macOS 26.7.3 | Installed by its own installer; Apple's checker (auval) and pluginval at strictness 10 on two seeds each, VST3 and Audio Unit, pass; opened, looked right, quit when asked, no crash report; AIFF, CAF and M4A open; the nine tests of the sound engine pass; the whole plug-in: 218 checks on seeds 11 and 2026, none failed |
+| What the window costs there | 2 to 9 % of one core while a beat plays (Drums the most), 1.4 % when it stands |
+| Here (Linux) | Tester's edition 218 checks on seeds 11, 2026 and 77, NeoBeat 247 on 11, 2026 and 5, none failed; every step of the manual done in the real window |
+| Windows, the same code | Run 51402449192 (`c073f93`): every test, pluginval on three seeds |
+
+Not seen yet: the windows macOS itself shows when an installer from the web is opened. The test Mac was asked for a picture, but none of
+them had come up after ten seconds. Page 3 of the manual follows Apple's own page and what others report of macOS 15, 26 and 27.
+
 ## 23 December 2026 — NeoBeat 3.1: new stock sounds, twelve kits, and the sounds that were on the wrong lanes
 
 **Asked (07:33):** *"Improve on the factory sounds, meaning the Sounds themselves, not the patterns. … My issue with the stock sounds is

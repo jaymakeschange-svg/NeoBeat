@@ -1,0 +1,21 @@
+name: What a tester meets on a Mac
+
+# Only when the commit that is pushed says [look]: page 3 of the manual done on real Macs, click by click, with every window's words and a
+# picture of it in the log (tools/mac/first_open.sh). Nothing is built; macOS asks the same about any installer.
+on:
+  push:
+    branches: [ neobeat-3.0 ]
+  workflow_dispatch:
+
+jobs:
+  look:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[look]')
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [ xcode-27, macos-26, macos-15, macos-26-intel ]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; uname -m; tools/mac/first_open.sh

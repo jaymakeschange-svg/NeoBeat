@@ -21,12 +21,12 @@ dict(id='pages', kind='list', part='The list of pages', title='What do you want 
 
 # ------------------------------------------------------------------ start here
 dict(id='install', part=S, of=(1, 4), time='3 minutes', title='Put it on your Mac', steps=[
-    ('Double-click `2 Install NeoBeat`.', 'Your Mac says no. That is normal here: click `Done`.'),
+    ('Double-click `2 Install NeoBeat`.', 'Your Mac says no. That is normal here. Click `Done`, not the blue button.'),
     ('Open `System Settings`, then `Privacy & Security`.', 'Scroll all the way down.'),
     ('Click `Open Anyway`, and once more.', 'Type the password of your Mac.'),
     ('Click `Continue`, `Install`, and then `Close`.', 'It may ask for the password again.')],
     draw='install',
-    hear='There is a `NeoBeat 3.1` in your Applications.', help='No `Open Anyway`? Double-click the installer again, then look again. The button is only there for an hour.'),
+    hear='There is a `NeoBeat 3.1` in your Applications.', help='No `Open Anyway`? Do step 1 again. Clicked the blue button? Drag the installer out of the Trash.'),
 
 dict(id='beat', part=S, of=(2, 4), time='1 minute', title='Hear a beat', steps=[
     ('Open `NeoBeat 3.1`.', 'It is in your Applications.'),
