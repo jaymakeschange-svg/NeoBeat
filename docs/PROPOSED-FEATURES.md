@@ -47,7 +47,7 @@ building anything; keep it up to date with every part that is finished.
 | Bounce Delay and Friction Stretch, made again (asked 22 Dec, 20:19 to 20:24), with seven additions (21:36) | Done 23 Dec, clips sent 01:13, no word on them yet. In the download of 23 Dec. `DECISIONS.md`, 23 December | The models, the surfaces, the windows |
 | The audit (asked 22 Dec, 20:24): every fault found and fixed, less work for the computer, less memory | Done 23 Dec. `DECISIONS.md`, 23 December, "the audit" | What is listed there |
 | What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
-| The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is the head of `neobeat-3.0` | |
+| The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
 
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that
@@ -57,8 +57,8 @@ rest (12:50): *"Do the effect and preset design first, send clips, then the fina
 In the evening (20:24) he put an audit of the whole code and two better effects before the download; all of it is in the build of
 23 Dec. Every question from steps 2 to 9 is answered. The user asked (18 Dec, 16:01) to continue in the same chat "until step 10", read as that
 final Windows build. Branch tips are the commits carrying this note, on `neobeat-3.0` (the build branch), `batchcut-3.0`,
-`midijaq`, and the `shared` branch (the shared code). This file and `docs/house-rules.md` are identical on all three plugin
-branches. Batchcut's open items (the 3 Dec handoff below, the merge) wait until NeoBeat is done.
+`midijaq`, and the `shared` branch (the shared code). The newest copy of this file, of `docs/house-rules.md` and of
+`docs/CARRY-OVER.md` is the one on `neobeat-3.0`; on GitHub the other two plugin branches still hold older ones. Batchcut's open items (the 3 Dec handoff below, the merge) wait until NeoBeat is done.
 
 **How the user wants it built.**
 - One release: NeoBeat built in one go, step by step, each step tested here before the next; one Windows build at the
