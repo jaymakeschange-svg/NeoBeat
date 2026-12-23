@@ -1,0 +1,8 @@
+from=none noteHz=130.813
+# the backbeat of AEON_BEAT: the clack falls from 6 kHz to the body in 20 ms, the noise opens softly under it and shuts at 155 ms
+body=1.0 bodyHold=8 bodyT60=0.16 bodyPunch=0.5 bodyPunchT60=0.07 bodyAttack=0.00015 bodyDrop=40 bodyDropMs=8.5 bodyZap=26 bodyZapMs=3 bodySigh=0 bodyBend=1.2 bodyBias=0.3
+hiss=0.17 h1=-1 h2=0 h3=-1 h4=0 h5=-4 h6=-12 hissAttackMs=5 hissHoldMs=26 hissT60=0.36 hissTop=0.9 hissWide=0.45
+air=0.2 airGateMs=160 airFadeMs=22 airT60=1.0 airSlam=0.3 airLow=200 airDamp=7000 airSize=0.8 airPreMs=5
+gateMs=155 gateFadeMs=20 warm=0.12 length=0.35
+# with what comes before it: the knock, the whirr of 125 ms, then the clack
+leadMs=125 lead=0.17 l1=-6 l2=-1 l3=-3 l4=-2 l5=1 l6=-2 leadRise=0 knock=0.2 knockHz=850 knockT60=0.028 airWide=0.5 level=1.2 mallet=0.5 malletMs=0.35 direct=0.9

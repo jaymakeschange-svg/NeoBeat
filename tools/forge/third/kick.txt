@@ -1,0 +1,11 @@
+from=round5/R5_02_rubber_drumhead_kick
+noteHz=43.654
+# deep as in Karatejaq: on F, the sub fullest 40 to 80 ms in, the held room behind it, shut at 270 ms; the low tone rings on
+body=1.7 bodyHold=62 bodyT60=0.95 bodyPunch=0.6 bodyPunchT60=0.26 bodyAttack=0.00025 bodyDrop=28 bodyDropMs=24 bodyZap=42 bodyZapMs=3.2 bodySigh=2 bodySighMs=100 bodyBend=2.2 bodyBias=0.35
+own=1.4 ownSemis=-0.15 ownLow=120 ownHigh=9000 ownFall=0.08 ownFloor=1800 ownBend=0.6
+mallet=1.2 malletMs=2.4 rub=2.2 rubMs=6 rubHz=5600 direct=0.35
+box=1.1 box1Hz=125 box1Q=2.2 box1=1 box2Hz=235 box2Q=3 box2=1 box3Hz=640 box3Q=3.5 box3=0.8
+s1=0.2 s1Ratio=2 s1T60=0.4 s1High=0.1 s1Spread=2.12 s1Pan=0 s2=0.14 s2Ratio=3 s2T60=0.3 s2High=0.1 s2Spread=2.24 s2Pan=0 place=0.2
+hiss=0.055 h1=-8 h2=-3 h3=0 h4=1 h5=0 h6=-4 hissAttackMs=12 hissHoldMs=150 hissT60=0.7 hissTop=0.8 hissWide=0.5 hissGateMs=262
+air=0.46 airWide=0.45 airGateMs=265 airFadeMs=30 airT60=1.5 airSlam=0.55 airLow=95 airDamp=8000 airSize=1.15 airPreMs=9
+low=4 lowHz=70 warm=0.35 length=1.8

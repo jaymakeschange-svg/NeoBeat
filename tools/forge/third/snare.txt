@@ -1,0 +1,11 @@
+from=round5/R5_08_rubber_snare
+noteHz=195.998
+# the rubber snare with the depth of the one in Karatejaq
+body=0.8 bodyRatio=0.25 bodyHold=12 bodyT60=0.8 bodyPunch=0.75 bodyPunchT60=0.11 bodyAttack=0.0004 bodyDrop=30 bodyDropMs=14 bodyZap=14 bodyZapMs=2 bodySigh=0 bodyBend=1.4 bodyBias=0.3
+own=1.5 ownSemis=-0.35 ownLow=240 ownHigh=9500 ownFall=0.2 ownFloor=4000 ownBend=0.5
+mallet=1.2 malletMs=2.0 rub=0.8 rubMs=4 rubHz=5000 direct=0.2
+box=1.1 box1Hz=196 box1Q=2.2 box1=1.1 box2Hz=370 box2Q=2.5 box2=1 box3Hz=700 box3Q=2.5 box3=0.8
+s1=0.24 s1Ratio=1 s1T60=0.45 s1High=0.2 s1Spread=2.0 s1Pan=-0.1 s2=0.22 s2Ratio=1.498 s2T60=0.45 s2High=0.25 s2Spread=2.24 s2Pan=0.15 place=0.15
+hiss=0.6 h1=0.5 h2=-1 h3=-1 h4=0 h5=0 h6=-3 hissAttackMs=0.4 hissHoldMs=6 hissT60=0.6 hissTop=0.85 hissWide=0.25
+air=0.42 airGateMs=260 airFadeMs=20 airT60=0.9 airSlam=0.4 airLow=130 airDamp=7500 airSize=1.2 airPreMs=8
+gateMs=250 gateFadeMs=20 warm=0.15 length=0.55 airWide=0.5 into=0.55 level=1.6

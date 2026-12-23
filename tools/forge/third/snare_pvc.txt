@@ -1,0 +1,9 @@
+from=none noteHz=97.999
+# the snare of PVCBlock: a dark cloud between 1.2 and 5 kHz, held for 60 ms, on a pipe's row of partials
+body=0.75 bodyHold=20 bodyT60=0.3 bodyPunch=0.4 bodyPunchT60=0.1 bodyAttack=0.0005 bodyDrop=17 bodyDropMs=20 bodySigh=0 bodyBend=1.6 bodyBias=0.4
+hiss=0.62 h1=-9 h2=-5 h3=0 h4=0 h5=-20 h6=-40 hissAttackMs=2.5 hissHoldMs=60 hissT60=0.27 hissTop=0.9 hissWide=0.35
+mallet=1.2 malletMs=2.2 rub=0.6 rubMs=5 rubHz=2000 direct=0.15
+s1=0.34 s1Ratio=1 s1T60=0.55 s1High=0.12 s1Spread=2.0 s1Pan=-0.15 s2=0.26 s2Ratio=1.498 s2T60=0.45 s2High=0.14 s2Spread=2.03 s2Pan=0.15 place=0.3
+box=0.7 box1Hz=190 box1Q=3 box1=1 box2Hz=385 box2Q=3 box2=1 box3Hz=800 box3Q=3 box3=0.7
+air=0.4 airGateMs=230 airFadeMs=40 airT60=0.9 airSlam=0.5 airLow=130 airDamp=3000 airSize=1.2 airPreMs=8
+gateMs=190 gateFadeMs=50 warm=0.15 length=0.5 airWide=0.5 hissHigh=4600 into=0.6 level=1.5

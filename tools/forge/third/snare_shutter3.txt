@@ -1,0 +1,7 @@
+from=none noteHz=196
+# a small, fast camera: both halves 46 ms apart, tight, and the mirror coming back
+body=0.85 bodyHold=5 bodyT60=0.09 bodyPunch=0.5 bodyPunchT60=0.05 bodyAttack=0.00015 bodyDrop=38 bodyDropMs=6 bodyZap=24 bodyZapMs=2.2 bodySigh=0 bodyBend=1.2 bodyBias=0.3
+hiss=0.19 h1=-7 h2=-3 h3=0 h4=0 h5=-2 h6=-8 hissAttackMs=2 hissHoldMs=12 hissT60=0.24 hissTop=0.9 hissWide=0.4 hissShift=3
+leadMs=46 lead=0.18 l1=-12 l2=-5 l3=-2 l4=0 l5=0 l6=-4 knock=0.28 knockHz=1250 knockT60=0.018 knock2=0.12 knock2Ms=62 knock2Hz=2100
+air=0.25 airGateMs=110 airFadeMs=25 airT60=0.8 airSlam=0.2 airLow=250 airDamp=8000 airSize=0.55 airPreMs=3
+gateMs=85 gateFadeMs=18 warm=0.12 length=0.3 airWide=0.5 level=1.2 mallet=0.5 malletMs=0.3 direct=0.9

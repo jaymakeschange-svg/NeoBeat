@@ -1,0 +1,8 @@
+from=none noteHz=195.998
+# the snare of Karatejaq: all bands equally loud, falling evenly, shut at 240 ms
+body=0.8 bodyRatio=0.25 bodyHold=10 bodyT60=0.9 bodyPunch=0.8 bodyPunchT60=0.09 bodyAttack=0.0004 bodyDrop=29 bodyDropMs=13 bodySigh=0 bodyBend=1.4 bodyBias=0.3
+mallet=1.3 malletMs=2.0 rub=0.8 rubMs=4 rubHz=5000 direct=0.2
+box=1.2 box1Hz=215 box1Q=2.2 box1=1.1 box2Hz=370 box2Q=2.5 box2=1 box3Hz=640 box3Q=2.5 box3=0.8
+hiss=0.75 h1=1.5 h2=0 h3=0 h4=1.5 h5=1 h6=-1.5 hissAttackMs=0.3 hissHoldMs=3 hissT60=0.56 hissTop=0.85 hissWide=0.25
+air=0.34 airGateMs=240 airFadeMs=14 airT60=0.75 airSlam=0.35 airLow=130 airDamp=8000 airSize=1.1 airPreMs=7
+gateMs=240 gateFadeMs=14 warm=0.12 length=0.5 airWide=0.45 into=0.5 level=1.7

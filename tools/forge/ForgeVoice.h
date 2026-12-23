@@ -41,9 +41,16 @@ struct ForgeSpec
     float wires = 0.0f, wiresHz = 3000.0f, wiresQ = 0.6f, wiresLow = 700.0f, wiresT60 = 0.2f, wiresSnap = 0.4f, wiresSnapT60 = 0.03f, wiresAttack = 0.0005f, wiresWide = 0.5f;
     // six squares, as in the first electronic cymbals
     float metal = 0.0f, metalHz = 205.0f, metalBand = 5200.0f, metalQ = 1.2f, metalT60 = 0.12f, metalLow = 1500.0f, metalToStrings = 0.0f;
+    // noise shaped in six bands an octave apart (450, 900, 1800, 3600, 7200, 14400 Hz; levels in dB): snares
+    float hiss = 0.0f, h1 = -12.0f, h2 = -8.0f, h3 = -6.0f, h4 = -6.0f, h5 = -9.0f, h6 = -15.0f, hissAttackMs = 0.5f, hissHoldMs = 5.0f, hissT60 = 0.4f, hissTop = 0.8f, hissWide = 0.35f, hissShift = 0.0f, hissFrom = 0.0f, hissLow = 0.0f, hissHigh = 0.0f, hissGateMs = 0.0f;
+    // what comes before the hit: a knock and a stretch of level noise, as in a camera's shutter (all of it lies before the beat)
+    float leadMs = 0.0f, lead = 0.0f, l1 = -14.0f, l2 = -8.0f, l3 = -9.0f, l4 = -8.0f, l5 = -5.0f, l6 = -9.0f, leadRise = 0.0f, knock = 0.0f, knockHz = 900.0f, knockT60 = 0.03f, knock2 = 0.0f, knock2Ms = 90.0f, knock2Hz = 2200.0f;
+    // the room the hit stands in: dense, held level, and shut after a while; low end in the middle, top wide
+    float air = 0.0f, airPreMs = 6.0f, airSize = 1.0f, airT60 = 1.4f, airDamp = 6000.0f, airLow = 110.0f, airSlam = 0.5f, airGateMs = 250.0f, airFadeMs = 25.0f, airWide = 1.0f, airWideHz = 500.0f;
+    float gateMs = 0.0f, gateFadeMs = 12.0f;                  // the hit itself shut after a while (0: left to ring)
     // the whole: a slow bend of the note, the last warmth, the tilt
     float wob = 0.0f, wobHz = 6.0f, wobT60 = 0.5f, rise = 0.0f, riseMs = 60.0f;
-    float warm = 0.3f, tilt = 0.0f, low = 0.0f, lowHz = 110.0f, top = 0.0f, topHz = 6000.0f, level = 1.0f, length = 3.0f, velBright = 0.6f, velDrop = 0.5f, soft = 0.0f, vary = 0.25f;
+    float into = 1.0f, warm = 0.3f, tilt = 0.0f, low = 0.0f, lowHz = 110.0f, top = 0.0f, topHz = 6000.0f, level = 1.0f, length = 3.0f, velBright = 0.6f, velDrop = 0.5f, soft = 0.0f, vary = 0.25f;
 };
 
 #define NB_FORGE_KEYS(X) \
@@ -54,7 +61,10 @@ struct ForgeSpec
  X(box) X(box1Hz) X(box1Q) X(box1) X(box2Hz) X(box2Q) X(box2) X(box3Hz) X(box3Q) X(box3) \
  X(wires) X(wiresHz) X(wiresQ) X(wiresLow) X(wiresT60) X(wiresSnap) X(wiresSnapT60) X(wiresAttack) X(wiresWide) \
  X(metal) X(metalHz) X(metalBand) X(metalQ) X(metalT60) X(metalLow) X(metalToStrings) \
- X(wob) X(wobHz) X(wobT60) X(rise) X(riseMs) X(warm) X(tilt) X(low) X(lowHz) X(top) X(topHz) X(level) X(length) X(velBright) X(velDrop) X(soft) X(vary)
+ X(hiss) X(h1) X(h2) X(h3) X(h4) X(h5) X(h6) X(hissAttackMs) X(hissHoldMs) X(hissT60) X(hissTop) X(hissWide) X(hissShift) X(hissFrom) X(hissLow) X(hissHigh) X(hissGateMs) \
+ X(leadMs) X(lead) X(l1) X(l2) X(l3) X(l4) X(l5) X(l6) X(leadRise) X(knock) X(knockHz) X(knockT60) X(knock2) X(knock2Ms) X(knock2Hz) \
+ X(air) X(airPreMs) X(airSize) X(airT60) X(airDamp) X(airLow) X(airSlam) X(airGateMs) X(airFadeMs) X(airWide) X(airWideHz) X(gateMs) X(gateFadeMs) \
+ X(wob) X(wobHz) X(wobT60) X(rise) X(riseMs) X(into) X(warm) X(tilt) X(low) X(lowHz) X(top) X(topHz) X(level) X(length) X(velBright) X(velDrop) X(soft) X(vary)
 
 // One delay loop: read, eight all-passes (the stiffness), a low-pass and a little loss, and round again.
 // Its lowest partial is on the note exactly: the all-passes' and the low-pass's own delay is counted in.
@@ -121,10 +131,44 @@ private:
     std::vector<float> line; int mask = 0, at = 0, passes = 0; float sr = 48000.0f, delay = 100.0f, lp = 0.0f; std::array<float, kPasses> ap {};
 };
 
+// The room: two short scramblers, then eight delays that feed each other, so that it is dense from the start.
+class ForgeRoom
+{
+public:
+    void prepare (float sampleRate) { sr = sampleRate; int n = 1; while (n < (int) (sr * 0.075f)) n <<= 1; mask = n - 1; for (auto& l : line) l.assign ((size_t) n, 0.0f); for (auto& l : sc) l.assign ((size_t) n, 0.0f); pre.assign ((size_t) n, 0.0f); }
+    void start (const ForgeSpec& s, float decay) noexcept
+    {
+        for (auto& l : line) std::fill (l.begin(), l.end(), 0.0f); for (auto& l : sc) std::fill (l.begin(), l.end(), 0.0f); std::fill (pre.begin(), pre.end(), 0.0f); lp.fill (0.0f); at = 0;
+        static constexpr float ms[8] = { 7.31f, 9.13f, 11.71f, 14.29f, 17.93f, 21.17f, 25.33f, 29.87f }, sm[4] = { 1.13f, 2.37f, 3.71f, 5.93f };
+        const float size = ls::clampf (s.airSize, 0.2f, 2.2f);
+        for (int k = 0; k < 8; ++k) { d[(size_t) k] = std::max (3, (int) (ms[k] * size * 0.001f * sr) | 1); g[(size_t) k] = std::pow (10.0f, -3.0f * (float) d[(size_t) k] / (std::max (0.05f, s.airT60) * decay * sr)); }
+        for (int k = 0; k < 4; ++k) dsc[(size_t) k] = std::max (3, (int) (sm[k] * std::sqrt (size) * 0.001f * sr) | 1);
+        dPre = std::min (mask - 1, (int) (s.airPreMs * 0.001f * sr)); damp = 1.0f - std::exp (-ls::kTwoPi * std::min (s.airDamp, sr * 0.45f) / sr);
+        hp1.set (s.airLow, 0.7071f, sr); hp1.reset(); sideC = 1.0f - std::exp (-ls::kTwoPi * s.airWideHz / sr); sideLow = 0.0f; drive = 1.0f + 14.0f * s.airSlam * s.airSlam; wide = s.airWide;
+    }
+    void process (float x, float& l, float& r) noexcept
+    {
+        float lo, ba, hi; hp1.process (x, lo, ba, hi); pre[(size_t) at] = hi; float v = pre[(size_t) ((at - dPre) & mask)];
+        for (int k = 0; k < 4; ++k) { const float z = sc[(size_t) k][(size_t) ((at - dsc[(size_t) k]) & mask)], w = v - 0.62f * z; sc[(size_t) k][(size_t) at] = w; v = z + 0.62f * w; }
+        float y[8], sum = 0.0f;
+        for (int k = 0; k < 8; ++k) { const float z = line[(size_t) k][(size_t) ((at - d[(size_t) k]) & mask)]; lp[(size_t) k] += damp * (z - lp[(size_t) k]); y[k] = lp[(size_t) k] * g[(size_t) k]; sum += y[k]; }
+        sum *= 0.25f;
+        for (int k = 0; k < 8; ++k) line[(size_t) k][(size_t) at] = ls::flushTiny (((k & 1) ? -v : v) * 0.35f + y[k] - sum);
+        at = (at + 1) & mask;
+        float a = y[0] - y[1] + y[2] + y[3] - y[4] + y[5] - y[6] - y[7], b = y[0] + y[1] - y[2] + y[3] + y[4] - y[5] - y[6] + y[7];
+        a = squash (a); b = squash (b);
+        const float m = 0.5f * (a + b); float sd = 0.5f * (a - b); sideLow += sideC * (sd - sideLow); sd = (sd - sideLow) * wide; l = m + sd; r = m - sd;
+    }
+private:
+    float squash (float x) const noexcept { const float z = x * drive; return z / std::sqrt (1.0f + z * z) / std::sqrt (drive); }
+    std::array<std::vector<float>, 8> line; std::array<std::vector<float>, 4> sc; std::vector<float> pre; std::array<int, 8> d {}; std::array<int, 4> dsc {}; std::array<float, 8> g {}, lp {};
+    ls::StateVariableFilter hp1; float sr = 48000.0f, damp = 1, drive = 1, wide = 1, sideC = 0, sideLow = 0; int mask = 0, at = 0, dPre = 0;
+};
+
 class ForgeVoice
 {
 public:
-    void prepare (float sampleRate) { sr = sampleRate; one.prepare (sr); two.prepare (sr); comb.assign ((size_t) (sr / 24.0f) + 4, 0.0f); own.assign ((size_t) (sr * 0.06f) + 4, 0.0f); ownR = own; }
+    void prepare (float sampleRate) { sr = sampleRate; one.prepare (sr); two.prepare (sr); room.prepare (sr); comb.assign ((size_t) (sr / 24.0f) + 4, 0.0f); own.assign ((size_t) (sr * 0.06f) + 4, 0.0f); ownR = own; }
 
     void start (const ForgeSpec& spec, float velocity, float semis, float decay, uint32_t seed) noexcept
     {
@@ -150,6 +194,23 @@ public:
         wire = 1.0f - s.wiresSnap; wireSnap = s.wiresSnap; wireR = rad (s.wiresT60); wireSnapR = rad (s.wiresSnapT60); wireAttackN = std::max (1.0f, s.wiresAttack * sr);
         metalOn = s.metal > 0.0f || s.metalToStrings > 0.0f; metalLevel = 1.0f; metalR = rad (s.metalT60); metalF.set (std::min (s.metalBand * bright, sr * 0.45f), s.metalQ, sr); metalF.reset(); metalH.set (s.metalLow, 0.7f, sr); metalH.reset();
         for (int k = 0; k < 6; ++k) sq[(size_t) k] = rng.uniform();
+        // six bands of noise, what comes before the hit, the room, the gates
+        leadN = (int64_t) (s.leadMs * 0.001f * sr);
+        {
+            const float lv[6] = { s.h1, s.h2, s.h3, s.h4, s.h5, s.h6 }, ld[6] = { s.l1, s.l2, s.l3, s.l4, s.l5, s.l6 }; const float shift = std::exp2 ((s.hissShift + 0.5f * semis) / 12.0f);
+            for (int k = 0; k < 6; ++k)
+            {
+                const float hz = std::min (sr * 0.42f, 450.0f * (float) (1 << k) * shift); auto& f = hissF[(size_t) k]; f.set (hz, 1.0f, sr); f.reset(); hissG[(size_t) k] = f; const float even = std::sqrt (450.0f / hz) * 3.2f * f.k;      // every band equally loud at 0 dB
+                hissLevel[(size_t) k] = ls::dbToGain (lv[k] + (float) (k - 2) * 1.6f * s.velBright * (v - 0.9f) * 5.0f) * even * s.hiss; leadLevel[(size_t) k] = ls::dbToGain (ld[k]) * even * s.lead;
+                hissR[(size_t) k] = rad (s.hissT60 * std::pow (std::max (0.05f, s.hissTop), (float) k / 5.0f)); hissE[(size_t) k] = 1.0f;
+            }
+            hissTL.set (std::min (std::max (200.0f, s.hissHigh) * shift, sr * 0.45f), 0.8f, sr); hissTL.reset(); hissTR = hissTL; hissBL.set (std::max (20.0f, s.hissLow) * shift, 0.8f, sr); hissBL.reset(); hissBR = hissBL;
+            hissGateN = s.hissGateMs > 0.0f ? leadN + (int64_t) (s.hissGateMs * 0.001f * decay * sr) : 0;
+            hissAttackN = std::max (1.0f, s.hissAttackMs * 0.001f * sr); hissHoldN = (int64_t) (s.hissHoldMs * 0.001f * decay * sr); leadStep = leadN > 0 ? std::exp (s.leadRise * 0.1151293f / (float) leadN) : 1.0f; leadE = s.leadRise > 0.0f ? ls::dbToGain (-s.leadRise) : 1.0f;
+            knockE = s.knock; knockR = rad (s.knockT60); knockW = std::min (s.knockHz * std::sqrt (ratio), sr * 0.3f) / sr; knockP = 0.0f; knock2N = leadN + (int64_t) (s.knock2Ms * 0.001f * sr); knock2E = s.knock2; knock2W = std::min (s.knock2Hz * std::sqrt (ratio), sr * 0.3f) / sr; knock2P = 0.0f;
+        }
+        airOn = s.air > 0.0f; if (airOn) room.start (s, 1.0f);
+        airGateN = leadN + (int64_t) (s.airGateMs * 0.001f * std::sqrt (decay) * sr); airFadeN = std::max (1.0f, s.airFadeMs * 0.001f * sr); gateN = s.gateMs > 0.0f ? leadN + (int64_t) (s.gateMs * 0.001f * decay * sr) : 0; gateFadeN = std::max (1.0f, s.gateFadeMs * 0.001f * sr);
         // the old sound on top
         ownHp.set (s.ownLow, 0.7071f, sr); ownHp.reset(); ownHp2 = ownHp; ownHighNow = -1.0f; ownLp.reset(); ownLp2.reset(); ownLevel = 1.0f; ownR60 = s.ownT60 > 0.0f ? rad (s.ownT60) : 1.0f; ownFallR = s.ownFall > 0.0f ? std::exp (-32.0f / (s.ownFall * decay * sr)) : 1.0f; ownOpen = 1.0f; ownBright = bright;
         std::fill (own.begin(), own.end(), 0.0f); std::fill (ownR.begin(), ownR.end(), 0.0f); ownAt = 0; ownN = std::min ((int) own.size() - 1, (int) (s.ownDelay * sr));
@@ -157,9 +218,10 @@ public:
         wobPh = 0.0f; wobLevel = s.wob; wobR = rad (s.wobT60); riseNow = s.rise; riseR = std::exp (-1000.0f / (std::max (1.0f, s.riseMs) * sr));
         lowC = 1.0f - std::exp (-ls::kTwoPi * s.lowHz / sr); topC = 1.0f - std::exp (-ls::kTwoPi * std::min (s.topHz, sr * 0.45f) / sr); tiltC = 1.0f - std::exp (-ls::kTwoPi * 900.0f / sr); lL = lR = tL = tR = mL = mR = 0.0f;
         lowG = ls::dbToGain (s.low) - 1.0f; topG = ls::dbToGain (s.top) - 1.0f; tiltLo = ls::dbToGain (-s.tilt); tiltHi = ls::dbToGain (s.tilt);
-        level = s.level * std::pow (v / 0.85f, 1.3f); lengthN = (int64_t) (s.length * std::max (1.0f, decay) * sr); active = true; bend = 1.0f; slow = 0;
+        level = s.level * std::pow (v / 0.85f, 1.3f); lengthN = leadN + (int64_t) (s.length * std::max (1.0f, decay) * sr); active = true; bend = 1.0f; slow = 0; leadIn = 0.0f;
     }
     bool isActive() const noexcept { return active; }
+    bool atHit() const noexcept { return n >= leadN; }          // the old sound starts here
 
     void process (float inL, float inR, float& outL, float& outR) noexcept
     {
@@ -173,8 +235,10 @@ public:
             bendTo = semi == 0.0f ? 1.0f : std::exp2 (semi / 12.0f); bendStep = (bendTo - bend) / 8.0f; slow = 8;
         }
         bend += bendStep; if (--slow == 0) bend = bendTo;
-        const float t = (float) n;
+        const int64_t since = n - leadN; const bool hit = since >= 0; const float t = (float) std::max ((int64_t) 0, since);
         float L = 0.0f, R = 0.0f;
+        if (hit)
+        {
 
         // --- the body
         float bodyOut = 0.0f;
@@ -185,7 +249,7 @@ public:
             const float in = t < attackN ? 0.5f - 0.5f * std::cos (ls::kPi * t / attackN) : 1.0f;
             float x = (main + punch) * std::sin (ls::kTwoPi * ph);
             if (two2 > 1.0e-5f) { ph2 += f * s.body2Ratio / sr; if (ph2 >= 1.0f) ph2 -= 1.0f; x += two2 * std::sin (ls::kTwoPi * ph2); two2 *= two2R; }
-            if (n >= holdN) { main *= mainR; punch *= punchR; }
+            if (since >= holdN) { main *= mainR; punch *= punchR; }
             x *= in;
             if (s.bodyBend > 0.0f)
             {
@@ -247,7 +311,7 @@ public:
         // --- the old sound on top
         if (s.own > 0.0f)
         {
-            if ((n & 31) == 0)
+            if ((since & 31) == 0)
             {
                 const float hz = std::min (sr * 0.45f, ownBright * (s.ownFall > 0.0f ? s.ownFloor + (s.ownHigh - s.ownFloor) * ownOpen : s.ownHigh)); ownOpen *= ownFallR;
                 if (std::fabs (hz - ownHighNow) > 0.002f * hz) { ownHighNow = hz; const float a1 = ownLp.ic1, a2 = ownLp.ic2, b1 = ownLp2.ic1, b2 = ownLp2.ic2; ownLp.set (hz, 0.62f, sr); ownLp2 = ownLp; ownLp.ic1 = a1; ownLp.ic2 = a2; ownLp2.ic1 = b1; ownLp2.ic2 = b2; }
@@ -258,7 +322,33 @@ public:
             if (s.ownBend > 0.0f) { const float k = 1.0f + 6.0f * s.ownBend; a = std::tanh (a * k) / k * (1.0f + 1.5f * s.ownBend); b = std::tanh (b * k) / k * (1.0f + 1.5f * s.ownBend); }
             L += a * s.own * ownLevel; R += b * s.own * ownLevel; ownLevel *= ownR60;
         }
+        }
+        // --- the noise in six bands, before the hit and from it on
+        if (s.hiss > 0.0f || s.lead > 0.0f)
+        {
+            const float a = rng.bipolar(), b = rng.bipolar(), w = s.hissWide; const float e = hit && s.hiss > 0.0f ? (t < hissAttackN ? s.hissFrom + (1.0f - s.hissFrom) * t / hissAttackN : 1.0f) : 0.0f;
+            if (! hit) { leadIn = std::min (1.0f, leadIn + 1.0f / (0.0006f * sr)); leadE *= leadStep; } else leadE *= 0.9985f;
+            float x = 0.0f, y = 0.0f; const bool falls = hit && since >= hissHoldN;
+            for (size_t k = 0; k < 6; ++k)
+            {
+                const float g = e * hissE[k] * hissLevel[k] + leadE * leadIn * leadLevel[k]; if (falls) hissE[k] *= hissR[k];
+                float lo, ba, hi; hissF[k].process ((a + w * b) * g, lo, ba, hi); x += ba; hissG[k].process ((a - w * b) * g, lo, ba, hi); y += ba;
+            }
+            if (s.hissHigh > 0.0f) { float ba, hi; hissTL.process (x, x, ba, hi); hissTR.process (y, y, ba, hi); }
+            if (s.hissLow > 0.0f) { float lo, ba; hissBL.process (x, lo, ba, x); hissBR.process (y, lo, ba, y); }
+            if (hissGateN > 0 && n >= hissGateN) { const float q = 1.0f - ls::smoothstep ((float) (n - hissGateN) / (0.02f * sr)); x *= q; y *= q; }
+            L += x; R += y;
+        }
+        if (knockE > 1.0e-5f) { knockP += knockW; const float k = knockE * (std::sin (ls::kTwoPi * knockP) + 0.5f * std::sin (ls::kTwoPi * 2.31f * knockP)); knockE *= knockR; L += k; R += k; }
+        if (knock2E > 1.0e-5f && n >= knock2N) { knock2P += knock2W; const float k = knock2E * (std::sin (ls::kTwoPi * knock2P) + 0.6f * std::sin (ls::kTwoPi * 1.73f * knock2P)); knock2E *= knockR; L += 0.8f * k; R += k; }
+        if (gateN > 0 && n >= gateN) { const float q = 1.0f - ls::smoothstep ((float) (n - gateN) / gateFadeN); L *= q; R *= q; }
+        // --- the room
+        if (airOn)
+        {
+            float a, b; room.process (0.5f * (L + R), a, b); const float q = n < airGateN ? 1.0f : 1.0f - ls::smoothstep ((float) (n - airGateN) / airFadeN); L += a * s.air * q; R += b * s.air * q;
+        }
         // --- the whole: tilt, low and top, and a last soft bend that holds it together
+        L *= s.into; R *= s.into;
         if (s.tilt != 0.0f) { tL += tiltC * (L - tL); tR += tiltC * (R - tR); L = tL * tiltLo + (L - tL) * tiltHi; R = tR * tiltLo + (R - tR) * tiltHi; }
         if (lowG != 0.0f) { lL += lowC * (L - lL); lR += lowC * (R - lR); L += lL * lowG; R += lR * lowG; }
         if (topG != 0.0f) { mL += topC * (L - mL); mR += topC * (R - mR); L += (L - mL) * topG; R += (R - mR) * topG; }
@@ -268,12 +358,14 @@ public:
             L = w (L); R = w (R);
         }
         float fade = 1.0f; const int64_t left = lengthN - n; const int64_t f = (int64_t) (0.04f * sr); if (left < f) fade = ls::smoothstep ((float) left / (float) f);
-        if (softN > 0.0f && t < softN * 6.0f) fade *= 1.0f - std::exp (-t / softN);
+        if (softN > 0.0f && hit && t < softN * 6.0f) fade *= 1.0f - std::exp (-t / softN);
         outL = L * level * fade; outR = R * level * fade;
         if (++n >= lengthN) active = false;
     }
 
 private:
+    ForgeRoom room; bool airOn = false; int64_t leadN = 0, airGateN = 0, gateN = 0, knock2N = 0, hissHoldN = 0, hissGateN = 0; float airFadeN = 1, gateFadeN = 1, hissAttackN = 1, leadE = 1, leadStep = 1, leadIn = 0, knockE = 0, knockR = 0, knockW = 0, knockP = 0, knock2E = 0, knock2W = 0, knock2P = 0;
+    ls::StateVariableFilter hissTL, hissTR, hissBL, hissBR; std::array<ls::StateVariableFilter, 6> hissF, hissG; std::array<float, 6> hissLevel {}, leadLevel {}, hissR {}, hissE {};
     static float blep (float t, float dt) noexcept { if (t < dt) { t /= dt; return t + t - t * t - 1.0f; } if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; } return 0.0f; }
     ForgeSpec s; float sr = 48000.0f, vel = 1, ratio = 1, level = 1; int64_t n = 0, lengthN = 0; bool active = false; ls::Rng rng;
     int64_t holdN = 0; float f0 = 50, drop = 0, dropR = 0, zap = 0, zapR = 0, sigh = 0, sighR = 0, ph = 0, ph2 = 0, main = 0, mainR = 0, punch = 0, punchR = 0, two2 = 0, two2R = 0, attackN = 1, biasOut = 0, biasGain = 1, dcX = 0, dcY = 0;

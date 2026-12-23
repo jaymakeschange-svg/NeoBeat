@@ -50,8 +50,43 @@ First version: before the records. Second version: tuned to the table above. Cli
 | Snare | -27 | -6 | -4 | -11 | -11 | -12 | -10 | 132 |
 | Clank | -27 | -7 | -3 | -6 | -13 | -22 | -30 | 230 |
 
+## The third round (23 December, 08:10 to 08:21)
+
+Asked: *"I want you to use variations of the snares in my recordings, especially the camera shutter sounding one in aeon beat"*
+(08:10); *"Clank is bit too dark and dry"* (08:10); *"The sounds also lack real depth, like in KarateJaq, the kicks amd snares sound
+big and deep, this is what i want"* (08:14).
+
+**Where the depth in Karatejaq comes from** (measured on the averaged hits):
+
+- The hit itself is dry and mono for about 15 ms. Behind it runs a bed 15 to 20 dB lower, in every band from 120 Hz to 14 kHz, level
+  from 40 to 200 ms and then shut: at 270 ms under the kick, at 240 ms under the snare. That is a gated room.
+- The bed is wide on top (side 7 to 10 dB under the middle from 1 kHz up) and in the middle below 500 Hz.
+- The sub of the kick (30 to 60 Hz) is fullest 40 to 80 ms in, not at the start, on 40 to 52 Hz.
+- The snare is equally loud in every band from 300 Hz to 16 kHz.
+
+So the voice now has a room of its own: dense, held level, mono below 500 Hz, shut after a set time. When it goes into the plug-in it
+belongs on the lane's Space knob, visible and with the sound's own amount as the start (house rule: no effect on a lane that he can't
+see).
+
+**The snares in the records:**
+
+- *AEON_BEAT, the camera shutter.* The backbeat from 17.5 s on: a clack that falls from 6 kHz to the body in 20 ms, 16 dB over a noise
+  that opens in 4 ms, stays level for 30 ms and is shut at 155 ms (300 Hz to 6 kHz equally loud, darker above). In some bars a knock and
+  125 ms of level noise come before the beat: together the "ka-chick". The kick was taken away from under it by subtracting the
+  intro's kick, which repeats to the sample.
+- *Karatejaq.* All bands equal, falling evenly, shut at 240 ms.
+- *PVCBlock.* A dark cloud between 1.2 and 5 kHz, held for 60 ms; every second time with a breath that swells up into it.
+
+**Made from them:** Shutter 1 (as in the record), 2 (with what comes before it), 3 (small and fast, 46 ms between the halves, the mirror
+coming back), 4 (a big old camera, a fifth lower, deep room), 5 (with its metal ringing on G and D); Karatejaq 1 (as in the record),
+2 (a fourth lower, bigger room, shut at 330 ms); PVCBlock 1 and 2 (with the breath). Sounds with something before the beat have to be
+started early by the sequencer, as Stretch & Snap already is.
+
+**Also:** the kick made deep (on F), a short kick after the second one in Karatejaq (on C), the rubber snare with the same depth, and
+the clank brighter (4 to 12 dB more above 1 kHz), ringing longer and standing in a space.
+
 ## Open
 
-1. Which version of each of the seven, and what should change.
+1. Which version of each sound, and what should change. (On the clank: the second was too dark and dry.)
 2. The old 84: stay as an older set, so that saved sets sound as before (recommended), or go.
 3. All new sounds on notes of C minor, so that kits don't rub (as done in the seven), or every one on C.
