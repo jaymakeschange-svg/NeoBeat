@@ -182,8 +182,10 @@ public:
 
     // Collect the hits inside [ppqStart, ppqStart + block). laneMask: which lanes (bit per lane).
     // shiftBeats moves every hit later (negative: earlier), for layers that follow a lane off the beat.
+    // slip: where the last block ended, against ppqStart, when the clock is a hair off from block to block (a host's can be):
+    // the block then begins where the last one ended. A step right there is played once, not twice and not left out.
     void collect (double ppqStart, double bpm, int numSamples, bool playing, float swing, float semis, std::vector<SeqEvent>& out,
-                  uint32_t laneMask = 0xffffu, double shiftBeats = 0.0) noexcept
+                  uint32_t laneMask = 0xffffu, double shiftBeats = 0.0, double slip = 0.0) noexcept
     {
         (void) semis;
         if (! playing || numSamples <= 0 || bpm <= 0.0) return;
@@ -199,7 +201,7 @@ public:
         while (at < ppqEnd + reach && guard++ < 64)
         {
             const Where w = whereAt (at);
-            collectStretch (w, ppqStart, ppqEnd, ppqPerSample, numSamples, bpm, swing, laneMask, shiftBeats, out);
+            collectStretch (w, ppqStart, ppqEnd, ppqPerSample, numSamples, bpm, swing, laneMask, shiftBeats, slip, out);
             if (w.end >= 1.0e17) break;
             at = std::max (w.end, at + 1.0e-9);
         }
@@ -226,6 +228,7 @@ public:
     }
 
 private:
+    static constexpr double kHair = 1.0e-9;       // beats: far below a sample, far above what adding up blocks rounds off
     struct GridEvent { int step = 0, span = 1; float frac = 0.0f, nudge = 0.0f; int pad = 0; float velocity = 0.0f; int sub = 0; };
 
     // A hit sits a fraction of the way across `span` steps (a triplet roll spans an even, unswung 8th).
@@ -236,21 +239,25 @@ private:
     }
 
     void collectStretch (const Where& w, double ppqStart, double ppqEnd, double ppqPerSample, int numSamples, double bpm, float swing,
-                         uint32_t laneMask, double shiftBeats, std::vector<SeqEvent>& out) noexcept
+                         uint32_t laneMask, double shiftBeats, double slip, std::vector<SeqEvent>& out) noexcept
     {
         const double loop = sceneBeats (w.scene);
+        // A block ends a hair early, exactly as much as the next one begins early. With that room at its start alone, a step
+        // that fell on the line between two blocks was in both, and was struck twice: at 125 bpm, 48 kHz and blocks of 512
+        // that was half of the beats.
+        const double from = ppqStart + slip - kHair, to = ppqEnd - kHair;
         for (const auto& e : grid[(size_t) w.scene])
         {
             if (((laneMask >> e.pad) & 1u) == 0) continue;
             const double nominal = swungStepStart (e.step, swing);
             const double p = position (e.step, e.span, e.frac, e.nudge, swing) - preroll[(size_t) e.pad] * bpm / 60.0 + shiftBeats;
             // the lap of this scene's loop that puts the hit inside the block
-            const double k = std::ceil ((ppqStart - w.origin - p) / loop - 1.0e-9);
+            const double k = std::ceil ((from - w.origin - p) / loop - 1.0e-9);
             for (double kk = k; ; kk += 1.0)
             {
                 const double at = w.origin + p + kk * loop;
-                if (at >= ppqEnd) break;
-                if (at < ppqStart - 1.0e-9) continue;
+                if (at >= to) break;
+                if (at < from) continue;
                 const double nom = w.origin + nominal + kk * loop;
                 if (nom < w.start - 1.0e-9 || nom >= w.end - 1.0e-9) continue;   // that lap belongs to another stretch
                 SeqEvent ev;
