@@ -1,0 +1,4 @@
+# Big Room Kick: the deep one in a hall, held and shut at 420 ms
+like=kick_deep
+body=1.5 air=0.95 airSize=1.75 airGateMs=420 airFadeMs=40 airT60=2.6 airPreMs=16 airDamp=6000 airSlam=0.65
+hiss=0.045 hissHoldMs=260 hissGateMs=415 length=2

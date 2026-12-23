@@ -1,0 +1,5 @@
+# Ding: the long clear tone of Karatejaq, on F, two of them a hair apart so that it beats
+from=lab/ih_ding noteHz=1396.913
+own=0.3 ownLow=700 ownHigh=9000 body=0 mallet=0.7 malletMs=0.5 rub=0.4 rubMs=2 rubHz=9000 direct=0.2
+s1=0.5 s1Ratio=1 s1T60=1.1 s1High=0.7 s1Spread=2 s1Pan=-0.3 s2=0.42 s2Ratio=1.0035 s2T60=0.9 s2High=0.7 s2Spread=2 s2Pan=0.3
+air=0.45 airWide=0.9 airGateMs=700 airFadeMs=600 airT60=1.7 airSlam=0.2 airLow=500 airDamp=9000 airSize=1.4 airPreMs=12 warm=0.15 level=1.3 length=1.7

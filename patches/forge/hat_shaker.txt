@@ -1,0 +1,5 @@
+# Shaker: the grains go up, then land
+from=none noteHz=1046.5
+leadMs=42 lead=0.3 l1=-40 l2=-24 l3=-11 l4=-2 l5=0 l6=-6 leadRise=14
+hiss=0.75 h1=-36 h2=-22 h3=-9 h4=0 h5=0 h6=-6 hissAttackMs=9 hissHoldMs=8 hissT60=0.14 hissTop=0.9 hissWide=0.5 hissLow=1600
+air=0.25 airWide=0.8 airGateMs=120 airFadeMs=60 airT60=0.5 airSlam=0.2 airLow=900 airDamp=9000 airSize=0.5 airPreMs=3 warm=0.1 length=0.35

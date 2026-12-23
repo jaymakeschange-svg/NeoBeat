@@ -1,0 +1,3 @@
+# Tight Snare: Karatejaq's, shut at 105 ms and brighter
+like=snare_karatejaq
+gateMs=105 gateFadeMs=20 airGateMs=120 airFadeMs=30 airSize=0.7 hissT60=0.34 h4=3 h5=2.5 bodyDropMs=9 bodyHold=6 length=0.3

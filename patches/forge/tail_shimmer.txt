@@ -1,0 +1,3 @@
+# Shimmer Tail: the metal tail, swaying a little for as long as it lasts
+like=metal_tail
+from=round4/C6_shimmer ownSemis=0 own=1 wob=0.14 wobHz=4.6 wobT60=3 s1Ratio=2.9966 s1Spread=2.03 s2Ratio=4 s2Spread=2.24 airT60=3 airGateMs=1700 airFadeMs=1500 length=3.8

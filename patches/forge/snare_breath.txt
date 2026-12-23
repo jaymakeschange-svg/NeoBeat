@@ -1,0 +1,3 @@
+# Snare Breath: Karatejaq's, with a breath that swells into it over 120 ms
+like=snare_karatejaq
+leadMs=120 lead=0.4 l1=-20 l2=-10 l3=-4 l4=-1 l5=0 l6=-4 leadRise=22

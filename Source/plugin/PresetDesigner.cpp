@@ -302,10 +302,13 @@ bool PresetDesigner::poll()
 std::pair<int, float> PresetDesigner::stockFor (const Candidate& c, int l) const
 {
     const auto& lib = proc.library();
-    int sound = nb::kitPadSettings (lib, c.own, l).sound;
+    // (the designer names one of the four older kits: rubber, metal, latex or learned. The newer kit of its kind plays: Karatejaq,
+    // Iron Yard, Latex Room, PVCBlock)
+    static constexpr int newer[] = { nb::kFirstKit, nb::kFirstKit + 3, nb::kFirstKit + 4, nb::kFirstKit + 2 };
+    int sound = nb::kitPadSettings (lib, newer[juce::jlimit (0, 3, c.own)], l).sound;
     if (l == 15 && c.city)
     {
-        static const char* city[] = { "r6/horn_bonk", "r6/bell_clank", "r6/drill_hat", "r6/brake_stab", "r6/train_door" };
+        static const char* city[] = { "forge/horn", "forge/clank_bell", "forge/hat_iron", "forge/brake_stab", "forge/train_door" };
         sound = std::max (0, lib.find (city[c.seed % 5]));
     }
     return { sound, juce::jlimit (-9.0f, 14.0f, nbk::kKitLoudness - nb::loudnessOfStock (lib.sounds[(size_t) sound].id)) };
@@ -358,7 +361,7 @@ void PresetDesigner::balance (std::vector<Card>& cards, std::vector<Audio>& got)
     auto work = [&]
     {
         constexpr float sr = 48000.0f;
-        auto voice = std::make_unique<nb::PadVoice>(); voice->prepare (sr, nb::RateTables::of (lib.tables.rubbers, sr));
+        nb::ForgePool forges; forges.prepare (sr, 2); auto voice = std::make_unique<nb::PadVoice>(); voice->prepare (sr, nb::RateTables::of (lib.tables.rubbers, sr), forges);
         for (int i = next.fetch_add (1); i < (int) cards.size() && ! threadShouldExit(); i = next.fetch_add (1))
         {
             auto& c = cards[(size_t) i].c;
@@ -374,7 +377,7 @@ void PresetDesigner::balance (std::vector<Card>& cards, std::vector<Audio>& got)
                     ps.sample = got[(size_t) p.sound]; ps.sampleRms = rms[(size_t) p.sound]; ps.useSample = ps.sample != nullptr;
                     if (! ps.useSample) continue;
                 }
-                else { const auto own = stockFor (c, l); ps.sound = own.first; ps.levelDb = own.second; }
+                else { const auto own = stockFor (c, l); ps.sound = own.first; ps.levelDb = own.second; if (ps.space <= 0.0f && lib.sounds[(size_t) ps.sound].hasRoom) ps.space = -1.0f; }
                 nb::PadAlgo algo; algo.type = p.algo; algo.amount = p.algoAmount; algo.mix = p.algoMix;
                 h[(size_t) l] = strike (*voice, lib, ps, algo, sr);
             }
@@ -412,6 +415,7 @@ std::unique_ptr<juce::XmlElement> PresetDesigner::stateOf (const Candidate& c) c
         v[pre + "level"] = level; v[pre + "choke"] = (float) p.choke; v[pre + "bands"] = p.bands;
         tone.hollowOn = p.v[nsd::Hollow] > 0.0f;
         tone.spaceOn = p.space > 0.0f; if (tone.spaceOn) tone.space = p.space;
+        if (p.sound < 0 || p.sound >= (int) sounds.size()) proc.spaceWithSound (tone, (int) v[pre + "sound"], -1);      // a stock sound's own room
         tone.place = p.place;
         if (p.algo > 0) { auto& a = P->mod.algos[(size_t) l]; a.type = p.algo; a.amount = p.algoAmount; a.mix = p.algoMix; }
     }

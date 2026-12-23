@@ -1,0 +1,3 @@
+# High Block: a short piece, on F above
+like=block
+noteHz=174.614 bodyHold=12 box1Hz=330 box2Hz=640 box3Hz=1250 gateMs=95 airGateMs=125 airFadeMs=40 airSize=0.7 length=0.3

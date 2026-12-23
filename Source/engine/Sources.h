@@ -1,7 +1,8 @@
 // NeoBeat — what a pad plays before its effects: an engine patch (Rounds 4/5 and
 // the IronHead-style knock/ding), a live Round 6 city recipe, or the user's own
 // sample. All three render stereo frames on demand, so the hollow chain can pull
-// them at its own (stretched) pace.
+// them at its own (stretched) pace. The sounds of December 2026 (Forge) take one of the others as
+// their strike.
 #pragma once
 
 #include "../dsp/PatchText.h"
@@ -12,6 +13,7 @@
 #include "../dsp/Hollow.h"
 #include "../dsp/MaterialBody.h"
 #include "../dsp/Friction2.h"
+#include "../dsp/ForgeVoice.h"
 #include "../neobeat/dsp/LiveFriction.h"
 #include "MaterialData.h"
 #include "../dsp/SincReader.h"
@@ -100,11 +102,13 @@ struct SharedTables
 class HitSource final : public StereoSource
 {
 public:
-    enum class Kind { None, Patch, Recipe, Sample, Body, Stretch };
+    enum class Kind { None, Patch, Recipe, Sample, Body, Stretch, Forge };
 
     // Everything asks for its memory here, not at a hit.
-    void prepare (float sampleRate, std::shared_ptr<const RateTables> tables)
+    // forges: the forge voices of the engine it belongs to (null: it can't play the sounds that need one)
+    void prepare (float sampleRate, std::shared_ptr<const RateTables> tables, ForgePool* forges = nullptr)
     {
+        forge = nullptr; pool = forges;          // (whoever made the pool anew has let go of the old one first: letGo)
         sr = sampleRate;
         voice.prepare (sr);
         layerVoice.prepare (sr);
@@ -261,33 +265,35 @@ public:
         }
     }
 
-    void stop() noexcept { kind = Kind::None; }
-
-    bool isActive() const noexcept override
+    // A sound of the forge. The old sound that strikes it, if it has one, is started right after this in the usual way (strikeWith);
+    // strikeGain brings that one to the level the settings were made for.
+    void startForge (const ForgeSpec& spec, float velocity, float semis, float decay, uint32_t seed, float room, bool fromHit = false) noexcept
     {
-        switch (kind)
-        {
-            case Kind::Patch: return voice.isActive();
-            case Kind::Sample: return sample != nullptr && pos < std::min (len, fadeStart + fadeLen);
-            case Kind::Recipe: return (float) n / sr < recipeLen;
-            case Kind::Body: return body.isActive();
-            case Kind::Stretch: return stretch.isActive();
-            default: return false;
-        }
+        kind = Kind::None; strikeKind = Kind::None;
+        if (pool == nullptr) return;
+        if (forge == nullptr) forge = pool->take (&forge);
+        if (forge == nullptr) return;
+        forge->voice.start (spec, velocity, semis, decay, seed, room, fromHit); kind = Kind::Forge;
     }
+    template <typename Start> void strikeWith (float level, Start&& start) noexcept
+    {
+        if (kind != Kind::Forge) return;
+        start(); strikeKind = kind; strikeGain = level; kind = Kind::Forge;
+    }
+
+    void stop() noexcept { kind = Kind::None; ForgePool::give (forge); }
+    void letGo() noexcept { stop(); pool = nullptr; }
+
+    bool isActive() const noexcept override { return kind == Kind::Forge ? forge != nullptr && forge->voice.isActive() : sounds (kind); }
 
     void renderFrame (float& l, float& r) noexcept override
     {
+        if (kind != Kind::Forge) { frame (kind, l, r); return; }
         l = r = 0.0f;
-        switch (kind)
-        {
-            case Kind::Patch: voice.render (l, r); break;
-            case Kind::Sample: renderSample (l, r); break;
-            case Kind::Recipe: renderRecipe (l, r); break;
-            case Kind::Body: body.process (l, r); break;
-            case Kind::Stretch: stretch.process (l, r); break;
-            default: break;
-        }
+        if (forge == nullptr) { kind = Kind::None; return; }         // another hit needed its place
+        float a = 0.0f, b = 0.0f;
+        if (strikeKind != Kind::None && forge->voice.wantsStrike()) { if (sounds (strikeKind)) frame (strikeKind, a, b); else strikeKind = Kind::None; }
+        forge->voice.process (a * strikeGain, b * strikeGain, l, r);
     }
 
     // Nominal length of a recipe (seconds, at Decay 1): the lab's buffer length.
@@ -308,6 +314,33 @@ public:
     }
 
 private:
+    bool sounds (Kind k) const noexcept
+    {
+        switch (k)
+        {
+            case Kind::Patch: return voice.isActive();
+            case Kind::Sample: return sample != nullptr && pos < std::min (len, fadeStart + fadeLen);
+            case Kind::Recipe: return (float) n / sr < recipeLen;
+            case Kind::Body: return body.isActive();
+            case Kind::Stretch: return stretch.isActive();
+            default: return false;
+        }
+    }
+
+    void frame (Kind k, float& l, float& r) noexcept
+    {
+        l = r = 0.0f;
+        switch (k)
+        {
+            case Kind::Patch: voice.render (l, r); break;
+            case Kind::Sample: renderSample (l, r); break;
+            case Kind::Recipe: renderRecipe (l, r); break;
+            case Kind::Body: body.process (l, r); break;
+            case Kind::Stretch: stretch.process (l, r); break;
+            default: break;
+        }
+    }
+
     static float toneRatio (float toneShift) noexcept { return std::exp2 (1.5f * toneShift); }
 
     void renderSample (float& l, float& r) noexcept
@@ -375,6 +408,7 @@ private:
     Horn horn; Bell bell; Drill drill; TireScreech screech; DogBark bark; BrakeSqueal brake; Jet jet; DoorHiss hiss;
     WaveVoice wave; CycleVoice cycle; ModalBody modal;
     MaterialBody body; StretchVoice stretch;
+    ForgePool* pool = nullptr; ForgePool::Slot* forge = nullptr; Kind strikeKind = Kind::None; float strikeGain = 1.0f;
     std::shared_ptr<const RateTables> rateTables;
     float hornMix = 0, hornL = 0, hornR = 0, bellMix = 0, bellL = 0, bellR = 0, drillMix = 0, drillL = 0, drillR = 0;
     float screechMix = 0, screechL = 0, screechR = 0, barkMix = 0, barkL = 0, barkR = 0, brakeMix = 0, brakeL = 0, brakeR = 0;

@@ -2,6 +2,9 @@
 // way a host plays it, so that two builds can be compared preset by preset with
 // tools/compare_renders.py. Linux, headless. Built with -DNEOBEAT_SNAPSHOT=ON.
 //
+//   NeoBeatRender --kits <outdir> [apart|older]  every newer stock kit on a pattern that shows it: two bars of its
+//                                            kicks and snares alone, then two bars of all of it. apart: a file
+//                                            for each lane instead. older: the four kits before them, the same way
 //   NeoBeatRender <outdir> [bars] [only]     only: categories (pattern, kit, oneshot, draw, sample,
 //                                            modalgo) separated by commas, or category:index for one
 //
@@ -344,6 +347,56 @@ bool writeWav24 (const juce::File& f, const juce::AudioBuffer<float>& b)
     std::fclose (out);
     return true;
 }
+
+// apart: one file for each lane that plays, all of the pattern, to see how loud each sound sits in its kit
+int kitDemos (const juce::File& outDir, bool apart, bool older)
+{
+    // which pattern shows which kit (nb::patternPreset): one whose percussion is what that kit is about, and not too busy
+    static constexpr int pattern[] = { 31, 33, 29, 36, 41, 8, 40, 39, 18, 26, 47, 22 };
+    outDir.createDirectory();
+    for (int k = older ? 0 : nb::kFirstKit; k < (older ? nb::kFirstKit : (int) nb::kits().size()); ++k)
+    {
+        const int pt = pattern[(size_t) (older ? k : k - nb::kFirstKit) % std::size (pattern)]; const auto preset = nb::patternPreset (pt);
+        auto proc = std::make_unique<NeoBeatProcessor>(); PlayHead ph; proc->setPlayHead (&ph);
+        proc->setPlayConfigDetails (0, 2, kRate, kBlock); proc->prepareToPlay (kRate, kBlock); proc->renderer().stop();
+        proc->loadKit (k); proc->loadPreset (pt); ph.bpm = preset.tempo;
+        auto rest = [&proc] (bool on) { for (int p = 4; p < 16; ++p) proc->setParam (proc->paramId (p, "mute"), on ? 0.0f : 1.0f); };
+        rest (false); prepare (*proc);
+        if (apart)
+        {
+            const juce::String kit (nb::kits()[(size_t) k].name); rest (true); prepare (*proc);
+            for (int lane = 0; lane < nb::kNumPads; ++lane)
+            {
+                for (int p = 0; p < nb::kNumPads; ++p) proc->setParam (proc->paramId (p, "mute"), p == lane ? 0.0f : 1.0f);
+                const int len = (int) ((8.0 * 60.0 / ph.bpm + kTailSeconds) * kRate); juce::AudioBuffer<float> one (2, len), part (2, kBlock); juce::MidiBuffer none; one.clear();
+                for (int pos = 0; pos < len; pos += kBlock)
+                {
+                    const int n = std::min (kBlock, len - pos); ph.ppq = (double) pos / kRate * ph.bpm / 60.0; ph.playing = ph.ppq < 8.0;
+                    part.setSize (2, n, false, false, true); proc->processBlock (part, none); none.clear();
+                    for (int c = 0; c < 2; ++c) one.copyFrom (c, pos, part, c, 0, n);
+                }
+                if (one.getMagnitude (0, len) < 1.0e-4f) continue;
+                const auto id = proc->library().sounds[(size_t) (int) proc->apvts.getRawParameterValue (proc->paramId (lane, "sound"))->load()].id;
+                if (! writeWav24 (outDir.getChildFile (juce::String (k - nb::kFirstKit + 1).paddedLeft ('0', 2) + " " + juce::String (lane + 1).paddedLeft ('0', 2) + " " + juce::String (id).fromLastOccurrenceOf ("/", false, false) + ".wav"), one)) return 1;
+            }
+            proc->setPlayHead (nullptr); std::printf ("%2d  %s\n", k - nb::kFirstKit + 1, kit.toRawUTF8()); std::fflush (stdout); continue;
+        }
+        const double beats = 16.0; const int total = (int) ((beats * 60.0 / ph.bpm + kTailSeconds) * kRate);
+        juce::AudioBuffer<float> out (2, total), buf (2, kBlock); out.clear(); juce::MidiBuffer midi; bool all = false;
+        for (int pos = 0; pos < total; pos += kBlock)
+        {
+            const int n = std::min (kBlock, total - pos); ph.ppq = (double) pos / kRate * ph.bpm / 60.0; ph.playing = ph.ppq < beats;
+            if (! all && ph.ppq + 0.2 > 8.0) { all = true; rest (true); prepare (*proc); }
+            buf.setSize (2, n, false, false, true); proc->processBlock (buf, midi); midi.clear();
+            for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, n);
+        }
+        proc->setPlayHead (nullptr);
+        const juce::String name (nb::kits()[(size_t) k].name); const float peak = std::max (out.getMagnitude (0, 0, total), out.getMagnitude (1, 0, total));
+        if (! writeWav24 (outDir.getChildFile (juce::String (k - nb::kFirstKit + 1).paddedLeft ('0', 2) + " " + name + ".wav"), out)) return 1;
+        std::printf ("%2d  %-18s on %-22s %.0f bpm, peak %6.2f dBFS\n", k - nb::kFirstKit + 1, name.toRawUTF8(), preset.name.c_str(), ph.bpm, juce::Decibels::gainToDecibels (peak, -200.0f)); std::fflush (stdout);
+    }
+    return 0;
+}
 } // namespace
 
 int main (int argc, char** argv)
@@ -358,6 +411,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n       NeoBeatRender --bench\n"); return 1; }
     if (std::string (argv[1]) == "--bench") { const int r = bench(); sharedDir.deleteRecursively(); return r; }
+    if (std::string (argv[1]) == "--kits" && argc > 2) { const int r = kitDemos (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc > 3 && std::string (argv[3]) == "apart", argc > 3 && std::string (argv[3]) == "older"); sharedDir.deleteRecursively(); return r; }
     const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]);
     const int bars = argc > 2 ? std::max (1, std::atoi (argv[2])) : 4;
     const std::string only = argc > 3 ? argv[3] : "";

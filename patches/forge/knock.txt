@@ -1,0 +1,5 @@
+# Knock: a knuckle on a hollow door
+from=lab/ih_knock noteHz=195.998
+own=1.2 ownLow=190 ownHigh=7000 body=0.8 bodyDrop=8 bodyDropMs=8 bodyT60=0.13 bodyHold=5 bodyBend=1.2 mallet=1.5 malletMs=1.2 direct=0.3 rub=0.5 rubMs=3 rubHz=5000
+box=1.3 box1Hz=240 box1Q=3 box1=1 box2Hz=520 box2Q=3 box2=1 box3Hz=1100 box3Q=3 box3=0.7 s1=0.3 s1Ratio=1 s1T60=0.2 s1High=0.3 s1Spread=2.5 s1Pan=-0.1
+air=0.45 airWide=0.6 airGateMs=220 airFadeMs=70 airT60=1 airSlam=0.4 airLow=170 airDamp=6000 airSize=0.9 airPreMs=6 into=0.8 warm=0.2 level=1.2 length=0.5

@@ -1,0 +1,6 @@
+# Zap Kick: after the kick of AEON_BEAT. From 8 kHz down to its note within a tenth of a second, and gone
+like=kick_deep
+from=none noteHz=58.27
+body=1.8 bodyAttack=0.0001 bodyHold=46 bodyT60=0.24 bodyPunch=0.7 bodyPunchT60=0.1 bodyDrop=30 bodyDropMs=26 bodyZap=50 bodyZapMs=6 bodySigh=1
+mallet=0.8 malletMs=0.6 direct=0.8 rub=1.2 rubMs=3 rubHz=9000 s1=0 s2=0 box=0.7
+hiss=0.03 hissHoldMs=70 hissGateMs=120 air=0.35 airGateMs=130 airFadeMs=50 airT60=0.9 gateMs=125 gateFadeMs=40 low=0 length=0.4

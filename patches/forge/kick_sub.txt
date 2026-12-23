@@ -1,0 +1,6 @@
+# Sub Kick: soft at the start, nearly all sub
+like=kick_round
+noteHz=43.654 hertz=0
+body=1.2 bodyAttack=0.003 bodyDrop=13 bodyDropMs=16 bodyZap=0 bodySigh=1.5 bodySighMs=90 bodyT60=1.5 bodyPunch=0.25 bodyBend=1
+own=0.6 mallet=0.8 malletMs=4 rub=0.5 rubMs=5 rubHz=3000 direct=0.2 box=0.9
+air=0.18 airWide=0.5 airGateMs=240 airT60=1 airLow=110 airDamp=4000 low=2 lowHz=70 length=2.4

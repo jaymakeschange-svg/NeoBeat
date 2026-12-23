@@ -1,0 +1,3 @@
+# Tight Kick: the short one, higher and over in 80 ms
+like=kick_short
+noteHz=77.782 bodyHold=38 bodyDrop=24 bodyDropMs=15 gateMs=70 gateFadeMs=26 airGateMs=85 airFadeMs=40 airSize=0.6 hissGateMs=75

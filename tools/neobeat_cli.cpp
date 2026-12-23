@@ -4,7 +4,8 @@
 //   neobeat_cli list
 //   neobeat_cli sound <id|index> <out.wav> [velocity] [hollow] [tune] [decay] [tone] [evolve] [seconds]
 //   neobeat_cli r6 <outdir>                      every Round 6 recipe, dry and hollow
-//   neobeat_cli calibrate <Calibration.h>        level-match every sound, write the table
+//   neobeat_cli calibrate <Calibration.h> [all]  level-match every sound that has no line in the table yet, and write
+//                                                it. The others keep theirs: saved sets hold lanes mixed to them.
 //   neobeat_cli preset <index> <out.wav> [bars] [kit]   render a sequencer preset
 //   neobeat_cli presets <outdir> [bars]          render all presets
 //   neobeat_cli bench                            real-time cost of the busiest preset
@@ -229,12 +230,21 @@ int main (int argc, char** argv)
         for (size_t i = 0; i < lib.sounds.size(); ++i)
         {
             const auto& sd = lib.sounds[i];
+            bool known = false;
+            for (const auto& c : nb::kCalibration)
+                if (sd.id == c.id && ! (argc > 3 && std::string (argv[3]) == "all"))
+                {
+                    char line[256]; std::snprintf (line, sizeof line, "    { \"%s\", %.2ff, %.2ff, %.5ff, %.5ff },\n", c.id, c.trimDb, c.hollowTrimDb, c.levelRms, c.peakRef);
+                    out += line; known = true;
+                }
+            if (known) continue;
             const float len = sd.kind == nb::HitSource::Kind::Recipe ? sd.hollow.length : 4.0f;
             // measure untrimmed: temporarily zero this sound's trims
             auto& mut = const_cast<nb::SoundDef&> (sd);
             const float oldTrim = mut.trimDb, oldHollow = mut.hollowTrimDb;
             mut.trimDb = 0.0f; mut.hollowTrimDb = 0.0f;
             nb::PadSettings ps; ps.sound = (int) i; ps.hollow = 0.0f;
+            if (sd.hasRoom) ps.space = -1.0f;         // with the room it was made in: that is how a lane plays it
             std::vector<float> L, R;
             // 1. raw hit (no character): the hollow shaper's RMS reference and the drive's peak reference
             ps.character = false;
@@ -267,7 +277,9 @@ int main (int argc, char** argv)
             ps.hollow = 0.0f; renderPad (e, ps, 1.0f, len, L, R); const float dryPk = peakDb (L, R);
             ps.hollow = 1.0f; renderPad (e, ps, 1.0f, len, L, R); const float wetPk = peakDb (L, R);
             const float hollowTrim = dryDb - wetDb;
-            const float trim = std::min (target - dryDb, std::min (peakCap - dryPk, peakCap - (wetPk + hollowTrim)));
+            // the older sounds were levelled with Body, Fat and Space on, which a lane has switched off since 18 December: without
+            // them they are heard at about -22 (the middle of the 84). The forge's are set level with that
+            const float trim = std::min ((sd.kind == nb::HitSource::Kind::Forge ? -22.0f : target) - dryDb, std::min (peakCap - dryPk, peakCap - (wetPk + hollowTrim)));
             mut.trimDb = oldTrim; mut.hollowTrimDb = oldHollow;
             char line[256];
             std::snprintf (line, sizeof line, "    { \"%s\", %.2ff, %.2ff, %.5ff, %.5ff },\n", sd.id.c_str(), trim, hollowTrim, rms, mut.peakRef);

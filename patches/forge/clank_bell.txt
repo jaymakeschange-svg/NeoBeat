@@ -1,0 +1,3 @@
+# Bell Clank: each string with a bell's third above its octave: C, E flat, G, B flat
+like=clank
+s1Ratio=1 s1Spread=2.378 s1T60=2.2 s2Ratio=1.4983 s2Spread=2.378 s2T60=1.9 place=0.4 own=1.2 airGateMs=700 airFadeMs=600 length=2.6

@@ -1,0 +1,3 @@
+# Whip Snare: hardly any noise, a crack that falls a long way
+like=snare_shutter
+noteHz=146.832 body=1.3 bodyDrop=52 bodyDropMs=12 bodyZap=18 bodyZapMs=3 bodyT60=0.2 hiss=0.12 hissAttackMs=12 gateMs=170 air=0.42 airGateMs=220 airFadeMs=60

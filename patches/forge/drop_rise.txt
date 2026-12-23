@@ -1,0 +1,3 @@
+# Rising Drop: the same thing backwards, up onto C
+like=liquid_drop
+bodyDrop=-16 bodyDropMs=110 s1Drop=-14 s2Drop=-14 dropMs=110 rise=-2 riseMs=220 own=1.3

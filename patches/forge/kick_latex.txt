@@ -1,0 +1,7 @@
+# Latex Kick: the deep one with a skin of latex, which wobbles as it falls
+like=kick_deep
+from=round5/R5_03_inner_tube_bonk
+own=1.2 ownSemis=0 ownLow=160 ownHigh=4500 ownFall=0.12 ownFloor=1100 ownBend=0.4
+bodyDrop=20 bodyDropMs=34 bodyZap=20 wob=1.6 wobHz=8.5 wobT60=0.5
+s1=0.4 s1Ratio=2 s1T60=0.6 s1High=0.1 s1Spread=2.02 s1Drop=9 s1Pan=-0.15 s2=0.3 s2Ratio=4 s2T60=0.5 s2High=0.15 s2Spread=2.03 s2Drop=-9 s2Pan=0.15 dropMs=80
+hiss=0

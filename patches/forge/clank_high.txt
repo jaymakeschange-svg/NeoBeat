@@ -1,0 +1,3 @@
+# High Clank: a fifth higher and lighter
+like=clank
+noteHz=195.998 ownSemis=6.2 body=0.5 bodyT60=0.25 s1T60=1.1 s2T60=0.9 airGateMs=380 airFadeMs=300 length=1.4

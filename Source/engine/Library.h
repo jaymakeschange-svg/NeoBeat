@@ -4,11 +4,15 @@
 //   Round 6    8 city one-shots, rebuilt as live recipes (Wave/Cycle/Chromaphone-
 //              style sources, city models and engine attacks)
 //   IronHead   the Bonk-style knock and Ding-style ping from the Round 6 demos
+//   The forge  83 sounds of December 2026: kicks, snares, clanks, hats, latex, blocks, bells and stabs, with
+//              the weight and the depth the user asked for (dsp/ForgeVoice.h, docs/STOCK-SOUNDS.md). The
+//              84 before them stay where they are, so that a saved set sounds as it did.
 // Each sound carries the hollow-chain settings it was demoed with (Round 6) or
 // a general hollow recipe tuned to its pitch (everything else).
 #pragma once
 
 #include "PatchData.h"
+#include "ForgeData.h"
 #include "Sources.h"
 #include "Calibration.h"
 #include <algorithm>
@@ -48,7 +52,10 @@ struct SoundDef
     BodyPlay bodyPlay;
     StretchPlay stretchPlay;
     int defaultPlace = -1;     // -1: NeoBeat's own short room (character Space); 0..7: a MaterialLab place
-    float preroll = 0.0f;      // stretch sounds: seconds from note-on to the snap (the sequencer starts them early)
+    float preroll = 0.0f;      // seconds from note-on to the hit itself, for a sound that has something before it (the sequencer starts it early)
+    // the forge: which settings, and the old sound that strikes it (-1: none)
+    int forge = -1, strike = -1;
+    bool hasRoom = false;      // it was made standing in a room of its own: on the lane's Space knob, half way is as it was made
 };
 
 class Library
@@ -119,6 +126,8 @@ public:
         addPatch ("lab/ih_ding", "IronHead Ding", "IronHead", patchById ("lab/ih_ding"));
 
         addMaterialLab();
+        firstForge = (int) sounds.size();
+        addForge();
 
         for (auto& s : sounds)
             for (const auto& c : kCalibration)
@@ -223,6 +232,29 @@ public:
         rubber ("snap/rub_zip", "Rubber Rub Zip", "rubber_tabs_05", P (0.5f, 2.5f));
     }
 
+    // The sounds of the forge, in the order of tools/embed_forge.py. A variation is read after the sound it varies.
+    void addForge()
+    {
+        forges.clear(); forges.reserve ((size_t) kNumForgeTexts);
+        auto textOf = [] (const std::string& id) { for (const auto& t : kForgeTexts) if (id == t.id) return std::string (t.text); return std::string(); };
+        for (const auto& t : kForgeTexts)
+        {
+            std::vector<std::string> line { t.text };
+            for (int deep = 0; deep < 6; ++deep)
+            {
+                ForgeSpec any; std::string from, like; parseForgeText (line.back(), any, from, like);
+                const std::string parent = like.empty() ? std::string() : textOf (like); if (parent.empty()) break;
+                line.push_back (parent);
+            }
+            ForgeSpec spec; std::string from, like; for (size_t k = line.size(); k-- > 0;) parseForgeText (line[k], spec, from, like);
+            SoundDef d; d.id = std::string ("forge/") + t.id; d.name = t.name; d.group = t.group; d.kind = HitSource::Kind::Forge;
+            d.forge = (int) forges.size(); d.strike = from.empty() || from == "none" ? -1 : find (from); if (d.strike < 0) spec.own = spec.strike = 0.0f;
+            d.pitchHz = spec.noteHz; while (d.pitchHz > 800.0f) d.pitchHz *= 0.5f; while (d.pitchHz < 40.0f) d.pitchHz *= 2.0f;
+            d.preroll = spec.leadMs * 0.001f; d.hasRoom = spec.air > 0.0f; d.hollow = mlHollow (d.pitchHz); d.hollow.length = clampf (spec.length, 0.4f, 3.0f);
+            forges.push_back (spec); sounds.push_back (d);
+        }
+    }
+
     static HollowSpec mlHollow (float pitchHz)
     {
         HollowSpec hs;
@@ -240,6 +272,8 @@ public:
 
     std::vector<SoundDef> sounds;
     std::vector<ls::Patch> patches;
+    std::vector<ForgeSpec> forges;
+    int firstForge = 0;               // where the sounds of the forge begin in the list
     SharedTables tables;
 
     // Family voicing: rubber gets a short dark body and a hollow Wave tone,
@@ -248,6 +282,11 @@ public:
     {
         CharacterSpec c;
         auto has = [&] (const char* k) { return id.find (k) != std::string::npos; };
+        if (has ("forge/"))
+        {   // they have their weight and their room already: Space is that room's own knob, half way as it was made
+            c.body = 0.3f; c.fat = 0.3f; c.space = 0.5f; c.waveLayer = false; c.bodyT60 = 0.3f; c.bodyMaxHz = 600.0f;
+            return c;
+        }
         if (has ("ml/") || has ("snap/"))
         {   // the learned bodies have their own depth and space: only a touch of Wave fatness
             c.body = 0.0f; c.fat = has ("snap/") ? 0.1f : 0.15f; c.space = 0.0f; c.waveLayer = false;

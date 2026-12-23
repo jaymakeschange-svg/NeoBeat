@@ -1,0 +1,3 @@
+# Shutter Dark: the camera in a leather case
+like=snare_shutter
+noteHz=97.999 hissShift=-4 hissHigh=4200 hissHoldMs=40 bodyDropMs=11 bodyZap=20 gateMs=190 airGateMs=210 air=0.35 airDamp=3500 top=-4 topHz=4000

@@ -316,8 +316,9 @@ public:
                 it.tags = info.tags; it.layers = info.layers; it.tempo = info.tempo; it.swing = info.swing;
                 items.push_back (it);
             }
-            for (int k = 0; k < (int) nb::kits().size(); ++k)
+            for (int j = 0; j < (int) nb::kits().size(); ++j)
             {
+                const int k = (j + nb::kFirstKit) % (int) nb::kits().size();         // the newer kits first, the older ones after them
                 Item it; it.kind = Item::StockKit; it.index = k; it.name = juce::String (nb::kits()[(size_t) k].name); it.type = "kit";
                 it.key = "kit:" + juce::String (k); it.tags = { "kit" };
                 items.push_back (it);

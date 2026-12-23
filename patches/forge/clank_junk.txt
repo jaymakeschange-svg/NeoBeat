@@ -1,0 +1,4 @@
+# Junk: loose metal, partials that don't fit together, and rust
+like=clank
+from=round5/R5_05_junkyard_clank ownSemis=0 own=2.4
+s1Ratio=1.3348 s1Spread=2.6 s2Ratio=2.378 s2Spread=2.24 rub=1.8 rubMs=9 rubHz=9000

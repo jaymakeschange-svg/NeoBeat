@@ -1,0 +1,6 @@
+# Anvil: a heavy block of iron, F under C and A flat
+like=clank
+noteHz=87.307 ownSemis=-0.8 own=1.6
+body=1.3 bodyHold=24 bodyDrop=24 bodyT60=0.5
+s1=0.42 s1Ratio=3 s1T60=2.2 s1High=0.5 s1Spread=2.756 s2=0.36 s2Ratio=4.7568 s2T60=1.8 s2High=0.55 s2Spread=2.69 place=0.3
+air=0.6 airSize=1.5 airGateMs=600 airFadeMs=500 length=2.4

@@ -1,0 +1,5 @@
+# Tick Hat: after the one in Karatejaq. 25 ms, from 2 to 7 kHz
+from=none noteHz=1046.5
+hiss=0.7 h1=-30 h2=-14 h3=-2 h4=0 h5=-1 h6=-6 hissAttackMs=0.1 hissHoldMs=2 hissT60=0.1 hissTop=0.8 hissWide=0.3 hissLow=900
+mallet=0.4 malletMs=0.22 direct=0.9 s1=0.16 s1Ratio=1 s1T60=0.05 s1High=0.8 s1Spread=2.67 s1Pan=-0.2 s2=0.14 s2Ratio=1.4983 s2T60=0.05 s2High=0.8 s2Spread=2.4 s2Pan=0.2
+air=0.32 airWide=0.8 airGateMs=90 airFadeMs=45 airT60=0.5 airSlam=0.2 airLow=700 airDamp=9000 airSize=0.45 airPreMs=3 warm=0.1 length=0.25

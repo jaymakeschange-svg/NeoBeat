@@ -1,0 +1,3 @@
+# Low Pipe: a long one, on G below
+like=pipe
+noteHz=97.999 s1T60=1.1 s2T60=1 body=0.8 box1Hz=190 box2Hz=360 box3Hz=700 gateMs=320 airGateMs=335

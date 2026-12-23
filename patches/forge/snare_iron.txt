@@ -1,0 +1,6 @@
+# Iron Snare: the deep one on a sheet of iron, ringing on C and G
+like=snare_deep
+from=round4/A3_tight
+own=1 ownSemis=0 ownLow=500 hiss=0.42
+s1=0.5 s1Ratio=1.3348 s1T60=0.7 s1High=0.4 s1Spread=2.378 s1Pan=-0.3 s2=0.44 s2Ratio=2 s2T60=0.6 s2High=0.45 s2Spread=2.378 s2Pan=0.3 place=0.3
+gateMs=330 gateFadeMs=90 airGateMs=340 airFadeMs=90 length=0.7

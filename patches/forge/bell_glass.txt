@@ -1,0 +1,4 @@
+# Glass Bell: thin and high, C and G
+like=metal_tail
+from=lab/ih_ding noteHz=523.251 ownSemis=0 own=0.6 ownLow=600 ownHigh=12000 ownFloor=5000 body=0.25 bodyRatio=0.5 body2=0
+s1Ratio=1 s1Spread=2.756 s1T60=2.2 s1High=0.6 s2Ratio=1.4983 s2Spread=2.756 s2T60=1.9 s2High=0.65 malletMs=0.6 rubHz=9000 top=1 length=2.6

@@ -1,0 +1,3 @@
+# Floating Clank: comes up from below and sways
+like=clank
+from=round4/A1_buoyant_core ownSemis=0 rise=-5 riseMs=90 wob=0.25 wobHz=5 wobT60=0.9

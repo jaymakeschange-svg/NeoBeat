@@ -13,16 +13,22 @@ namespace ui
 // ------------------------------------------------------------------ a lane's menus, for its name here and in the inspector
 void soundMenu (Ctx& ctx, int p, juce::Component* from)
 {
-    juce::PopupMenu m; juce::String group; juce::PopupMenu sub; bool inIt = false;
-    const auto& sounds = ctx.proc.library().sounds; const int now = ctx.laneUsesSample (p) ? -1 : (int) ctx.lane (p, "sound");
-    auto close = [&] { if (sub.getNumItems() > 0) m.addSubMenu (group, sub, true, nullptr, inIt); sub.clear(); inIt = false; };
-    for (int i = 0; i < (int) sounds.size(); ++i)
+    juce::PopupMenu m, older; juce::String group; juce::PopupMenu sub; bool inIt = false, inOlder = false;
+    const auto& sounds = ctx.proc.library().sounds; const int now = ctx.laneUsesSample (p) ? -1 : (int) ctx.lane (p, "sound"), first = ctx.proc.library().firstForge;
+    // the sounds of December 2026 first, group by group; the 84 before them in a menu of their own under them
+    auto list = [&] (int from, int to, juce::PopupMenu& into)
     {
-        const juce::String g (sounds[(size_t) i].group);
-        if (g != group) { close(); group = g; }
-        sub.addItem (i + 1, sounds[(size_t) i].name, true, i == now); inIt = inIt || i == now;
-    }
-    close();
+        auto close = [&] { if (sub.getNumItems() > 0) into.addSubMenu (group, sub, true, nullptr, inIt); sub.clear(); inOlder = inOlder || (inIt && &into == &older); inIt = false; };
+        for (int i = from; i < to; ++i)
+        {
+            const juce::String g (sounds[(size_t) i].group);
+            if (g != group) { close(); group = g; }
+            sub.addItem (i + 1, sounds[(size_t) i].name, true, i == now); inIt = inIt || i == now;
+        }
+        close();
+    };
+    list (first, (int) sounds.size(), m); list (0, first, older);
+    m.addSeparator(); m.addSubMenu ("Older sounds", older, true, nullptr, inOlder);
     juce::PopupMenu::Options o; if (from != nullptr) o = o.withTargetComponent (from);
     m.showMenuAsync (o, [&c = ctx, p] (int r)
     {
@@ -598,7 +604,9 @@ private:
     void kitMenu()
     {
         juce::PopupMenu m; const auto& ks = nb::kits(); const int now = ctx.kitShown();
-        for (int i = 0; i < (int) ks.size(); ++i) m.addItem (i + 1, ks[(size_t) i].name, true, i == now);
+        for (int i = nb::kFirstKit; i < (int) ks.size(); ++i) m.addItem (i + 1, ks[(size_t) i].name, true, i == now);
+        juce::PopupMenu older; for (int i = 0; i < nb::kFirstKit; ++i) older.addItem (i + 1, ks[(size_t) i].name, true, i == now);
+        m.addSeparator(); m.addSubMenu ("Older kits", older, true, nullptr, now < nb::kFirstKit);
         juce::Component::SafePointer<DrumsDisplay> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&kit), [safe] (int r) { if (safe == nullptr || r <= 0) return; safe->ctx.loadKit (r - 1); safe->ctx.changed(); safe->ctx.commit(); });
     }

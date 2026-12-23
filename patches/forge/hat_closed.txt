@@ -1,0 +1,11 @@
+# Closed Hat
+from=round5/R5_09_metal_hat
+noteHz=1046.5
+own=0.55 ownSemis=0 ownLow=900 ownHigh=6500 ownT60=0.35 ownBend=0.3
+mallet=0.2 malletMs=0.6 rub=0.5 rubMs=6 rubHz=6000
+metal=0.6 metalHz=261.6 metalBand=3100 metalQ=1.0 metalT60=0.2 metalLow=1800 metalToStrings=0.3
+s1=0.12 s1Ratio=1 s1T60=0.14 s1High=0.7 s1Spread=2.378 s1Pan=-0.3 s2=0.08 s2Ratio=1.498 s2T60=0.16 s2High=0.8 s2Spread=2.67 s2Pan=0.3
+wires=0.95 wiresHz=3300 wiresQ=0.85 wiresLow=2000 wiresT60=0.24 wiresSnap=0.35 wiresSnapT60=0.05 wiresAttack=0.0008 wiresWide=0.4
+box=0.25 box1Hz=900 box1Q=2.5 box1=0.8 box2Hz=1600 box2Q=2.5 box2=1 box3Hz=2600 box3Q=3 box3=0.9
+air=0.3 airWide=0.8 airGateMs=150 airFadeMs=120 airT60=0.7 airSlam=0.2 airLow=500 airDamp=9000 airSize=0.6 airPreMs=4
+soft=0.8 top=-10 topHz=6000 warm=0.4 length=0.5

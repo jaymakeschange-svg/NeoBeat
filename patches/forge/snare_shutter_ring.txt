@@ -1,0 +1,9 @@
+# Shutter Ring: with its metal ringing on G and D
+from=none noteHz=195.998
+# the shutter with its metal ringing: G and D, each with a bell's third above it
+body=0.85 bodyRatio=0.6674 bodyHold=8 bodyT60=0.2 bodyPunch=0.5 bodyPunchT60=0.08 bodyAttack=0.00015 bodyDrop=40 bodyDropMs=8.5 bodyZap=22 bodyZapMs=3 bodySigh=0 bodyBend=1.2 bodyBias=0.3
+hiss=0.16 h1=-2 h2=0 h3=0 h4=0 h5=-3 h6=-10 hissAttackMs=4 hissHoldMs=22 hissT60=0.42 hissTop=0.8 hissWide=0.45
+rub=1.6 rubMs=8 rubHz=6000 mallet=0.6 malletMs=0.4
+s1=0.36 s1Ratio=2 s1T60=0.75 s1High=0.24 s1Spread=2.378 s1Pan=-0.35 s2=0.3 s2Ratio=2.9966 s2T60=0.6 s2High=0.28 s2Spread=2.378 s2Pan=0.35 place=0.4
+air=0.5 airGateMs=330 airFadeMs=90 airT60=1.4 airSlam=0.3 airLow=180 airDamp=9000 airSize=1.0 airPreMs=6
+warm=0.12 length=0.9 airWide=0.7 level=1.2 direct=0.8

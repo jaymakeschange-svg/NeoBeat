@@ -1,0 +1,5 @@
+# Latex Snare: a stretched skin snapping back
+like=snare_pvcblock
+from=round4/B2_snap noteHz=116.541
+own=1.4 ownSemis=0 ownLow=320 ownHigh=7000 ownT60=0.5 ownBend=0.4
+s1Drop=10 s2Drop=-7 dropMs=45 wob=0.8 wobHz=11 wobT60=0.3 hiss=0.42 h2=-3 hissHoldMs=35

@@ -1,0 +1,11 @@
+# Short Kick: after the second kick of Karatejaq, on C, shut at 120 ms
+from=r6/bark_kick
+noteHz=65.406
+# the short one of Karatejaq: falls from 800 Hz onto C, full for 80 ms, shut at 120
+body=1.7 bodyHold=72 bodyT60=0.5 bodyPunch=0.7 bodyPunchT60=0.15 bodyAttack=0.0002 bodyDrop=26 bodyDropMs=24 bodyZap=24 bodyZapMs=5 bodySigh=1.5 bodySighMs=70 bodyBend=2.6 bodyBias=0.35
+own=0.6 ownLow=250 ownHigh=6000 ownFall=0.08 ownFloor=1500 ownBend=0.5
+mallet=1.2 malletMs=2 rub=1.6 rubMs=4 rubHz=5600 direct=0.3
+box=1.1 box1Hz=150 box1Q=2.2 box1=1 box2Hz=300 box2Q=3 box2=1 box3Hz=700 box3Q=3.5 box3=0.8
+hiss=0.05 h1=-8 h2=-3 h3=0 h4=2 h5=1 h6=-4 hissAttackMs=10 hissHoldMs=80 hissT60=0.5 hissTop=0.8 hissWide=0.5 hissGateMs=125
+air=0.5 airWide=0.6 airGateMs=130 airFadeMs=60 airT60=1.1 airSlam=0.5 airLow=110 airDamp=8000 airSize=0.9 airPreMs=6
+gateMs=122 gateFadeMs=40 low=2 lowHz=80 warm=0.4 length=0.5

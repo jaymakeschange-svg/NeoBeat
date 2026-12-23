@@ -48,7 +48,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NeoBeatProcessor::createLayo
 
     StringArray soundNames;
     for (const auto& s : lib.sounds) soundNames.add (s.name);
-    const auto& kit = nb::kits()[0];
+    const auto& kit = nb::kits()[(size_t) nb::kFirstKit];
     for (int p = 0; p < kPads; ++p)
     {
         const auto& kp = kit.pads[(size_t) p];
@@ -104,7 +104,9 @@ NeoBeatProcessor::NeoBeatProcessor()
     }
     pattern.loadScene (0, nb::presets()[0].pattern);
     for (int s = 1; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = nb::presets()[0].pattern.length; pattern.loadScene (s, empty); }
-    hollowSwitchesFromKnobs();          // the default kit keeps the Hollow it was saved with
+    hollowSwitchesFromKnobs();          // the default kit keeps the Hollow it was saved with, and its sounds their rooms
+    for (int p = 0; p < kPads; ++p) spaceWithSound (project.lanes[(size_t) p], (int) getParam (paramId (p, "sound")), -1);
+    currentKit.store (nb::kFirstKit);
     setLatencySamples (1);              // the peak control's look-ahead at 44.1 and 48 kHz, for hosts that ask before prepareToPlay
     midiIn.reserve (1024);
     midiOut.reserve (2048);
@@ -425,6 +427,14 @@ void NeoBeatProcessor::laneEffectsOff (int pad)
     project.lanes[(size_t) pad] = nb::LaneTone();
 }
 
+void NeoBeatProcessor::spaceWithSound (nb::LaneTone& t, int sound, int was) const
+{
+    const auto& all = library().sounds;
+    auto roomy = [&all] (int i) { return i >= 0 && i < (int) all.size() && all[(size_t) i].hasRoom; };
+    if (roomy (sound)) { if (! t.spaceOn) { t.spaceOn = true; t.space = -1.0f; } }
+    else if (roomy (was) && t.space < 0.0f) t.spaceOn = false;
+}
+
 // A sample put on a lane plays as it is (fix N1, 18 Dec 2026): every lane effect off, and the knobs that colour a
 // sound - Tone, Drive and Decay - back where they leave it untouched. Tune, Evolve, Pan, Level and Width stay as the
 // lane had them; Hollow keeps its amount for when its switch is turned on.
@@ -718,6 +728,7 @@ void NeoBeatProcessor::loadKit (int index, bool quiet)
         clearSample (p);
         laneEffectsOff (p);
         project.lanes[(size_t) p].hollowOn = ps.hollow > 0.0f;     // the kit keeps the Hollow it was saved with
+        spaceWithSound (project.lanes[(size_t) p], ps.sound, -1);
     }
     currentKit.store (index);
     projectChanged();
@@ -856,7 +867,7 @@ bool NeoBeatProcessor::loadSample (int pad, const juce::File& file)
 
 void NeoBeatProcessor::clearSample (int pad)
 {
-    useSample[(size_t) pad].store (false);
+    if (useSample[(size_t) pad].exchange (false)) spaceWithSound (project.lanes[(size_t) pad], (int) getParam (paramId (pad, "sound")), -1);     // back to the library sound, with its room
     samples[(size_t) pad].reset(); notFound[(size_t) pad].clear();
     publishSamples();
     projectChanged();
@@ -978,11 +989,17 @@ float NeoBeatProcessor::laneValue (int drums, int pad, const char* name) const
 
 void NeoBeatProcessor::setLaneValue (int drums, int pad, const char* name, float value)
 {
-    if (drums <= 0 || drums > (int) project.drums.size()) { setParam (paramId (pad, name), value); return; }
+    if (drums <= 0 || drums > (int) project.drums.size())
+    {
+        const bool sound = juce::String (name) == "sound" && pad >= 0 && pad < kPads; const int was = sound ? (int) getParam (paramId (pad, name)) : -1;
+        setParam (paramId (pad, name), value);
+        if (sound) { spaceWithSound (project.lanes[(size_t) pad], (int) std::lround (value), was); projectChanged(); }
+        return;
+    }
     if (pad < 0 || pad >= kPads) return;
     auto& l = project.drums[(size_t) drums - 1].pads[(size_t) pad];
     const juce::String n (name);
-    if (n == "sound") { l.sound = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, (int) std::lround (value)); l.file.clear(); }
+    if (n == "sound") { const int was = l.sound; l.sound = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, (int) std::lround (value)); l.file.clear(); spaceWithSound (project.drums[(size_t) drums - 1].lanes[(size_t) pad], l.sound, was); }
     else if (n == "choke") l.choke = juce::jlimit (0, 4, (int) std::lround (value));
     else if (n == "mute") l.mute = value > 0.5f;
     else if (auto* f = laneField (l, n)) *f = value;
@@ -1003,7 +1020,7 @@ int NeoBeatProcessor::addDrumsLayer()
     nb::Pattern empty; empty.length = 32;
     for (int s = 0; s < nb::kNumScenes; ++s) copyPatterns[(size_t) d - 1].loadScene (s, empty);
     copyPatterns[(size_t) d - 1].edit.store (0);
-    loadKitInto (d, 0);
+    loadKitInto (d, nb::kFirstKit);
     return d;
 }
 
@@ -1075,6 +1092,7 @@ void NeoBeatProcessor::loadKitInto (int drums, int kit)
         c.pads[(size_t) p].mute = mute;
         c.lanes[(size_t) p] = nb::LaneTone();
         c.lanes[(size_t) p].hollowOn = c.pads[(size_t) p].hollow > 0.0f;     // the kit keeps the Hollow it was saved with
+        spaceWithSound (c.lanes[(size_t) p], c.pads[(size_t) p].sound, -1);
     }
     c.kit = kit;
     projectChanged();
@@ -1505,7 +1523,7 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
             if (si >= 0) setParam (paramId (p, "sound"), (float) si);
         }
     }
-    for (int p = 0; p < kPads; ++p) if (kit->lanes[(size_t) p].set) { laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = kit->lanes[(size_t) p].hollow > 0.0f; }
+    for (int p = 0; p < kPads; ++p) if (kit->lanes[(size_t) p].set) { laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = kit->lanes[(size_t) p].hollow > 0.0f; if (! useSample[(size_t) p].load()) spaceWithSound (project.lanes[(size_t) p], (int) getParam (paramId (p, "sound")), -1); }
     for (int s = 0; s < nb::kNumScenes; ++s) pattern.loadScene (s, kit->scenes[(size_t) s]);
     project.song = kit->song;
     setParam ("swing", kit->swing);
@@ -1869,6 +1887,7 @@ bool NeoBeatProcessor::loadKitFile (njq::Kit& kit, const juce::File& file, Apply
                 if (si >= 0) set (paramId (p, "sound"), (float) si);
             }
             laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = ln.hollow > 0.0f;
+            if (! ln.hasSample) spaceWithSound (project.lanes[(size_t) p], ln.stock.isNotEmpty() ? lib.find (ln.stock.toStdString()) : (int) getParam (paramId (p, "sound")), -1);
         }
     if ((lock & kLockPattern) == 0)
     {

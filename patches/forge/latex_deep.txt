@@ -1,0 +1,3 @@
+# Latex Deep: a big one, on F
+like=latex
+from=round4/B3_deep ownSemis=0 noteHz=43.654 body=0.95 bodyT60=1 bodyHold=35 s1Ratio=3 s2Ratio=6 box1Hz=170 box2Hz=350 box3Hz=720 airGateMs=460 airFadeMs=300 length=1.8

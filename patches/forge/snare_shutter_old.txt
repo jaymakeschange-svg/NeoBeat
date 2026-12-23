@@ -1,0 +1,9 @@
+# Shutter Old: a big old camera
+from=none noteHz=65.406
+# a big old camera: slower, a fifth lower, a heavy mirror and a deep room
+body=1.15 bodyHold=22 bodyT60=0.3 bodyPunch=0.5 bodyPunchT60=0.12 bodyAttack=0.0002 bodyDrop=44 bodyDropMs=14 bodyZap=20 bodyZapMs=4 bodySigh=0 bodyBend=1.8 bodyBias=0.35
+hiss=0.2 h1=2 h2=1 h3=0 h4=-1 h5=-5 h6=-13 hissAttackMs=5 hissHoldMs=30 hissT60=0.55 hissTop=0.85 hissWide=0.4 hissShift=-7
+leadMs=94 lead=0.15 l1=-1 l2=0 l3=-3 l4=-4 l5=-4 l6=-10 knock=0.42 knockHz=300 knockT60=0.05 knock2=0.1 knock2Ms=118 knock2Hz=900
+mallet=0.9 malletMs=0.9 box=0.9 box1Hz=170 box1Q=2.2 box1=1 box2Hz=310 box2Q=2.5 box2=0.9 box3Hz=560 box3Q=3 box3=0.6
+air=0.5 airGateMs=260 airFadeMs=25 airT60=1.1 airSlam=0.4 airLow=110 airDamp=5000 airSize=1.4 airPreMs=10
+gateMs=240 gateFadeMs=25 warm=0.2 length=0.5 airWide=0.55 hissHigh=9000 level=1.1 direct=0.6

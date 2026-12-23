@@ -1,0 +1,6 @@
+# Bubble: a small one, up a tenth and gone
+from=round5/R5_06_liquid_metal_drop noteHz=391.995
+own=0.35 ownLow=300 ownHigh=5000 ownT60=0.25
+body=0.9 bodyRatio=1 bodyDrop=-16 bodyDropMs=30 bodySigh=0 bodyT60=0.16 bodyPunch=0 bodyAttack=0.002 bodyBend=0.6 body2=0.3 body2Ratio=2.01 body2T60=0.1
+mallet=0.3 malletMs=0.8 s1=0.2 s1Ratio=1 s1T60=0.3 s1High=0.4 s1Spread=2.05 s1Drop=-14 dropMs=30
+air=0.55 airWide=0.9 airGateMs=260 airFadeMs=170 airT60=1 airSlam=0.25 airLow=250 airDamp=7000 airSize=0.9 airPreMs=6 warm=0.2 length=0.6

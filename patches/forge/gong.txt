@@ -1,0 +1,3 @@
+# Gong: low, slow and long, on F
+like=metal_tail
+from=round4/C7_gong ownSemis=0 noteHz=87.307 s1Spread=2.24 s2Spread=2.6 s1T60=4.6 s2T60=4 bodyT60=2 airGateMs=2200 airFadeMs=1900 airT60=3.4 length=5

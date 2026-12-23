@@ -1,0 +1,3 @@
+# Iron Hat: a drill turning over once
+like=hat_closed
+from=r6/drill_hat own=0.9 ownLow=700 ownHigh=7500 ownT60=0.35 metalHz=196 metalBand=2600 s1Spread=2.24

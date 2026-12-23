@@ -1,0 +1,4 @@
+# Jet Riser: up to C over three seconds, in a sky
+from=r6/jet_riser noteHz=65.406
+own=1.8 ownSemis=3 ownLow=60 ownHigh=11000 body=0
+air=0.6 airWide=1 airGateMs=3900 airFadeMs=1200 airT60=2.4 airSlam=0.3 airLow=150 airDamp=8000 airSize=1.8 airPreMs=16 low=2 warm=0.2 length=4.8

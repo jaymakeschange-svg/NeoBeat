@@ -1,0 +1,5 @@
+# Soft Kick: a felt mallet on a big drum
+like=kick_round
+hertz=0 bodyAttack=0.005 bodyDrop=7 bodyDropMs=18 bodyZap=0 bodySigh=1 bodyBend=0.7 bodyT60=0.8
+mallet=2.2 malletMs=7 rub=0.5 rubMs=6 rubHz=2200 direct=0.35 own=0.7 ownHigh=2600 box=1.3 box1Hz=95 box2Hz=180 box3Hz=330
+air=0.28 airWide=0.6 airGateMs=260 airFadeMs=120 airT60=0.8 airDamp=2500 airLow=100 length=1.5

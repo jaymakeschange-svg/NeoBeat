@@ -1,0 +1,4 @@
+# Breath Hat: after one in PVCBlock. Air more than metal, between 2 and 4 kHz, held a little
+from=none noteHz=1046.5
+hiss=0.8 h1=-30 h2=-18 h3=-3 h4=0 h5=-9 h6=-20 hissAttackMs=12 hissHoldMs=45 hissT60=0.2 hissTop=0.8 hissWide=0.5 hissLow=1000 hissHigh=6500
+air=0.3 airWide=0.8 airGateMs=180 airFadeMs=90 airT60=0.7 airSlam=0.2 airLow=700 airDamp=6000 airSize=0.7 airPreMs=4 warm=0.1 length=0.45

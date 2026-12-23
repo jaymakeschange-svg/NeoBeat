@@ -297,6 +297,9 @@ public:
     int addDrumsLayer();                               // the new layer's index (1..3), or -1 when there are four
     void removeDrumsLayer (int drums);                 // 1..3; the ones after it move up
     void loadKitInto (int drums, int kit);
+    // A stock sound made in a room of its own comes with that room: its lane's Space goes on, at the sound's own amount, where it
+    // is seen and can be turned down or off. was: the sound before it; Space goes off again with the last one that had a room.
+    void spaceWithSound (nb::LaneTone& t, int sound, int was) const;
     void loadPresetInto (int drums, int index);       // a factory pattern into the scene being edited
     bool loadSampleInto (int drums, int pad, const juce::File& file);
     void auditionLane (int drums, int pad, float velocity) noexcept;

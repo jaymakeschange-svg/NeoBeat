@@ -1,0 +1,7 @@
+# Clap: three quick bursts and the open hands after them, in the held room
+from=none noteHz=195.998
+body=0.4 bodyRatio=0.5 bodyT60=0.1 bodyDrop=14 bodyDropMs=8 bodySigh=0 bodyBend=1
+mallet=0.5 malletMs=1 box=0.9 box1Hz=480 box1Q=2.5 box1=0.8 box2Hz=1050 box2Q=3 box2=1.2 box3Hz=1750 box3Q=3 box3=0.9
+hiss=0.7 h1=-10 h2=0 h3=2 h4=0 h5=-4 h6=-10 claps=3 clapMs=10.5 hissAttackMs=0.4 hissHoldMs=6 hissT60=0.32 hissTop=0.8 hissWide=0.5
+air=0.5 airWide=0.7 airGateMs=240 airFadeMs=25 airT60=1 airSlam=0.5 airLow=250 airDamp=7500 airSize=1.1 airPreMs=6
+gateMs=220 gateFadeMs=40 into=0.6 warm=0.15 level=1.6 length=0.5

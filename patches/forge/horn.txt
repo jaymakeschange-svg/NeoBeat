@@ -1,0 +1,6 @@
+# Horn: the car horn, on G, with a chest
+from=r6/horn_bonk noteHz=97.999
+own=1.5 ownSemis=-1 ownLow=230 ownHigh=7500 ownFall=0.3 ownFloor=2200 ownBend=0.5
+body=0.9 bodyHold=30 bodyDrop=9 bodyDropMs=16 bodyT60=0.5 bodyPunch=0.3 bodyBend=2 bodyBias=0.5 mallet=0.7 malletMs=2
+s1=0.34 s1Ratio=2 s1T60=0.8 s1High=0.2 s1Spread=2 s1Pan=-0.2 s2=0.26 s2Ratio=3 s2T60=0.6 s2High=0.22 s2Spread=2 s2Pan=0.2 place=0.3 strike=0.4 strikeHz=3000 strikeMs=120
+box=0.6 box1Hz=230 box2Hz=460 box3Hz=920 air=0.5 airWide=0.8 airGateMs=420 airFadeMs=220 airT60=1.5 airSlam=0.4 airLow=150 airDamp=7000 airSize=1.3 airPreMs=10 into=0.7 warm=0.3 level=1.3 length=1.4

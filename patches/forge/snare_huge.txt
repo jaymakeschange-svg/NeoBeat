@@ -1,0 +1,4 @@
+# Huge Snare: Karatejaq's in a hall, held and shut at 450 ms
+like=snare_karatejaq
+noteHz=174.61 hissShift=-2 gateMs=430 gateFadeMs=30 hissT60=1 bodyHold=20 bodyDropMs=18
+air=0.75 airSize=1.8 airT60=2.6 airSlam=0.65 airGateMs=460 airFadeMs=40 airPreMs=18 length=0.8

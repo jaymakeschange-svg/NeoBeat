@@ -1,0 +1,7 @@
+# Bonk: an inner tube struck, on C
+from=round5/R5_03_inner_tube_bonk noteHz=130.813
+own=2 ownLow=180 ownHigh=8000 ownFall=0.18 ownFloor=2200 ownBend=0.4
+body=0.9 bodyHold=12 bodyDrop=10 bodyDropMs=18 bodyT60=0.28 bodyPunch=0.5 bodyBend=1.5 bodyBias=0.4 mallet=1 malletMs=1.6 rub=0.7 rubMs=5 rubHz=5000
+s1=0.44 s1Ratio=1 s1T60=0.55 s1High=0.15 s1Spread=2.02 s1Drop=5 s1Pan=-0.15 s2=0.32 s2Ratio=1.4983 s2T60=0.45 s2High=0.16 s2Spread=2.03 s2Drop=5 s2Pan=0.15 dropMs=30 place=0.35
+box=1 box1Hz=230 box1Q=3 box1=1 box2Hz=430 box2Q=3 box2=0.9 box3Hz=830 box3Q=4 box3=0.7
+air=0.45 airWide=0.7 airGateMs=300 airFadeMs=150 airT60=1.2 airSlam=0.4 airLow=140 airDamp=6000 airSize=1.1 airPreMs=8 into=0.8 warm=0.25 level=1.2 length=0.9

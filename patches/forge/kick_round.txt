@@ -1,0 +1,10 @@
+# Round Kick: the first of the new kicks. The round body of a drum machine on G, with the rubber drumhead on top
+from=round5/R5_02_rubber_drumhead_kick
+noteHz=48.999
+body=1 bodyT60=1.25 bodyPunch=0.38 bodyPunchT60=0.2 bodyAttack=0.0007 bodyDrop=2.1 bodyDropMs=9 bodySigh=0.16 bodySighMs=65 bodyBend=1.5 bodyBias=0.4
+own=1.0 ownSemis=-0.15 ownLow=120 ownHigh=5000 ownFall=0.06 ownFloor=1100 ownBend=0.45
+mallet=1.1 malletMs=2.8 rub=0.8 rubMs=2.5 rubHz=4000 direct=0.4
+box=1.0 box1Hz=125 box1Q=2.2 box1=1 box2Hz=250 box2Q=3.5 box2=0.9 box3Hz=700 box3Q=4 box3=0.6
+s1=0.24 s1Ratio=2 s1T60=0.45 s1High=0.1 s1Spread=2.12 s1Pan=0 s2=0.16 s2Ratio=3 s2T60=0.3 s2High=0.1 s2Spread=2.24 s2Pan=0 place=0.2
+warm=0.12 length=2.0
+hertz=1

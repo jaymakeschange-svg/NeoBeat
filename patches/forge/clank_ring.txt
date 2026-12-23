@@ -1,0 +1,4 @@
+# Bright Ring: a bright ring between 3 and 4 kHz over a dark tone, as one in Karatejaq
+like=clank
+from=ml/clank noteHz=155.563 ownSemis=0 own=2.6 ownLow=1800 ownHigh=14000 ownFloor=5000 ownFall=0.3 ownT60=1.2
+s1Ratio=1 s1Spread=2 s2Ratio=2 s2Spread=2.03 body=0.55 top=3

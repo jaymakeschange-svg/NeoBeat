@@ -41,7 +41,8 @@ bool LaneShapes::look (int d)
 void LaneShapes::run()
 {
     const nb::NoTinyNumbers noTiny;
-    auto voice = std::make_unique<nb::PadVoice>(); voice->prepare (32000.0f, nb::RateTables::of (proc.library().tables.rubbers, 48000.0));
+    nb::ForgePool forges; forges.prepare (32000.0f, 2);
+    auto voice = std::make_unique<nb::PadVoice>(); voice->prepare (32000.0f, nb::RateTables::of (proc.library().tables.rubbers, 48000.0), forges);
     while (! threadShouldExit())
     {
         Job j; bool any = false;
@@ -59,7 +60,7 @@ void LaneShapes::run()
 Shape LaneShapes::strike (nb::PadVoice& v, const nb::Library& lib, const Job& j)
 {
     constexpr float sr = 32000.0f; constexpr int slice = 144;                    // 4.5 ms
-    auto ps = j.ps; ps.levelDb = 0.0f; ps.pan = 0.0f; ps.choke = 0;
+    auto ps = j.ps; ps.levelDb = 0.0f; ps.pan = 0.0f; ps.choke = 0; ps.fromHit = true;      // the picture begins at the step, as the hit does
     v.algoSpec = j.algo.type > 0 ? &j.algo : nullptr; v.algoOffset = 0.0f;
     nb::VoicePlacement vp; vp.place = ps.place >= 0 && ps.place < nb::kNumPlaces ? ps.place : -1;
     v.start (lib, 0, ps, 1.0f, 1u, 1u, vp);

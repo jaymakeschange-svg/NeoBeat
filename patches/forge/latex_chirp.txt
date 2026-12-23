@@ -1,0 +1,6 @@
+# Latex Chirp: after the one in PVCBlock: a skin pulled tight, up to C, over a pipe's low row
+from=round4/B4_liquid noteHz=130.813
+own=1.4 ownLow=500 ownHigh=7000 ownT60=0.35 ownBend=0.4
+body=0.6 bodyRatio=8 bodyDrop=-9 bodyDropMs=26 bodySigh=0 bodyT60=0.24 bodyPunch=0 bodyAttack=0.006 bodyBend=1.2 bodyBias=0.5 body2=0.4 body2Ratio=0.5 body2T60=0.2
+mallet=0.9 malletMs=1.6 s1=0.4 s1Ratio=1 s1T60=0.5 s1High=0.14 s1Spread=2 s1Pan=-0.15 s2=0.3 s2Ratio=2 s2T60=0.4 s2High=0.2 s2Spread=2.03 s2Pan=0.15 place=0.35
+box=0.7 box1Hz=230 box2Hz=460 box3Hz=920 air=0.45 airWide=0.7 airGateMs=260 airFadeMs=140 airT60=1 airSlam=0.35 airLow=150 airDamp=6000 airSize=1 airPreMs=7 warm=0.25 length=0.8

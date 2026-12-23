@@ -1,0 +1,6 @@
+# Block: after the block of PVCBlock. A pipe's whole row of partials on F, held and cut at 235 ms
+from=ml/pvc_pipe noteHz=87.307
+own=0.8 ownLow=200 ownHigh=4500 ownBend=0.3 body=0.7 bodyHold=30 bodyDrop=6 bodyDropMs=10 bodyT60=0.5 bodyBend=1.8 bodyBias=0.5
+mallet=1.4 malletMs=1.8 rub=0.8 rubMs=12 rubHz=4500 direct=0.1 s1=0.5 s1Ratio=1 s1T60=1.2 s1High=0.12 s1Spread=2 s1Pan=-0.15 s2=0.42 s2Ratio=1.4983 s2T60=1 s2High=0.14 s2Spread=2 s2Pan=0.15 place=0.28
+box=0.9 box1Hz=180 box1Q=3 box1=1 box2Hz=380 box2Q=3 box2=1 box3Hz=760 box3Q=3 box3=0.8
+air=0.38 airWide=0.5 airGateMs=235 airFadeMs=16 airT60=1.3 airSlam=0.5 airLow=130 airDamp=4500 airSize=1 airPreMs=7 gateMs=235 gateFadeMs=16 into=0.8 warm=0.3 level=1.2 length=0.4

@@ -1,0 +1,3 @@
+# High Drop: as Karatejaq's own, a small one, on D
+like=liquid_drop
+noteHz=293.665 bodyT60=0.5 own=0.6 s1T60=0.7 s2T60=0.5 airGateMs=360 airFadeMs=280 length=1

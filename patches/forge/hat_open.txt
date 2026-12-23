@@ -1,0 +1,3 @@
+# Open Hat
+like=hat_closed
+from=round5/R5_10_metal_hat_open own=0.7 ownT60=0.9 metalT60=0.85 wiresT60=0.95 s1T60=0.5 s2T60=0.55 airGateMs=420 airFadeMs=260 airT60=1 length=1.2

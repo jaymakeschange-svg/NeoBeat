@@ -1,0 +1,3 @@
+# Dark Bell: C with a bell's third
+like=metal_tail
+from=round4/C4_dark_bell ownSemis=0 s1Ratio=1 s1Spread=2.378 s1High=0.22 s2Ratio=2 s2Spread=2 s2High=0.26 place=0.38

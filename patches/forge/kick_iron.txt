@@ -1,0 +1,5 @@
+# Iron Kick: the deep one with a plate of iron on it, ringing on C and G
+like=kick_deep
+from=round5/R5_01_clank_coupled_metal
+own=0.8 ownSemis=-0.8 ownLow=420 ownHigh=9000 ownFall=0.1 ownFloor=1800 ownT60=0.5 ownBend=0.4
+s1=0.34 s1Ratio=2.9966 s1T60=0.9 s1High=0.3 s1Spread=2.378 s1Pan=-0.2 s2=0.28 s2Ratio=4.4898 s2T60=0.7 s2High=0.3 s2Spread=2.378 s2Pan=0.2 place=0.3

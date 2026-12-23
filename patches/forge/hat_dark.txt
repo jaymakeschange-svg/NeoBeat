@@ -1,0 +1,5 @@
+# Dark Hat: after one in PVCBlock, under 2 kHz, like a lid
+from=none noteHz=523.251
+hiss=0.8 h1=-20 h2=-6 h3=0 h4=-6 h5=-18 h6=-30 hissAttackMs=2 hissHoldMs=12 hissT60=0.13 hissTop=0.8 hissWide=0.4 hissHigh=3800 hissLow=500
+mallet=0.5 malletMs=0.8 s1=0.22 s1Ratio=1 s1T60=0.1 s1High=0.5 s1Spread=2.5 s1Pan=-0.2
+air=0.32 airWide=0.7 airGateMs=130 airFadeMs=60 airT60=0.6 airSlam=0.25 airLow=400 airDamp=3000 airSize=0.6 airPreMs=4 warm=0.15 length=0.35

@@ -1,0 +1,4 @@
+# Train Door: hiss, then the door, in a station
+from=r6/train_door noteHz=65.406
+own=2 ownSemis=0 ownLow=45 ownHigh=9000 ownBend=0.3 body=0
+air=0.7 airWide=0.9 airGateMs=1500 airFadeMs=900 airT60=2.4 airSlam=0.35 airLow=90 airDamp=6000 airSize=1.8 airPreMs=18 low=4 lowHz=110 into=0.8 warm=0.25 level=1.2 length=2.6

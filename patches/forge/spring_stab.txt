@@ -1,0 +1,6 @@
+# Spring Stab: tense metal let go, C under it
+from=round5/R5_07_impedance_swap noteHz=130.813
+own=1.5 ownSemis=0 ownLow=230 ownHigh=8000 ownFall=0.3 ownFloor=2000 ownBend=0.4
+body=0.8 bodyRatio=0.5 bodyHold=25 bodyDrop=17 bodyDropMs=16 bodyT60=0.5 bodyBend=1.8 bodyBias=0.4 mallet=0.8 malletMs=1 rub=1 rubMs=5 rubHz=7000
+s1=0.4 s1Ratio=1 s1T60=1.1 s1High=0.3 s1Spread=2.24 s1Pan=-0.3 s2=0.34 s2Ratio=1.4983 s2T60=0.9 s2High=0.32 s2Spread=2.378 s2Pan=0.3 strike=0.5 strikeHz=4000 place=0.35
+air=0.5 airWide=0.85 airGateMs=480 airFadeMs=360 airT60=1.6 airSlam=0.3 airLow=160 airDamp=8000 airSize=1.3 airPreMs=10 into=0.7 warm=0.25 level=1.3 length=1.5

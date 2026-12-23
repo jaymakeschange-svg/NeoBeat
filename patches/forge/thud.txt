@@ -1,0 +1,7 @@
+# Thud: rubber dropped on a floor
+from=round5/R5_04_thud_rubber noteHz=65.406
+own=1.1 ownLow=170 ownHigh=6000 ownFall=0.1 ownFloor=1300 ownBend=0.5
+body=1.4 bodyHold=24 bodyT60=0.45 bodyDrop=19 bodyDropMs=20 bodyZap=12 bodyPunch=0.6 bodyPunchT60=0.14 bodyBend=1.9 bodyBias=0.35
+mallet=1.3 malletMs=3 rub=0.9 rubMs=5 rubHz=4500 box=1.2 box1Hz=150 box1Q=2.5 box1=1 box2Hz=290 box2Q=3 box2=0.9 box3Hz=600 box3Q=3 box3=0.7
+s1=0.22 s1Ratio=2 s1T60=0.35 s1High=0.1 s1Spread=2.12 s1Pan=0
+air=0.5 airWide=0.55 airGateMs=260 airFadeMs=40 airT60=1.4 airSlam=0.5 airLow=110 airDamp=6000 airSize=1.1 airPreMs=8 into=0.8 warm=0.25 level=1.2 length=1

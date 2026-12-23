@@ -1,0 +1,5 @@
+# Dirty Kick: the driven one, driven much harder, with grit
+like=kick_driven
+body=2.2 bodyBend=6 bodyBias=0.6 bodyHold=55 own=1.8 ownBend=0.9
+hiss=0.09 h1=0 h2=0 h3=0 h4=-2 h5=-6 h6=-12 hissAttackMs=4 hissHoldMs=70 hissT60=0.3 hissGateMs=260 hissWide=0.3
+air=0.3 airWide=0.5 airGateMs=250 airT60=1.1 airDamp=5000 airLow=110 warm=0.8

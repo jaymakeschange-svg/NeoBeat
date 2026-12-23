@@ -1,0 +1,3 @@
+# Falling Clank: both strings and the body come down onto the note
+like=clank
+from=ml/clank_drop ownSemis=0 s1Drop=10 s2Drop=7 dropMs=80 bodyDrop=24 bodyDropMs=40

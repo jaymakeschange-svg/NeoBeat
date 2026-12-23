@@ -57,6 +57,7 @@ struct PadSettings
     float spaceOffset = 0.0f;      // a lever's (or route's) push on Space for this hit: up adds room even where Space is off
     bool transientOn = false;      // the lane's transient designer (Airwindows Point on the lane's own sum)
     float transient = 0.0f;        // -1 softens attacks, 0 leaves them, +1 lifts them
+    bool fromHit = false;          // begin at the hit itself, without what the sound has before it (a snare's breath, a shutter's first click)
 };
 
 // What Body, Fat and Space do on a sample when its lane switches them on with no amount of its own (a built-in
@@ -135,11 +136,11 @@ struct VoicePlacement
 class PadVoice
 {
 public:
-    void prepare (float sampleRate, const std::shared_ptr<const RateTables>& tables)
+    void prepare (float sampleRate, const std::shared_ptr<const RateTables>& tables, ForgePool& forges)
     {
         sr = sampleRate;
-        dry.prepare (sr, tables);
-        feed.prepare (sr, tables);
+        dry.prepare (sr, tables, &forges);
+        feed.prepare (sr, tables, &forges);
         chain.prepare (sr);
         body.prepare (sr);
         layer.prepare (sr);
@@ -185,7 +186,7 @@ public:
             }
         }
         CharacterSpec cs = sampleCharacter();
-        float pitch = 130.8f, peakRef = ps.sampleRms * 4.0f;
+        float pitch = 130.8f, peakRef = ps.sampleRms * 4.0f; bool ownRoom = false;
         levelComp = 1.0f;
         if (! (ps.useSample && ps.sample))
         {
@@ -200,14 +201,31 @@ public:
             // sounds were designed around; the level keeps the step's dynamics.
             const float curve = sd.kind == HitSource::Kind::Recipe ? 1.3f
                               : (sd.patchIndex >= 0 ? lib.patches[(size_t) sd.patchIndex].velCurve : 1.0f);
-            const bool material = sd.kind == HitSource::Kind::Body || sd.kind == HitSource::Kind::Stretch;
+            const bool material = sd.kind == HitSource::Kind::Body || sd.kind == HitSource::Kind::Stretch || sd.kind == HitSource::Kind::Forge;
             const float vt = ps.character && ! material ? 0.55f + 0.45f * v : v;
             levelComp = material ? 1.0f : std::pow (std::max (v, 0.02f) / std::max (vt, 0.02f), curve);
             // MaterialLab: the place decides how wide the two listening points are
             const PlaceSpec spc = placeIndex >= 0 ? placePreset (placeIndex) : placePreset (0);
+            // Space is the forge's own room: half way as the sound was made, up to twice that
+            ownRoom = sd.kind == HitSource::Kind::Forge;
             auto begin = [&] (HitSource& s)
             {
-                if (sd.kind == HitSource::Kind::Recipe) s.startRecipe (sd.recipe, lib.tables, vt, ps.tune, ts, ps.tone, seed);
+                if (sd.kind == HitSource::Kind::Forge)
+                {
+                    const auto& f = lib.forges[(size_t) sd.forge];
+                    s.startForge (f, v, ps.tune, ts, seed, 2.0f * clampf ((ps.space >= 0.0f ? ps.space : cs.space) + ps.spaceOffset, 0.0f, 1.0f), ps.fromHit);
+                    if (sd.strike >= 0)
+                    {
+                        const auto& old = lib.sounds[(size_t) sd.strike]; const float semis = ps.tune + f.ownSemis;
+                        s.strikeWith (0.3f / std::max (0.02f, old.peakRef), [&]
+                        {
+                            if (old.kind == HitSource::Kind::Recipe) s.startRecipe (old.recipe, lib.tables, v, semis, ts, 0.0f, seed);
+                            else if (old.kind == HitSource::Kind::Body) { BodyPlay bp = old.bodyPlay; bp.speed = v / 0.8f; bp.pitch = std::exp2 (semis / 12.0f); bp.decay = ts; bp.seed = seed; s.startBody (lib.tables, old.material, bp); }
+                            else if (old.kind == HitSource::Kind::Patch) s.startPatch (lib.patches[(size_t) old.patchIndex], v, semis, ts, 0.0f, seed, true);
+                        });
+                    }
+                }
+                else if (sd.kind == HitSource::Kind::Recipe) s.startRecipe (sd.recipe, lib.tables, vt, ps.tune, ts, ps.tone, seed);
                 else if (sd.kind == HitSource::Kind::Body)
                 {
                     BodyPlay bp = sd.bodyPlay;
@@ -244,7 +262,7 @@ public:
         bodyAmt = ps.character ? clampf (ps.body >= 0.0f ? ps.body : cs.body, 0.0f, 1.0f) : 0.0f;
         fatAmt = ps.character ? clampf (ps.fat >= 0.0f ? ps.fat : cs.fat, 0.0f, 1.0f) : 0.0f;
         spaceAmt = ps.character ? clampf ((ps.space >= 0.0f ? ps.space : cs.space) + ps.spaceOffset, 0.0f, 1.0f) : 0.0f;
-        if (placeIndex >= 0) spaceAmt = 0.0f;     // the MaterialLab place replaces the short room
+        if (placeIndex >= 0 || ownRoom) spaceAmt = 0.0f;     // the MaterialLab place replaces the short room, and a sound of the forge has its own
         if (placeIndex >= 0)
         {
             const PlaceSpec spc = placePreset (placeIndex);
@@ -356,7 +374,8 @@ public:
     }
 
     void choke() noexcept { choking = true; }
-    void kill() noexcept { active = false; }
+    void kill() noexcept { if (active) end(); }
+    void letGo() noexcept { active = false; dry.letGo(); feed.letGo(); }          // before the forge's voices are made anew
 
     void render (float& left, float& right) noexcept
     {
@@ -450,7 +469,7 @@ public:
             if (! any && placeTail-- > 0) any = true;
         }
         widener.process (left, right);      // last, so the mono sum is exactly what it was
-        if (! any) active = false;
+        if (! any) end();
     }
 
     // the room bus this voice sends to (-1: none) and what it sends this sample
@@ -463,6 +482,7 @@ public:
     uint64_t order = 0;
 
 private:
+    void end() noexcept { active = false; dry.stop(); feed.stop(); }     // gives back the forge's voice, if it had one
     Widener widener;
     void applyGesture() noexcept
     {
@@ -515,6 +535,7 @@ public:
     // howMany: voices at once. The one that plays has 48; the one that prepares single hits needs no more than a lane may
     // use (a voice takes about 1.5 MB).
     explicit Engine (int howMany = kVoices) : voices ((size_t) howMany), libraryOwner (Library::shared()), library (*libraryOwner) {}
+    static constexpr int kForges = 24;      // sounds of the forge at once (Hollow takes a second one for its hit)
 
     void prepare (float sampleRate)
     {
@@ -529,7 +550,9 @@ public:
         routeL.fill (nullptr); routeR.fill (nullptr);
         limiter.prepare (sr, 120.0f);
         const auto tables = RateTables::of (library.tables.rubbers, sr);
-        for (auto& v : voices) v.prepare (sr, tables);
+        for (auto& v : voices) v.letGo();
+        forges.prepare (sr, std::min (kForges, 2 * (int) voices.size()));
+        for (auto& v : voices) v.prepare (sr, tables, forges);
         // one shared room per MaterialLab place (spatial.room_ir), convolved on a bus
         for (int i = 0; i < kNumPlaces; ++i)
         {
@@ -553,7 +576,14 @@ public:
         const auto& ps = pads[(size_t) pad];
         if (ps.useSample || ps.sound < 0 || ps.sound >= (int) library.sounds.size()) return 0.0f;
         const auto& sd = library.sounds[(size_t) ps.sound];
-        return sd.kind == HitSource::Kind::Stretch ? sd.preroll * clampf (ps.decay, 0.1f, 8.0f) : 0.0f;
+        return sd.kind == HitSource::Kind::Stretch ? sd.preroll * clampf (ps.decay, 0.1f, 8.0f) : sd.preroll;      // (what comes before a hit of the forge keeps its length)
+    }
+    // the same for the sounds the plug-in starts early on a step. The older Stretch & Snap sounds are not among them: they have
+    // always begun on the step there, and the sets made with them count on it.
+    float leadSeconds (int pad) const noexcept
+    {
+        const int k = pad >= 0 && pad < kPads && ! pads[(size_t) pad].useSample ? pads[(size_t) pad].sound : -1;
+        return k >= 0 && k < (int) library.sounds.size() && library.sounds[(size_t) k].kind == HitSource::Kind::Forge ? library.sounds[(size_t) k].preroll : 0.0f;
     }
 
     const Library& lib() const noexcept { return library; }
@@ -1002,6 +1032,7 @@ private:
     std::vector<float> roomIn;                                     // what goes into each, and a row of silence
     std::shared_ptr<const Library> libraryOwner;
     const Library& library;
+    ForgePool forges;                 // the forge's voices, shared by all pads
     std::vector<PadVoice> voices;
     int64_t silentFor = 0;                                         // how long nothing has gone into the sound chain
     std::vector<float> laneMix;                          // [2 * pad + channel][kMixBlock]: lanes with a transient on

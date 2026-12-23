@@ -1,0 +1,6 @@
+# Brake Stab: the brakes as a chord, G and D
+from=r6/brake_stab noteHz=97.999
+own=1.6 ownSemis=-2 ownLow=260 ownHigh=8000 ownFall=0.35 ownFloor=2500 ownBend=0.4
+body=0.8 bodyHold=30 bodyDrop=12 bodyDropMs=14 bodyT60=0.5 bodyBend=2 bodyBias=0.5
+s1=0.32 s1Ratio=2 s1T60=0.9 s1High=0.25 s1Spread=2.03 s1Pan=-0.25 s2=0.28 s2Ratio=3 s2T60=0.8 s2High=0.28 s2Spread=2.03 s2Pan=0.25 strike=0.5 strikeHz=4000 strikeMs=150 mallet=0.6 malletMs=1.5 place=0.35
+air=0.5 airWide=0.85 airGateMs=520 airFadeMs=350 airT60=1.7 airSlam=0.35 airLow=170 airDamp=7500 airSize=1.4 airPreMs=11 into=0.7 warm=0.25 level=1.3 length=1.5

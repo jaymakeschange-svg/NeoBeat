@@ -1,0 +1,6 @@
+# Pipe: a pipe of Karatejaq: G and C, partials nearly in octaves, dark, cut at 260 ms
+like=clank
+from=ml/tube_clank noteHz=195.998
+own=0.9 ownSemis=0 ownLow=320 ownHigh=6000 ownFall=0.15 ownFloor=1200 ownT60=0.5 strike=0.3
+s1=0.5 s1Ratio=1 s1T60=0.9 s1High=0.22 s1Spread=2.005 s2=0.42 s2Ratio=1.3348 s2T60=0.8 s2High=0.24 s2Spread=2.01 place=0.42
+body=0.4 bodyT60=0.2 air=0.38 airDamp=5500 airGateMs=260 airFadeMs=50 airSize=1 gateMs=260 gateFadeMs=40 top=-2 length=0.6
