@@ -276,6 +276,101 @@ int main (int argc, char** argv)
         CHECK (finite (of) && diff (of, base) > 1.0e-4, "and heard");
     }
 
+    std::printf ("3b. a sound with something before its hit (a shutter's first click, 125 ms ahead): the hit lands on the step\n");
+    {
+        const auto& lib = w->kit().lib(); const int shutter = lib.find ("forge/snare_shutter_kachick"); const double lead = lib.sounds[(size_t) std::max (0, shutter)].preroll;
+        CHECK (shutter >= 0 && lead > 0.1, "the sound is there, and has something before its hit");
+        const int steps[] = { 0, 4, 9, 14 };
+        RenderInputs c = in; c.bpm = 120.0; c.swing = 0.5f; c.project.midi.mode = 0;
+        for (auto& sc : c.scenes) { sc = Pattern(); sc.length = 16; for (int st : steps) sc.steps[role::Snare2][(size_t) st].vel = 120; }
+        for (auto& p : c.pads) p = PadSettings();
+        auto& ps = c.pads[role::Snare2]; ps.sound = shutter; ps.space = -1.0f;
+        Rendered whole, bare; { PadSettings q = ps; w->kit().renderHit (q, 120.0f / 127.0f, 1.0f, whole); q.fromHit = true; w->kit().renderHit (q, 120.0f / 127.0f, 1.0f, bare); }
+        double same = 0.0, size = 0.0; const int L = (int) std::lround (lead * SR);
+        for (int i = 0; i < (int) (0.04 * SR); ++i) { same += (double) whole.l[(size_t) (i + L)] * bare.l[(size_t) i]; size += (double) bare.l[(size_t) i] * bare.l[(size_t) i]; }
+        CHECK (same > 0.8 * size, "begun at its hit, it is the same hit");
+        // where in o, near `at` seconds, the hit is found: the best match with the first 30 ms of it. In ms from `at`.
+        auto offBy = [&] (const Out& o, double at)
+        {
+            const int m = (int) (0.03 * SR), centre = (int) std::lround (at * SR), reach = (int) (0.16 * SR); double best = 0.0; int where = 0;
+            for (int d = -reach; d <= reach; ++d)
+            {
+                double xy = 0.0, xx = 1.0e-9;
+                for (int i = 0; i < m; i += 2) { const int k = centre + d + i; if (k < 0 || k >= (int) o.l.size()) continue; xy += (double) o.l[(size_t) k] * bare.l[(size_t) i]; xx += (double) o.l[(size_t) k] * o.l[(size_t) k]; }
+                const double r = xy / std::sqrt (xx); if (r > best) { best = r; where = d; }
+            }
+            return 1000.0 * (where - w->latency()) / SR;
+        };
+        // the host plays a loop of `beats` from beat 0
+        auto loop = [&] (const RenderInputs& ri, double seconds, double beats)
+        {
+            Out o; const int total = (int) (seconds * SR); o.l.assign ((size_t) total, 0.0f); o.r.assign ((size_t) total, 0.0f); std::vector<MidiOut> mo; mo.reserve (256); gMidi.clear();
+            BlockParams bp; bp.swing = ri.swing; double ppq = 0.0; constexpr int n = 480;                      // 10 ms: a loop of whole beats ends with a block
+            for (int pos = 0; pos + n <= total; pos += n)
+            {
+                Transport tr; tr.bpm = ri.bpm; tr.hostPlaying = true; tr.hostPpq = ppq; tr.hostHasPpq = true; mo.clear(); applyPads (*w, ri);
+                w->process (o.l.data() + pos, o.r.data() + pos, n, tr, bp, nullptr, 0, mo, nullptr);
+                for (auto q : mo) { q.offset += pos; gMidi.push_back (q); }
+                ppq += ri.bpm / 60.0 * n / SR; if (ppq > beats - 1.0e-6) ppq -= beats;
+            }
+            return o;
+        };
+        load (*w, c);
+        const Out o = loop (c, 4.3, 4.0); double worst = 0.0; std::printf ("     off by (ms):");
+        for (int lap = 0; lap < 2; ++lap) for (int st : steps) { const double d = offBy (o, 2.0 * lap + 0.125 * st); worst = std::max (worst, std::fabs (d)); std::printf (" %.2f", d); }
+        std::printf ("\n"); CHECK (worst < 1.0, "every hit lands within a millisecond of its step, over two laps of the host's loop");
+        const int lat = w->latency(); auto before = [&] (const Out& x, double at) { return rms (x, (int) ((at - lead + 0.002) * SR) + lat, (int) ((at - 0.02) * SR) + lat); };
+        CHECK (before (o, 0.5) > 1.0e-4 && before (o, 2.0) > 1.0e-4, "what comes before the hit is heard before the step, over the loop's seam too");
+        CHECK (rms (o, lat, (int) (0.03 * SR) + lat) > 1.0e-3, "the first step after play is pressed sounds too, from its hit on");
+        {   // the notes it sends stay on the steps
+            int notes = 0; double off = 0.0; for (const auto& q : gMidi) if (q.on && q.note == 36 + role::Snare2) { const double t = (double) q.offset / SR; double near = 1.0e9; for (int lap = 0; lap < 3; ++lap) for (int st : steps) near = std::min (near, std::fabs (t - 2.0 * lap - 0.125 * st)); off = std::max (off, near); ++notes; }
+            std::printf ("     notes sent: %d, off by %.3f ms at most\n", notes, 1000.0 * off); CHECK (notes == 9 && off < 0.0005, "the notes it sends out stay on the steps, one for each");
+        }
+        {   // a second Drums layer, the first one muted
+            RenderInputs two = c; two.project.layerMix[kLayerDrums].mute = true; load (*w, two); w->ensureCopy (0);
+            auto d = std::make_unique<DrumsLiveState>(); d->copies[0].on = true; d->copies[0].pads = c.pads; d->copies[0].lanes = c.project.lanes; for (int k = 0; k < kNumScenes; ++k) w->setCopyScene (0, k, c.scenes[(size_t) k]); w->publishDrums (std::move (d));
+            const Out x = loop (two, 4.3, 4.0); double most = 0.0; for (int lap = 0; lap < 2; ++lap) for (int st : steps) most = std::max (most, std::fabs (offBy (x, 2.0 * lap + 0.125 * st)));
+            std::printf ("     a second Drums layer: off by %.2f ms at most\n", most); CHECK (most < 1.0, "on a second Drums layer it lands on its steps as well");
+            w->publishDrums (std::make_unique<DrumsLiveState>());
+        }
+        RenderInputs older = c; const int pull = [&] { for (size_t i = 0; i < lib.sounds.size(); ++i) if (lib.sounds[i].kind == HitSource::Kind::Stretch && lib.sounds[i].preroll > 0.2f) return (int) i; return -1; }();
+        if (pull >= 0)
+        {
+            older.pads[role::Snare2].sound = pull; older.pads[role::Snare2].space = 0.0f; load (*w, older); const Out x = loop (older, 1.4, 4.0);
+            CHECK (rms (x, (int) (0.5 * SR) + lat, (int) (0.56 * SR) + lat) > 1.0e-5, "an older Stretch & Snap sound begins on its step, as it always has in the plug-in");
+        }
+        // with an effect that needs a frame ahead
+        RenderInputs f = c; f.project.padFx[role::Snare2].inserts[0] = CellFx::library (MatrixFx::Tracing); const uint32_t late0 = w->lateSeqHits();
+        load (*w, f); const Out of = loop (f, 4.3, 4.0); const auto early = [&] (double at) { return rms (of, (int) (at * SR) + lat, (int) ((at + 0.03) * SR) + lat); };
+        CHECK (finite (of) && early (0.5) > 0.02 * rms (o, (int) (0.5 * SR) + lat, (int) (0.53 * SR) + lat) && early (2.5) > 1.0e-4, "with a spectral effect on the lane it still lands");
+        CHECK (w->lateSeqHits() == late0, "and none was late");
+        load (*w, in);
+    }
+
+    std::printf ("3c. a step right on the line between two blocks is played once\n");
+    {
+        // the kick on every beat, at tempos whose beats fall on the ends of blocks of 512, 480 and 128: the notes it sends out are counted
+        RenderInputs c = in; c.swing = 0.5f; for (auto& sc : c.scenes) { sc = Pattern(); sc.length = 16; for (int st = 0; st < 16; st += 4) sc.steps[role::Kick][(size_t) st].vel = 110; }
+        c.project.grid.play = true; c.project.grid.current = 0; auto& pat = c.project.grid.patterns[0]; pat = GridPattern(); pat.length = 16;
+        int worst = 0, runs = 0; std::string said;
+        for (double bpm : { 100.0, 120.0, 125.0 }) for (int n : { 128, 480, 512 }) for (int clock = 0; clock < 3; ++clock)
+        {
+            c.bpm = bpm; load (*w, c, false); std::vector<MidiOut> mo; mo.reserve (256); std::vector<float> l ((size_t) n), r ((size_t) n); BlockParams bp; bp.swing = 0.5f;
+            const double pps = bpm / 60.0 / SR; const int blocks = (int) (32.0 / pps / n); int notes = 0; uint32_t seed = 99;
+            for (int b = 0; b <= blocks; ++b)
+            {
+                // NeoBeat's own clock; the host's, worked out from its samples; the host's, up to a sample off from block to block
+                const double exact = (double) b * n * bpm / (60.0 * SR); seed = seed * 1664525u + 1013904223u; const double off = b == 0 ? 0.0 : ((double) (seed >> 8) / 16777216.0 - 0.5) * 2.0 * pps;
+                Transport tr; tr.bpm = bpm; tr.hostPlaying = clock > 0 && b < blocks; tr.hostPpq = exact + (clock == 2 ? off : 0.0); tr.hostHasPpq = true; bp.run = clock == 0 && b < blocks;
+                mo.clear(); applyPads (*w, c); w->process (l.data(), r.data(), n, tr, bp, nullptr, 0, mo, nullptr); for (const auto& q : mo) notes += q.on && q.note == 36 + role::Kick ? 1 : 0;
+            }
+            int want = 0; while ((double) want < (double) blocks * n * pps - 2.0 * pps) ++want;
+            const int out = std::abs (notes - want) - (clock == 2 ? 1 : 0); ++runs; if (out > worst) { worst = out; said = std::to_string (notes) + " kicks for " + std::to_string (want) + " beats at " + std::to_string ((int) bpm) + " bpm in blocks of " + std::to_string (n); }
+        }
+        CHECK (worst <= 0, ("32 beats, " + std::to_string (runs) + " ways: every kick once" + (said.empty() ? std::string() : " (" + said + ")")).c_str());
+        load (*w, in);
+    }
+
     std::printf ("4. windows: a Friction Stretch slot on the snare (replace) and a live Bounce Delay slot on the kick\n");
     {
         RenderInputs c = in;

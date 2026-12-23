@@ -92,6 +92,7 @@ inline PadSettings kitPadSettings (const Library& lib, int kit, int pad)
     ps.sound = si; ps.tune = kp.tune; ps.decay = kp.decay; ps.tone = kp.tone; ps.drive = kp.drive;
     ps.hollow = kp.hollow >= 0.0f ? kp.hollow : lib.sounds[(size_t) si].defaultHollow;
     ps.evolve = kp.evolve; ps.pan = kp.pan; ps.levelDb = kp.levelDb; ps.choke = kp.choke;
+    if (lib.sounds[(size_t) si].hasRoom) ps.space = -1.0f;            // a sound made in a room of its own comes with it
     return ps;
 }
 
@@ -225,7 +226,7 @@ private:
     {
         h.i (p.sound).f (p.tune).f (p.decay).f (p.tone).f (p.drive).f (p.hollow).f (p.evolve).i (p.choke).f (p.body).f (p.fat).f (p.space)
          .i (p.character).i (p.useSample).u (SampleData::of (p.sample)).f (p.sampleRms).i (p.place).i (p.variation).i (p.gesture).f (p.gestureSeconds)
-         .i (p.bounces).f (p.bounceFlight).f (p.restitution).f (p.width).i (p.patchRoom ? 1 : 0);
+         .i (p.bounces).f (p.bounceFlight).f (p.restitution).f (p.width).i ((p.patchRoom ? 1 : 0) + (p.fromHit ? 2 : 0));
     }
     static void hashFx (Hasher& h, const CellFx& c)
     {
@@ -493,7 +494,7 @@ private:
                     const auto it = in.files.find (P.grid.files[(size_t) row]);
                     S.gridSamples.push_back (it != in.files.end() ? it->second : nullptr); continue;
                 }
-                const PadSettings ps = laneOf (in, row % kNumPads);
+                PadSettings ps = laneOf (in, row % kNumPads); ps.fromHit = true;      // on its column: a row has nobody to start it early
                 if (ps.useSample && ps.sample) { S.gridSamples.push_back (ps.sample); continue; }
                 const uint64_t k = dryKey (ps, 0.85f); wanted.push_back (k);
                 K.rows[(size_t) row] = k;
@@ -567,7 +568,7 @@ private:
         if (S.seq.engine == MarkEngine::Smp)
         {
             const int gp = S.seq.samplePad >= 0 ? std::min (S.seq.samplePad, kNumPads - 1) : 0;
-            const PadSettings ps = laneOf (in, gp);
+            PadSettings ps = laneOf (in, gp); ps.fromHit = true;
             if (ps.useSample && ps.sample) S.grains = ps.sample;
             else
             {

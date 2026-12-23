@@ -112,6 +112,8 @@ public:
         internalPpq = 0.0; keyRuns.fill (KeyRun()); gridRun = KeyRun(); keyHostWas = false;
         haveLayerState = false;
         for (auto& o : pendingOffs) o = {};
+        for (auto& layer : begun) for (auto& lane : layer) lane.fill (Begun());
+        hostEnd = -1.0e18; slip = 0.0;
         // the other Drums layers: an engine each, and a sequencer each. Only the ones a preset has asked for are
         // prepared (ensureCopy): most presets hold one Drums layer, and an engine's 48 voices take room.
         runPpq = 0.0;
@@ -225,6 +227,10 @@ public:
         // ---- transport
         events.clear();
         const double pps = bpm / 60.0 / sr;          // quarter notes per sample
+        // A host's clock can be a hair off from one block to the next (its tempo moves inside a block, or it rounds its beats).
+        // This block then begins where the last one ended, so a step right on that line is played, and played once.
+        slip = tr.hostPlaying && std::fabs (hostEnd - tr.hostPpq) <= 2.0 * pps ? hostEnd - tr.hostPpq : 0.0;
+        hostEnd = tr.hostPlaying ? tr.hostPpq + pps * n : -1.0e18;
         const SeqKeys firstKeys = dl != nullptr ? dl->first : SeqKeys();
         auto keysOf = [&] (int k) -> const SeqKeys& { return k == 0 ? firstKeys : dl->copies[(size_t) k - 1].keys; };
         auto modeOf = [&] (int k) { return k == 0 ? bp.mode : (copyOn[(size_t) k - 1] ? dl->copies[(size_t) k - 1].mode : 0); };
@@ -575,20 +581,18 @@ public:
 
         if (seqOn)
         {
-            seqEvents.clear();
-            sequencer.collect (ppq0, bpm, n, true, swing, semis, seqEvents);
-            for (const auto& e : seqEvents)
-                if (! keyLead || e.ppq >= -1.0e-9)
-                    addEvent ({ e.offset, Ev::SeqNote, e.pad, e.step, e.velocity, semis, e.sub, 0, e.ppq, e.scene });
+            const Leads leads = leadsOf (*engine);
+            hitsOf (sequencer, seqEvents, leads, ppq0, bpm, n, semis, [&] (const SeqEvent& e, Part part)
+            {
+                if (! keyLead || e.ppq >= -1.0e-9) addEvent ({ e.offset, Ev::SeqNote, e.pad, e.step, e.velocity, semis, e.sub, 0, e.ppq, e.scene, part });
+            });
             // the hits a frame (or several) from now: their spectral effects start early, so they land on the step
             if (lv != nullptr && lv->anyLatency)
                 for (int k = 1; k < kMaxChain; ++k)
-                {
-                    seqEvents.clear();
-                    sequencer.collect (ppq0 + k * kFrame * ppqPerSample, bpm, n, true, swing, semis, seqEvents);
-                    for (const auto& e : seqEvents)
-                        if (e.sub == 0 && (! keyLead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::PreHit, e.pad, e.step, e.velocity, semis, e.sub, k * kFrame, e.ppq, e.scene });
-                }
+                    hitsOf (sequencer, seqEvents, leads, ppq0 + k * kFrame * ppqPerSample, bpm, n, semis, [&] (const SeqEvent& e, Part part)
+                    {
+                        if (e.sub == 0 && (! keyLead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::PreHit, e.pad, e.step, e.velocity, semis, e.sub, k * kFrame, e.ppq, e.scene, part });
+                    });
             if (lv != nullptr) scheduleFollows (*lv, ppq0, ppq1, ppqPerSample, n);
             if (rt != nullptr) { if (! gridOn) scheduleGrid (*rt, rt->gridPlay, rt->gridCurrent, false, ppq0, ppq1, ppqPerSample, n); scheduleMarks (*rt, ppq0, ppq1, ppqPerSample, n, semis); }
             const auto w = sequencer.whereAt (std::max (keyLead ? 0.0 : ppq0, ppq0));
@@ -628,10 +632,10 @@ public:
             }
             if (on)
             {
-                cp.events.clear();
-                cp.sequencer.collect (q0, bpm, n, true, swing, sm, cp.events);
-                for (const auto& e : cp.events)
-                    if (! d.mute[(size_t) e.pad] && (! lead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::CopyHit, e.pad, e.step, e.velocity, sm, e.sub, c, e.ppq, e.scene });
+                hitsOf (cp.sequencer, cp.events, leadsOf (*cp.engine), q0, bpm, n, sm, [&] (const SeqEvent& e, Part part)
+                {
+                    if (! d.mute[(size_t) e.pad] && (! lead || e.ppq >= -1.0e-9)) addEvent ({ e.offset, Ev::CopyHit, e.pad, e.step, e.velocity, sm, e.sub, c, e.ppq, e.scene, part });
+                });
                 const auto w = cp.sequencer.whereAt (std::max (lead ? 0.0 : q0, q0));
                 copyStep[(size_t) c].store (w.step); copyScene[(size_t) c].store (w.scene);
             }
@@ -793,11 +797,56 @@ public:
     }
 
 private:
+    // What of a step an event is. A lane whose sound has something before its hit (a snare's breath, a shutter's first click)
+    // starts that much early, so that the hit lands on its step: the sound by itself then comes first, and the step brings
+    // the rest (the note it sends, the rows that play along) - and the sound too, from its hit on, if nothing started it in
+    // time: the first step after play is pressed, or after a jump.
+    enum Part : uint8_t { Whole, Early, OnStep };
     struct Ev
     {
         enum Kind : uint8_t { NoteOn, NoteOff, SeqNote, PadDirect, GridCol, Mark, PreHit, Follow, JackHit, CopyHit };
-        int offset; Kind kind; int a; int b; float vel; float semis; int sub; int c; double ppq; int scene;
+        int offset; Kind kind; int a; int b; float vel; float semis; int sub; int c; double ppq; int scene; Part part = Whole;
     };
+    struct Leads { uint32_t lanes = 0; std::array<float, kNumPads> seconds {}; };
+    static Leads leadsOf (const Engine& e) noexcept
+    {
+        Leads l;
+        for (int p = 0; p < kNumPads; ++p) if (const float s = e.leadSeconds (p); s > 0.0f) { l.lanes |= 1u << p; l.seconds[(size_t) p] = s; }
+        return l;
+    }
+    // a sequencer's hits inside a block of n samples from `at`, the early parts too
+    template <typename Add> void hitsOf (Sequencer& sq, std::vector<SeqEvent>& into, const Leads& leads, double at, double tempo, int n, float semis, Add&& add) noexcept
+    {
+        into.clear(); sq.collect (at, tempo, n, true, swing, semis, into, 0xffffu, 0.0, slip);
+        for (const auto& e : into) add (e, ((leads.lanes >> e.pad) & 1u) != 0 ? OnStep : Whole);
+        for (int p = 0; p < kNumPads; ++p)
+        {
+            if (((leads.lanes >> p) & 1u) == 0) continue;
+            into.clear(); sq.collect (at, tempo, n, true, swing, semis, into, 1u << p, -(double) leads.seconds[(size_t) p] * tempo / 60.0, slip);
+            for (const auto& e : into) add (e, Early);
+        }
+    }
+    // the sounds started early whose hit has not come yet, by Drums layer and lane: which step's, and when it lands (samples)
+    struct Begun { int64_t lands = -1; int step = 0, sub = 0; };
+    std::array<std::array<std::array<Begun, 16>, kNumPads>, kMaxDrums> begun {};
+    // false: it has begun already (while the tempo moves, two blocks can both hold the moment it is due)
+    bool beginEarly (int layer, const Ev& e, float seconds) noexcept
+    {
+        auto& list = begun[(size_t) layer][(size_t) e.a]; const int64_t lands = jackAbs + e.offset + (int64_t) (seconds * sr), near = (int64_t) (0.02f * sr); auto* slot = &list[0];
+        for (auto& b : list)
+        {
+            if (b.lands >= 0 && b.step == e.b && b.sub == e.sub && std::llabs (b.lands - lands) <= near) return false;
+            if (b.lands < slot->lands) slot = &b;                                     // the one longest past
+        }
+        *slot = { lands, e.b, e.sub }; return true;
+    }
+    bool hasBegun (int layer, const Ev& e) noexcept
+    {
+        const int64_t now = jackAbs + e.offset, near = (int64_t) (0.02f * sr);       // (a tempo that moves shifts the step a little after the sound has begun)
+        for (auto& b : begun[(size_t) layer][(size_t) e.a])
+            if (b.lands >= 0 && b.step == e.b && b.sub == e.sub && std::llabs (b.lands - now) <= near) { b.lands = -1; return true; }
+        return false;
+    }
     void addEvent (const Ev& e) noexcept { if (events.size() < events.capacity()) events.push_back (e); }
 
     // The bank on this segment's bus, into the mix ahead of the master (or into the Drums tab, when it has effects:
@@ -1047,6 +1096,9 @@ private:
     }
 
     // ---------------------------------------------------------------- scheduling
+    // A block holds what falls from its start up to its end, both a hair early (Sequencer::collect does the same): whatever is
+    // right on the line between two blocks then belongs to one of them only.
+    static constexpr double kHair = 1.0e-9;
     double gridStepPos (int k, double rb, float sw) const noexcept
     {
         if (rb > 0.2) return 2.0 * rb * (k >> 1) + ((k & 1) ? 2.0 * rb * sw : 0.0);   // 1/8 and 1/16 swing in pairs
@@ -1067,9 +1119,9 @@ private:
         for (int k = 0; k < len; ++k)
         {
             const double p = gridStepPos (k, rb, sw);
-            const double m = std::ceil ((ppq0 - p) / loop - 1.0e-9);
-            const double at = p + m * loop;
-            if (at < ppq0 - 1.0e-9 || at >= ppq1) continue;
+            const double m = std::ceil ((ppq0 + slip - kHair - p) / loop - 1.0e-9);
+            double at = p + m * loop; if (at < ppq0 + slip - kHair) at += loop;
+            if (at >= ppq1 - kHair) continue;
             if (byKey && at < -1.0e-9) continue;          // a key's first block: nothing before its start
             const int off = std::max (0, std::min (n - 1, (int) std::floor ((at - ppq0) / ppqPerSample)));
             addEvent ({ off, Ev::GridCol, pi, k, 1.0f, 0.0f, 0, 0, at, 0 });
@@ -1087,7 +1139,7 @@ private:
                     const auto& f = lv.follow[(size_t) lane][fi].f;
                     if (f.mode == 1 || std::fabs (f.offsetMs) <= 0.01f) continue;
                     seqEvents.clear();
-                    sequencer.collect (ppq0, bpm, n, true, swing, 0.0f, seqEvents, 1u << lane, (double) f.offsetMs / 1000.0 * bpm / 60.0);
+                    sequencer.collect (ppq0, bpm, n, true, swing, 0.0f, seqEvents, 1u << lane, (double) f.offsetMs / 1000.0 * bpm / 60.0, slip);
                     for (const auto& e : seqEvents)
                         if (e.sub == 0) addEvent ({ e.offset, Ev::Follow, lane, e.step, e.velocity, 0.0f, 0, (int) fi, e.ppq, e.scene });
                 }
@@ -1106,7 +1158,7 @@ private:
                         if (f.mode != 1) continue;
                         if (scenes[(size_t) w.scene].steps[(size_t) lane][(size_t) w.step].vel != 0) continue;
                         const double at = beat + (double) f.offsetMs / 1000.0 * bpm / 60.0;
-                        if (at < ppq0 - 1.0e-9 || at >= ppq1) continue;
+                        if (at < ppq0 + slip - kHair || at >= ppq1 - kHair) continue;
                         const int off = std::max (0, std::min (n - 1, (int) std::floor ((at - ppq0) / ppqPerSample)));
                         addEvent ({ off, Ev::Follow, lane, w.step, 0.8f, 0.0f, 0, (int) fi, at, w.scene });
                     }
@@ -1134,9 +1186,9 @@ private:
         {
             const auto& m = p.marks[(size_t) i];
             const double pos = markPos (p, m.start);
-            const double k = std::ceil ((ppq0 - pos) / loop - 1.0e-9);
-            const double at = pos + k * loop;
-            if (at < ppq0 - 1.0e-9 || at >= ppq1) continue;
+            const double k = std::ceil ((ppq0 + slip - kHair - pos) / loop - 1.0e-9);
+            double at = pos + k * loop; if (at < ppq0 + slip - kHair) at += loop;
+            if (at >= ppq1 - kHair) continue;
             if (p.mirror && (m.type == MarkType::Dot || m.type == MarkType::Tick || m.type == MarkType::Spray))
             {
                 const auto w = sequencer.whereAt (at + 1.0e-6);
@@ -1178,32 +1230,39 @@ private:
         {
             case Ev::JackHit:
                 if (mute[(size_t) e.a]) break;
-                jackHitOff = jackDue[(size_t) e.c].data();
+                jackHitOff = jackDue[(size_t) e.c].data(); part = OnStep; partLane = e.a;          // its hits land where it plans them
                 hitPad (e.a, e.vel, e.semis, 0.0f, 0.0f, false, 0, 0, kPadNoteBase + e.a, -1, e.ppq, 0, -1);
-                jackHitOff = nullptr;
+                jackHitOff = nullptr; part = Whole;
                 break;
             case Ev::NoteOn:
                 if ((e.c & 1) == 0) noteOn (e.a, e.vel, 0.0f, false, 0, 0, blockPpq, 0, -1, e.b);
                 copiesNoteOn (e.a, e.vel, e.b, e.c);
                 break;
             case Ev::CopyHit:
-                if (e.c >= 0 && e.c < kMaxDrums - 1 && copyOn[(size_t) e.c]) copyTrigger (e.c, e.a, e.vel, e.semis);
+                if (e.c < 0 || e.c >= kMaxDrums - 1 || ! copyOn[(size_t) e.c] || (e.part == OnStep && hasBegun (e.c + 1, e))) break;
+                if (e.part == Early && ! beginEarly (e.c + 1, e, copies[(size_t) e.c].engine->leadSeconds (e.a))) break;
+                copyTrigger (e.c, e.a, e.vel, e.semis, e.part == OnStep);
                 break;
             case Ev::NoteOff: break;         // hits ring out; what a key holds is run from the MIDI itself (onMidi)
             case Ev::PadDirect: hitPad (e.a, e.vel, 0.0f, 0.0f, 0.0f, false, 0, 0, kPadNoteBase + e.a, -1, blockPpq, 0, -1); break;
             case Ev::SeqNote:
                 // the Layermax rows that play with this lane (whether or not the lane itself is muted)
-                if (live != nullptr && e.sub == 0)
+                if (live != nullptr && e.sub == 0 && e.part != Early)
                     for (const auto& lf : live->follow[(size_t) e.a])
                         if (lf.f.mode != 1 && std::fabs (lf.f.offsetMs) <= 0.01f) playFollow (lf, e.a, e.b, e.scene, e.vel);
                 if (mute[(size_t) e.a]) break;
-                if (midiCfg.mode != 2 && (e.sub == 0 || midiCfg.rolls)) sendNote (e.a, e.vel, e.offset, e.semis, midiOut);
-                if (midiCfg.mode == 1) { engine->hitCounter[(size_t) e.a].fetch_add (1, std::memory_order_relaxed); break; }   // MIDI only: the lane is silent
+                if (e.part != Early && midiCfg.mode != 2 && (e.sub == 0 || midiCfg.rolls)) sendNote (e.a, e.vel, e.offset, e.semis, midiOut);
+                if (midiCfg.mode == 1) { if (e.part != Early) engine->hitCounter[(size_t) e.a].fetch_add (1, std::memory_order_relaxed); break; }   // MIDI only: the lane is silent
+                if (e.part == Early && ! beginEarly (0, e, engine->leadSeconds (e.a))) break;
+                part = e.part; partLane = e.a; partBegun = e.part == OnStep && hasBegun (0, e);
                 noteOn (kPadNoteBase + e.a, e.vel, e.semis, true, e.b, e.sub, e.ppq, e.scene, -1);
+                part = Whole;
                 break;
             case Ev::PreHit:
                 if (mute[(size_t) e.a] || midiCfg.mode == 1) break;
+                part = e.part; partLane = e.a; partBegun = true;       // (on the step: its sound has been warned already)
                 noteOn (kPadNoteBase + e.a, e.vel, e.semis, true, e.b, e.sub, e.ppq, e.scene, e.c);
+                part = Whole;
                 break;
             case Ev::Follow:
                 if (live != nullptr && (size_t) e.c < live->follow[(size_t) e.a].size()) playFollow (live->follow[(size_t) e.a][(size_t) e.c], e.a, e.b, e.scene, e.vel);
@@ -1246,6 +1305,7 @@ private:
         auto hears = [&] (int layer) { return channel < 0 || live == nullptr || live->layerMix[(size_t) layer].hears (note, v127, channel); };
         if (rt == nullptr || rt->zones.empty())
         {   // no key map yet: the drum map
+            if (part == OnStep && partBegun) return;
             if (note >= kPadNoteBase && note < kPadNoteBase + kNumPads && hears (kLayerDrums))
                 hitPad (note - kPadNoteBase, vel, semis, 0.0f, 0.0f, fromSeq, step, sub, note, -1, ppq, scene, lead);
             return;
@@ -1273,7 +1333,7 @@ private:
                 }
                 uint32_t& counter = rrCounter[(size_t) (z.rrGroup & 15)];
                 const int turn = (int) (counter % (uint32_t) std::max (1, members));
-                if (real) ++counter;
+                if (real && part != Early) ++counter;
                 int c = 0;
                 for (size_t zj = 0; zj < rt->zones.size(); ++zj)
                 {
@@ -1292,6 +1352,8 @@ private:
     {
         const auto& z = rz.z;
         const bool real = lead < 0;
+        // early comes the lane's own sound alone; the step brings whatever else the key map has on that note
+        if (part != Whole) { const bool own = z.src == ZoneSource::Pad && z.index == partLane; if (part == Early ? ! own : own && partBegun) return; }
         const float key = z.keytrack ? (float) (note - z.root) : 0.0f;
         const LiveSpec* zfx = live != nullptr && (size_t) zi < live->zoneFx.size() && live->zoneFx[(size_t) zi].on() ? &live->zoneFx[(size_t) zi] : nullptr;
         switch (z.src)
@@ -1386,11 +1448,13 @@ private:
     // A hit on another Drums layer, with what the levers put on its lanes (step 5: the levers are how those lanes
     // are moved and automated; the other sources stay on the first layer for now). A lane no lever reaches plays as
     // it did before.
-    void copyTrigger (int c, int lane, float vel, float semis) noexcept
+    void copyTrigger (int c, int lane, float vel, float semis, bool fromHit = false) noexcept
     {
         auto& eng = *copies[(size_t) c].engine;
-        if (cur == nullptr || lane < 0 || lane >= kNumPads || cur->copyRoutes[(size_t) c][(size_t) lane].empty()) { eng.trigger (lane, vel, semis); return; }
-        PadSettings ps = eng.pads[(size_t) lane];
+        const bool routed = cur != nullptr && lane >= 0 && lane < kNumPads && ! cur->copyRoutes[(size_t) c][(size_t) lane].empty();
+        if (! routed && ! fromHit) { eng.trigger (lane, vel, semis); return; }
+        PadSettings ps = eng.pads[(size_t) lane]; ps.fromHit = fromHit;
+        if (! routed) { eng.triggerWith (lane, ps, vel, semis, nullptr, nullptr, 0.0f); return; }
         VoiceMod vm; vm.state = &liveMod; vm.frame = &frame; vm.velocity = vel;
         HitContext hc; hc.velocity = vel;
         float tune = 0.0f;
@@ -1507,7 +1571,7 @@ private:
         const bool real = lead < 0;
         const RtState* rt = cur;
         const LiveState* lv = live;
-        PadSettings ps = engine->pads[(size_t) pad];
+        PadSettings ps = engine->pads[(size_t) pad]; ps.fromHit = part == OnStep && pad == partLane;
         ps.levelDb += gainDb; ps.pan = std::max (-1.0f, std::min (1.0f, ps.pan + panAdd));
         // IDM Jack: this hit's own offsets, on this copy only. A burst hit brings the offsets it was
         // planned with; any other hit of an included lane gets fresh ones. A pattern hit's are keyed
@@ -1561,7 +1625,7 @@ private:
         auto unitFor = [&] (int who)
         {
             UnitRequest rq;
-            if (dry != nullptr) { rq.rendered = *dry; rq.gain = level * vel / kLayers[layer]; rq.mod = vm; }
+            if (dry != nullptr) { rq.rendered = *dry; rq.gain = level * vel / kLayers[layer]; rq.mod = vm; rq.from = ps.fromHit ? engine->leadSeconds (pad) : 0.0f; }
             else rq.gain = level;
             rq.semis = dry != nullptr ? semis + tuneMod : 0.0f;
             rq.pan = ps.pan; rq.pad = pad; rq.choke = ps.choke; rq.algo = algo; rq.algoOffset = algoOffset; rq.pitchHz = pitchHz;
@@ -1759,6 +1823,8 @@ private:
     std::unique_ptr<FxUnits> units;
     std::unique_ptr<TabFxRack> tabs;
     Sequencer sequencer;
+    Part part = Whole; int partLane = -1; bool partBegun = false;      // what of a step is being played (Ev::part), for which lane, and whether its sound has begun
+    double hostEnd = -1.0e18, slip = 0.0;        // where the host's last block ended, and how far this one's start is from it (beats)
     int keyScene = -1, jackKeys = 0;             // step 9: the scene a key holds (-1: none), and the keys that hold IDM Jack
     bool oneScene = false;                       // one scene goes round instead of the chain
     std::vector<Pattern> scenes;

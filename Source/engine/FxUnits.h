@@ -28,6 +28,7 @@ struct UnitRequest
     RenderedPtr rendered;
     std::shared_ptr<const SampleData> sample;
     float semis = 0.0f;
+    float from = 0.0f;                         // the prepared copy begins this many seconds in (a hit without what its sound has before it)
     // the chain, in order
     int numFx = 0;
     std::array<LiveSpec, kMaxChain> fx {};
@@ -90,7 +91,11 @@ public:
         u.signature = rq.signature;
         u.rendered = rq.rendered; u.sample = rq.sample;
         u.live = ! rq.rendered && ! rq.sample;
-        if (u.rendered) { u.L = u.rendered->l.data(); u.R = u.rendered->r.data(); u.len = u.rendered->size(); u.srcRate = u.rendered->sampleRate; }
+        if (u.rendered)
+        {
+            u.srcRate = u.rendered->sampleRate; const int skip = std::max (0, std::min (u.rendered->size() - 2, (int) (rq.from * u.srcRate)));
+            u.L = u.rendered->l.data() + skip; u.R = u.rendered->r.data() + skip; u.len = u.rendered->size() - skip;
+        }
         else if (u.sample) { u.L = u.sample->left.data(); u.R = u.sample->right.empty() ? u.sample->left.data() : u.sample->right.data(); u.len = (int) u.sample->left.size(); u.srcRate = u.sample->sampleRate; }
         u.inc = inc; u.pos = 0.0; u.srcDone = ! u.live && u.len < 2;
         const int spectralNow = spectralCount();

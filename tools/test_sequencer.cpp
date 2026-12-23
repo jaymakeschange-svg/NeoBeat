@@ -26,7 +26,7 @@ static int collectAll (nb::Sequencer& s, double bpm, float swing, int block, dou
 
 int main()
 {
-    int failures = 0;
+    int failures = 0; char msg0[256];
     auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "pass" : "FAIL", what); failures += ok ? 0 : 1; };
 
     nb::Pattern p; p.length = 16;
@@ -61,6 +61,29 @@ int main()
         std::vector<double> q; std::vector<int> pads;
         const int n = collectAll (s, 120.0, 0.5f, 128, 2.0, q, pads);
         check (n == 2 && std::fabs (q[0] - (4.0 - 0.025)) < 1.0e-3, "early downbeat plays at the end of the previous loop");
+    }
+    // A step right on the line between two blocks is played once: by a clock that adds its blocks up (NeoBeat's own), by one
+    // worked out from the samples, and by a host's that is up to a sample off from block to block.
+    {
+        nb::Pattern four; four.length = 16; for (int st = 0; st < 16; st += 4) four.steps[0][(size_t) st].vel = 100;
+        s.setPattern (four); int worst[3] = { 0, 0, 0 }, runs = 0; std::vector<nb::SeqEvent> ev; ev.reserve (256);
+        for (double rate : { 44100.0, 48000.0, 96000.0 }) for (int block : { 32, 64, 128, 256, 441, 480, 512, 1024 }) for (double bpm : { 90.0, 100.0, 120.0, 122.0, 125.0, 128.0 })
+        {
+            nb::Sequencer q; q.prepare ((float) rate); for (int k = 0; k < nb::kNumScenes; ++k) q.setScene (k, four);
+            const double pps = bpm / 60.0 / rate; const int blocks = (int) (64.0 / pps / block); double added = 0.0, end = 0.0; int hits[3] = { 0, 0, 0 }; uint32_t seed = 12345;
+            for (int b = 0; b < blocks; ++b)
+            {
+                const double exact = (double) ((int64_t) b * block) * bpm / (60.0 * rate); seed = seed * 1664525u + 1013904223u;
+                const double off = b == 0 ? 0.0 : exact + ((double) (seed >> 8) / 16777216.0 - 0.5) * 2.0 * pps;
+                ev.clear(); q.collect (added, bpm, block, true, 0.5f, 0.0f, ev); hits[0] += (int) ev.size(); added += pps * block;
+                ev.clear(); q.collect (exact, bpm, block, true, 0.5f, 0.0f, ev); hits[1] += (int) ev.size();
+                ev.clear(); q.collect (off, bpm, block, true, 0.5f, 0.0f, ev, 0xffffu, 0.0, b == 0 ? 0.0 : end - off); hits[2] += (int) ev.size(); end = off + pps * block;
+            }
+            int want = 0; while ((double) want < (double) ((int64_t) blocks * block) * pps - 2.0 * pps) ++want;
+            for (int k = 0; k < 3; ++k) worst[k] = std::max (worst[k], std::abs (hits[k] - want)); ++runs;
+        }
+        std::snprintf (msg0, sizeof msg0, "64 beats at %d rates, block sizes and tempos: each is played once (most wrong: %d by NeoBeat's own clock, %d by the samples', %d by a host's that is a little off)", runs, worst[0], worst[1], worst[2]);
+        check (worst[0] == 0 && worst[1] == 0 && worst[2] <= 1, msg0);
     }
     // every preset: 32 steps, hits on the pads named, nothing outside 16 pads
     int totalHits = 0;
