@@ -75,7 +75,6 @@ public:
     }
 
     void setCeiling (float c) noexcept { ceiling = std::max (0.05f, std::min (1.0f, c)); }
-    float ceilingValue() const noexcept { return ceiling; }
 
     // The most gain this has had to take since the last reset, in dB. Zero means it never engaged,
     // which is worth knowing: a limiter that is always working is a level problem upstream.
@@ -117,7 +116,6 @@ public:
         }
     }
 
-    int latencySamples() const noexcept { return look; }
 
 private:
     std::vector<float> delayL, delayR;

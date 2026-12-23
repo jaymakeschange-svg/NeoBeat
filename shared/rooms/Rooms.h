@@ -117,8 +117,6 @@ struct Rooms
     void kitPlayLane (int lane) { kitPlayer.hit (lane); }
     bool kitSaveNjq (const juce::File& file, juce::String& error);
     std::vector<int> kitCandidates (int lane) { return kit.candidates (lane, nbkstore::learner()); }
-    std::shared_ptr<const KitSound> kitSound (int lane) const
-        { return lane >= 0 && lane < kLanes ? laneSounds[(size_t) lane] : nullptr; }
     juce::String kitMessage;
     int kitVersion = 0;                                          // changes with the kit (the room repaints)
 

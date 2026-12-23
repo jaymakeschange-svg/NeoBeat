@@ -9,6 +9,7 @@
 // (a moment's work), so nothing is hidden in weights.
 #pragma once
 
+#include "PlainText.h"
 #include "SoundAnalysis.h"
 #include <cstdio>
 #include <fstream>
@@ -88,7 +89,6 @@ public:
     Learner() { reset(); }
 
     // ---- what it knows
-    void addSeed (const std::array<float, kDim>& x, int role) { Example e; e.x = x; e.role = role; e.weight = 1; e.name = "(NeoBeat kit)"; seeds.push_back (e); dirty = true; }
     // you moved a sound to a lane: that is what it is
     void teachRole (const std::array<float, kDim>& x, int role, const std::string& name)
     {
@@ -106,7 +106,6 @@ public:
     }
     float ratingOf (const std::array<float, kDim>& x) const { const Example* e = const_cast<Learner*> (this)->find (x); return e != nullptr ? e->stars : 0.0f; }
     int numRatings() const { int n = 0; for (const auto& e : examples) n += e.stars > 0.0f ? 1 : 0; return n; }
-    int numTaught() const { int n = 0; for (const auto& e : examples) n += e.role >= 0 ? 1 : 0; return n; }
     void forget() { examples.clear(); dirty = true; }
 
     // ---- what it says
@@ -149,24 +148,17 @@ public:
         const float trust = std::min (1.0f, (float) n / 12.0f);          // a few ratings move it a little, a dozen all the way
         return std::max (0.0f, std::min (1.0f, 0.5f + trust * (guess - 0.5f)));
     }
-    // one number for choosing: fit to the lane, how usable, how much you'd like it
-    float pickScore (const Features& f, int role)
-    {
-        const auto r = roles (f);
-        const float fit = std::min (1.0f, r[(size_t) role] * 3.0f);
-        return (0.25f + 0.75f * fit) * (0.3f + 0.7f * musicalScore (f)) * (0.5f + preference (f, role));
-    }
 
     // ---- the file (text: one example per line)
     bool load (const std::string& path)
     {
-        std::ifstream in (path);
+        std::ifstream in (nsr::pathOf (path));
         if (! in) return false;
         std::string line; std::vector<Example> got;
         if (! std::getline (in, line) || line.rfind ("NBK-LEARNER 1", 0) != 0) return false;
         while (std::getline (in, line))
         {
-            std::istringstream ss (line);
+            nsr::PlainIn ss (line);
             Example e; int dim = 0;
             if (! (ss >> e.role >> e.stars >> e.weight >> dim) || dim != kDim) continue;
             bool ok = true; for (int i = 0; i < kDim; ++i) if (! (ss >> e.x[(size_t) i])) ok = false;
@@ -179,8 +171,9 @@ public:
     }
     bool save (const std::string& path) const
     {
-        std::ofstream out (path, std::ios::trunc);
+        std::ofstream out (nsr::pathOf (path), std::ios::trunc);
         if (! out) return false;
+        nsr::plainOut (out);
         out << "NBK-LEARNER 1\n";
         for (const auto& e : examples)
         {
@@ -217,7 +210,6 @@ private:
         roleNet.init (kDim, 20, kRoles, 1234u); rateNet.init (kDim + kRoles, 14, 1, 4321u);
         // roles: the rules are the starting point; the net learns what is left over
         std::vector<const Example*> set;
-        for (const auto& e : seeds) set.push_back (&e);
         for (const auto& e : examples) if (e.role >= 0) set.push_back (&e);
         std::mt19937 rng (99u);
         if (! set.empty())
@@ -261,7 +253,7 @@ private:
         }
     }
 
-    std::vector<Example> seeds, examples;
+    std::vector<Example> examples;
     TinyNet roleNet, rateNet;
     bool dirty = true;
 };

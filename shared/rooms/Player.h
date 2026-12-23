@@ -4,6 +4,7 @@
 // while after the audio thread can last have seen them.
 #pragma once
 
+#include "../../dsp/NoTinyNumbers.h"
 #include "Engine.h"
 #include <chrono>
 #include <condition_variable>
@@ -150,6 +151,7 @@ private:
 
     void run()
     {
+        const nb::NoTinyNumbers noTiny;
         while (true)
         {
             std::shared_ptr<Job> job;

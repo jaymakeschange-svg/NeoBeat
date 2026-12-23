@@ -157,7 +157,6 @@ public:
         closing.store (false);
         std::atomic_store (&next, std::move (i));
     }
-    bool hasInstrument() const noexcept { return ins != nullptr; }
 
     std::atomic<float> level { 0.8f };
     std::atomic<int> active { 0 };                          // voices sounding (for the display)

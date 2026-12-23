@@ -6,6 +6,7 @@
 // on one worker thread; the message thread only ever swaps in finished results.
 #pragma once
 
+#include "../../dsp/NoTinyNumbers.h"
 #include "Engine.h"
 #include <chrono>
 #include <condition_variable>
@@ -393,6 +394,7 @@ private:
 
     void run()
     {
+        const nb::NoTinyNumbers noTiny;
         while (true)
         {
             Task t;

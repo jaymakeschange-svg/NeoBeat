@@ -12,6 +12,7 @@
 //              drawing and when rendering; nothing is ever destroyed, undo is dropping the last one
 #pragma once
 
+#include "../../dsp/NoTinyNumbers.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -282,7 +283,7 @@ inline std::shared_ptr<Analysis> analyze (const Audio& a, const std::function<bo
         const int T = std::max (1, std::min (threads, count / std::max (align, 64) + 1));
         std::vector<std::thread> th;
         int part = (count / T / align + 1) * align;
-        for (int t = 0; t < T; ++t) { const int a0 = t * part, a1 = std::min (count, a0 + part); if (a0 < a1) th.emplace_back (fn, a0, a1); }
+        for (int t = 0; t < T; ++t) { const int a0 = t * part, a1 = std::min (count, a0 + part); if (a0 < a1) th.emplace_back ([&fn, a0, a1] { const nb::NoTinyNumbers noTiny; fn (a0, a1); }); }
         for (auto& t : th) t.join();
     };
     const auto& fr = Frames::get();

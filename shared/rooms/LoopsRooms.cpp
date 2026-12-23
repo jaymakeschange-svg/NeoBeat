@@ -1,5 +1,6 @@
 // Batchcut 3.0 - LOOPS on the processor's side: the layers, rolling them, undo, the player, export (WAV,
 // stems, MIDI, .NJQ for NeoBeat), bouncing to the pool, and the loop in the project.
+#include "../NumberIn.h"
 #include "Rooms.h"
 #include <set>
 #ifndef BATCHCUT_VERSION
@@ -440,7 +441,7 @@ void bc::Rooms::loopsFromXml (const juce::XmlElement& root)
 {
     loops = bc::LoopSet();
     loops.name = root.getStringAttribute ("name", "My loop").toStdString();
-    loops.bpm = juce::jlimit (30.0, 300.0, root.getDoubleAttribute ("bpm", 100.0)); loops.swing = (float) juce::jlimit (0.5, 0.75, root.getDoubleAttribute ("swing", 0.62));
+    loops.bpm = juce::jlimit (30.0, 300.0, nsr::numberIn (root, "bpm", 100.0)); loops.swing = (float) juce::jlimit (0.5, 0.75, nsr::numberIn (root, "swing", 0.62));
     loops.root = juce::jlimit (0, 11, root.getIntAttribute ("root")); loops.scale = juce::jlimit (0, gen::numScales() - 1, root.getIntAttribute ("scale", 3));
     loops.numLayers = juce::jlimit (1, bc::kLoopLayers, root.getIntAttribute ("layers", 1));
     std::vector<std::shared_ptr<const bc::PoolItem>> sounds;
@@ -453,8 +454,8 @@ void bc::Rooms::loopsFromXml (const juce::XmlElement& root)
         L.mode = (bc::LoopMode) juce::jlimit (0, 3, le->getIntAttribute ("mode", 1));
         L.bars = juce::jlimit (1, bc::kLoopMaxBars, le->getIntAttribute ("bars", 2));
         const int pb = le->getIntAttribute ("perBar", 16); L.perBar = (pb == 8 || pb == 12 || pb == 16 || pb == 24) ? pb : 16;
-        L.density = (float) juce::jlimit (0.0, 1.0, le->getDoubleAttribute ("density", 0.5)); L.dejavu = (float) juce::jlimit (0.0, 1.0, le->getDoubleAttribute ("dejavu", 0.6));
-        L.levelDb = (float) juce::jlimit (-60.0, 12.0, le->getDoubleAttribute ("level")); L.pan = (float) juce::jlimit (-1.0, 1.0, le->getDoubleAttribute ("pan"));
+        L.density = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*le, "density", 0.5)); L.dejavu = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*le, "dejavu", 0.6));
+        L.levelDb = (float) juce::jlimit (-60.0, 12.0, nsr::numberIn (*le, "level")); L.pan = (float) juce::jlimit (-1.0, 1.0, nsr::numberIn (*le, "pan"));
         L.mute = le->getIntAttribute ("mute") != 0; L.solo = le->getIntAttribute ("solo") != 0; L.random = le->getIntAttribute ("random") != 0;
         L.midiMode = juce::jlimit (0, 1, le->getIntAttribute ("midi")); L.rhythm = juce::jlimit (-1, nb::numPatterns() - 1, le->getIntAttribute ("rhythm", -1)); L.rhythmLane = juce::jlimit (0, 15, le->getIntAttribute ("rhythmLane", 4));
         L.seed = (uint64_t) le->getStringAttribute ("seed", "1").getHexValue64();
@@ -465,7 +466,7 @@ void bc::Rooms::loopsFromXml (const juce::XmlElement& root)
             if (si < 0 || si >= (int) sounds.size() || sounds[(size_t) si] == nullptr) continue;
             bc::LoopHit h; h.sound = sounds[(size_t) si];
             h.step = juce::jlimit (0, L.steps() - 1, he->getIntAttribute ("step")); h.len = juce::jlimit (1, 64, he->getIntAttribute ("len", 1)); h.ratchet = juce::jlimit (1, 4, he->getIntAttribute ("ratchet", 1));
-            h.semis = (float) juce::jlimit (-36.0, 36.0, he->getDoubleAttribute ("semis")); h.levelDb = (float) juce::jlimit (-60.0, 24.0, he->getDoubleAttribute ("level")); h.vel = (float) juce::jlimit (0.0, 1.0, he->getDoubleAttribute ("vel", 1.0));
+            h.semis = (float) juce::jlimit (-36.0, 36.0, nsr::numberIn (*he, "semis")); h.levelDb = (float) juce::jlimit (-60.0, 24.0, nsr::numberIn (*he, "level")); h.vel = (float) juce::jlimit (0.0, 1.0, nsr::numberIn (*he, "vel", 1.0));
             h.reverse = he->getIntAttribute ("reverse") != 0; h.locked = he->getIntAttribute ("locked") != 0;
             L.hits.push_back (h);
         }

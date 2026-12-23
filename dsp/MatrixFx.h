@@ -772,6 +772,7 @@ private:
         {
             const float f = P[0] * std::pow (2.0f, P[2] * (float) k / 12.0f);
             const float D = sr / std::max (20.0f, f);
+            if (D < 2.0f) continue;                      // above half the sample rate: it would read what is not written yet, and run away
             std::vector<float> lineL ((size_t) len, 0.0f), lineR ((size_t) len, 0.0f);
             float lpL = 0, lpR = 0;
             const float g = 1.0f / std::sqrt ((float) count) * (1.0f - P[3]) * 4.0f;
@@ -845,6 +846,5 @@ private:
     std::vector<float> win;
     double lastInSec = 0.0;
 public:
-    void setInputSeconds (double s) noexcept { lastInSec = s; }
 };
 } // namespace nb

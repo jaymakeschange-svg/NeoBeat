@@ -36,7 +36,6 @@ public:
         memory.clear(); at = 0;
     }
     void setDejaVu (float d) noexcept { dejavu = std::max (0.0f, std::min (1.0f, d)); }
-    float getDejaVu() const noexcept { return dejavu; }
 
     // the next value, 0 <= v < 1
     float next()

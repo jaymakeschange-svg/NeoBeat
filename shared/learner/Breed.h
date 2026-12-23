@@ -676,7 +676,7 @@ private:
     template <typename Fn> void parallel (int count, Fn fn)
     {
         std::atomic<int> next { 0 };
-        auto worker = [&] { for (int i = next++; i < count && ! stop.load(); i = next++) fn (i); };
+        auto worker = [&] { const nb::NoTinyNumbers noTiny; for (int i = next++; i < count && ! stop.load(); i = next++) fn (i); };
         std::vector<std::thread> pool;
         for (int w = 1; w < std::max (1, std::min (q.threads, count)); ++w) pool.emplace_back (worker);
         worker();
