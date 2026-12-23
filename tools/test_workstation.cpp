@@ -398,6 +398,17 @@ int main (int argc, char** argv)
         CHECK (odd == 0, ("every one is heard, ends by itself and is a number all the way" + (odd > 0 ? ": not" + which : std::string())).c_str());
         CHECK (changed == 0, ("at 44.1 and 96 kHz each is as loud as at 48, within " + std::to_string (spread).substr (0, 3) + " dB" + (changed > 0 ? ": not" + which : std::string())).c_str());
         CHECK (lost == 0, "struck again, each is as loud as the first time, within 2 dB");
+        {   // a sound made without a room: Space puts it in the short one, as it does the older sounds
+            int without = 0, heard = 0;
+            for (int i = lib.firstForge; i < (int) lib.sounds.size(); ++i)
+                if (! lib.sounds[(size_t) i].hasRoom)
+                {
+                    PadSettings ps; ps.sound = i; Rendered off, on; ps.space = 0.0f; at48->renderHit (ps, 1.0f, 6.0f, off); ps.space = 1.0f; at48->renderHit (ps, 1.0f, 6.0f, on); ++without;
+                    auto side = [&] (const Rendered& x) { double e = 1.0e-12; for (int k = 0; k < x.size(); ++k) { const double d = (double) x.l[(size_t) k] - x.r[(size_t) k]; e += d * d; } return e; };
+                    heard += side (on) > 1.5 * side (off) ? 1 : 0;
+                }
+            CHECK (heard == without && without == 4, ("the " + std::to_string (without) + " sounds that were made without a room take the short one from Space").c_str());
+        }
         CHECK (dry == rooms && rooms > 40, ("Space at 0 takes the room away from all " + std::to_string (rooms) + " that were made in one" + (dry == rooms ? std::string() : ": not" + which)).c_str());
         {   // the older sounds at twice the rate: the learned pulls among them were over in half the time there, and nearly silent
             float most = 0.0f; std::string off;

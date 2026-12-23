@@ -206,8 +206,9 @@ public:
             levelComp = material ? 1.0f : std::pow (std::max (v, 0.02f) / std::max (vt, 0.02f), curve);
             // MaterialLab: the place decides how wide the two listening points are
             const PlaceSpec spc = placeIndex >= 0 ? placePreset (placeIndex) : placePreset (0);
-            // Space is the forge's own room: half way as the sound was made, up to twice that
-            ownRoom = sd.kind == HitSource::Kind::Forge;
+            // Space is the room the sound was made in: half way as it was made, up to twice that. A sound made without one takes
+            // the short room that the older sounds have
+            ownRoom = sd.hasRoom;
             auto begin = [&] (HitSource& s)
             {
                 if (sd.kind == HitSource::Kind::Forge)
