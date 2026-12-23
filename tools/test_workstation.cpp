@@ -3,6 +3,7 @@
 #include "../Source/engine/Factory.h"
 #include "../Source/engine/Export.h"
 #include "../Source/engine/Workstation.h"
+#include "../Source/neobeat/shared/Loudness.h"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -369,6 +370,53 @@ int main (int argc, char** argv)
         }
         CHECK (worst <= 0, ("32 beats, " + std::to_string (runs) + " ways: every kick once" + (said.empty() ? std::string() : " (" + said + ")")).c_str());
         load (*w, in);
+    }
+
+    std::printf ("3d. the stock sounds of the forge, each one struck once\n");
+    {
+        const auto& lib = w->kit().lib(); int odd = 0, dry = 0, rooms = 0, changed = 0, lost = 0; float quietest = 99.0f, loudest = -99.0f, longest = 0.0f, spread = 0.0f; std::string which;
+        auto at48 = std::make_unique<Engine> (8), at44 = std::make_unique<Engine> (8), at96 = std::make_unique<Engine> (8); at48->prepare (48000.0f); at44->prepare (44100.0f); at96->prepare (96000.0f);
+        auto level = [] (const Rendered& r) { return nbk::measureLevel (r.l, r.r, r.sampleRate).lufs; };
+        for (int i = lib.firstForge; i < (int) lib.sounds.size(); ++i)
+        {
+            const auto& sd = lib.sounds[(size_t) i]; PadSettings ps; ps.sound = i; ps.space = sd.hasRoom ? -1.0f : 0.0f;
+            Rendered r, again, bare, r44, r96; at48->renderHit (ps, 1.0f, 6.0f, r); at48->renderHit (ps, 1.0f, 6.0f, again); at44->renderHit (ps, 1.0f, 6.0f, r44); at96->renderHit (ps, 1.0f, 6.0f, r96);
+            float top = 0.0f; bool fine = true; for (int k = 0; k < r.size(); ++k) { fine = fine && std::isfinite (r.l[(size_t) k]) && std::isfinite (r.r[(size_t) k]); top = std::max (top, std::max (std::fabs (r.l[(size_t) k]), std::fabs (r.r[(size_t) k]))); }
+            const float lv = level (r), secs = (float) r.size() / r.sampleRate; const bool ends = secs < 5.9f, heard = top > 0.05f && top < 2.0f;
+            if (! fine || ! ends || ! heard) { ++odd; which += " " + sd.id; }
+            quietest = std::min (quietest, lv); loudest = std::max (loudest, lv); longest = std::max (longest, secs);
+            const float off = std::max (std::fabs (level (r44) - lv), std::fabs (level (r96) - lv)); if (off > spread) spread = off; if (off > 2.0f) { ++changed; which += " " + sd.id; }
+            if (std::fabs (level (again) - lv) > 2.0f) ++lost;
+            if (sd.hasRoom)
+            {   // Space at 0 is the sound without its room: what is left behind the hit is narrower (its sub is the same with and without)
+                ++rooms; ps.space = 0.0f; at48->renderHit (ps, 1.0f, 6.0f, bare);
+                auto after = [&] (const Rendered& x) { double e = 0.0; const int a = (int) ((sd.preroll + 0.08f) * SR), b = std::min (x.size(), a + (int) (0.3f * SR)); for (int k = a; k < b; ++k) { const double side = (double) x.l[(size_t) k] - x.r[(size_t) k]; e += side * side; } return e; };
+                if (after (bare) < 0.8 * after (r)) ++dry; else which += " " + sd.id;
+            }
+        }
+        std::printf ("     %zu sounds, %.1f to %.1f LUFS, the longest %.1f s\n", lib.sounds.size() - (size_t) lib.firstForge, (double) quietest, (double) loudest, (double) longest);
+        CHECK (odd == 0, ("every one is heard, ends by itself and is a number all the way" + (odd > 0 ? ": not" + which : std::string())).c_str());
+        CHECK (changed == 0, ("at 44.1 and 96 kHz each is as loud as at 48, within " + std::to_string (spread).substr (0, 3) + " dB" + (changed > 0 ? ": not" + which : std::string())).c_str());
+        CHECK (lost == 0, "struck again, each is as loud as the first time, within 2 dB");
+        CHECK (dry == rooms && rooms > 40, ("Space at 0 takes the room away from all " + std::to_string (rooms) + " that were made in one" + (dry == rooms ? std::string() : ": not" + which)).c_str());
+        {   // the older sounds at twice the rate: the learned pulls among them were over in half the time there, and nearly silent
+            float most = 0.0f; std::string off;
+            for (int i = 0; i < lib.firstForge; ++i)
+            {
+                PadSettings ps; ps.sound = i; Rendered r, twice; at48->renderHit (ps, 1.0f, 6.0f, r); at96->renderHit (ps, 1.0f, 6.0f, twice);
+                const float d = std::fabs (level (twice) - level (r)); if (d > 4.0f) off += " " + lib.sounds[(size_t) i].id; most = std::max (most, d);
+            }
+            CHECK (off.empty(), ("the " + std::to_string (lib.firstForge) + " older sounds are as loud at 96 kHz as at 48, within " + std::to_string (most).substr (0, 3) + " dB" + (off.empty() ? std::string() : ": not" + off)).c_str());
+        }
+        // more at once than there are places for: the engine goes on, and what gives way is what is heard least
+        auto many = std::make_unique<Engine>(); many->prepare (SR); for (int p = 0; p < kNumPads; ++p) { many->pads[(size_t) p].sound = lib.firstForge + (p * 37) % (int) lib.forges.size(); many->pads[(size_t) p].space = -1.0f; }
+        std::vector<float> l (256), r (256); bool number = true; uint32_t seed = 7;
+        for (int b = 0; b < 1200; ++b)
+        {
+            std::fill (l.begin(), l.end(), 0.0f); std::fill (r.begin(), r.end(), 0.0f); for (int k = 0; k < 2; ++k) { seed = seed * 1664525u + 1013904223u; many->trigger ((int) (seed >> 28), 0.3f + 0.7f * (float) ((seed >> 8) & 1023u) / 1023.0f); }
+            many->render (l.data(), r.data(), 256); for (size_t k = 0; k < l.size(); ++k) number = number && std::isfinite (l[k]) && std::fabs (l[k]) < 4.0f && std::isfinite (r[k]);
+        }
+        CHECK (number, "2400 hits in six seconds, far more at once than there are places for: every sample is still a number");
     }
 
     std::printf ("4. windows: a Friction Stretch slot on the snare (replace) and a live Bounce Delay slot on the kick\n");

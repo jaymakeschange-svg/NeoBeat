@@ -102,10 +102,16 @@ NeoBeatProcessor::NeoBeatProcessor()
         useSample[(size_t) p].store (false);
         sampleRms[(size_t) p].store (0.05f);
     }
+    // What NeoBeat reads of a parameter it was just given is not quite its first value: worked out and back, the second sound of a
+    // long list comes out as 0.9999999. (Cut to a whole number that was the sound before it: until 23 December 2026 a new
+    // NeoBeat's first kit played eight of its sixteen lanes wrong, the clank where the kick should be.)
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            if (auto* raw = apvts.getRawParameterValue (rp->getParameterID())) raw->store (rp->convertFrom0to1 (rp->getValue()));
     pattern.loadScene (0, nb::presets()[0].pattern);
     for (int s = 1; s < nb::kNumScenes; ++s) { nb::Pattern empty; empty.length = nb::presets()[0].pattern.length; pattern.loadScene (s, empty); }
     hollowSwitchesFromKnobs();          // the default kit keeps the Hollow it was saved with, and its sounds their rooms
-    for (int p = 0; p < kPads; ++p) spaceWithSound (project.lanes[(size_t) p], (int) getParam (paramId (p, "sound")), -1);
+    for (int p = 0; p < kPads; ++p) spaceWithSound (project.lanes[(size_t) p], whole (getParam (paramId (p, "sound"))), -1);
     currentKit.store (nb::kFirstKit);
     setLatencySamples (1);              // the peak control's look-ahead at 44.1 and 48 kHz, for hosts that ask before prepareToPlay
     midiIn.reserve (1024);
@@ -339,10 +345,10 @@ void NeoBeatProcessor::readParameters() noexcept
     {
         auto& pp = padParams[(size_t) p];
         auto& ps = eng.pads[(size_t) p];
-        ps.sound = juce::jlimit (0, numSounds - 1, (int) pp.sound->load());
+        ps.sound = juce::jlimit (0, numSounds - 1, whole (pp.sound->load()));
         ps.tune = pp.tune->load(); ps.decay = pp.decay->load(); ps.tone = pp.tone->load(); ps.drive = pp.drive->load();
         ps.hollow = pp.hollow->load(); ps.evolve = pp.evolve->load(); ps.pan = pp.pan->load(); ps.levelDb = pp.level->load();
-        ps.choke = (int) pp.choke->load(); ps.width = pp.width->load(); ps.bands = pp.bands->load();
+        ps.choke = whole (pp.choke->load()); ps.width = pp.width->load(); ps.bands = pp.bands->load();
         ps.useSample = useSample[(size_t) p].load();
         const std::shared_ptr<const nb::SampleData>* file = ps.useSample && dropped != nullptr ? &dropped->lane[(size_t) p] : nullptr;
         if (file == nullptr) ps.sample = nullptr; else if (ps.sample != *file) ps.sample = *file;
@@ -363,10 +369,10 @@ nb::PadSettings NeoBeatProcessor::padSettingsOf (int p) const
     nb::PadSettings ps;
     {
         const auto& pp = padParams[(size_t) p];
-        ps.sound = juce::jlimit (0, numSounds - 1, (int) pp.sound->load());
+        ps.sound = juce::jlimit (0, numSounds - 1, whole (pp.sound->load()));
         ps.tune = pp.tune->load(); ps.decay = pp.decay->load(); ps.tone = pp.tone->load(); ps.drive = pp.drive->load();
         ps.hollow = pp.hollow->load(); ps.evolve = pp.evolve->load(); ps.pan = pp.pan->load(); ps.levelDb = pp.level->load();
-        ps.choke = (int) pp.choke->load(); ps.width = pp.width->load(); ps.bands = pp.bands->load();
+        ps.choke = whole (pp.choke->load()); ps.width = pp.width->load(); ps.bands = pp.bands->load();
         ps.useSample = useSample[(size_t) p].load() && samples[(size_t) p] != nullptr;
         ps.sample = ps.useSample ? samples[(size_t) p] : nullptr;
         ps.sampleRms = sampleRms[(size_t) p].load();
@@ -512,7 +518,7 @@ void NeoBeatProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     displayBpm.store (tr.bpm);
 
     nb::BlockParams bp;
-    bp.mode = (int) modeParam->load();
+    bp.mode = whole (modeParam->load());
     bp.run = (runParam->load() > 0.5f || auditionRun.load (std::memory_order_relaxed)) && ! fromTheTop.exchange (false);     // one block without it: from bar 1
     ws->jackHold.store (jackParam->load() > 0.5f, std::memory_order_relaxed);
     ws->bandsAll.store (bandsAllParam->load(), std::memory_order_relaxed);
@@ -867,7 +873,7 @@ bool NeoBeatProcessor::loadSample (int pad, const juce::File& file)
 
 void NeoBeatProcessor::clearSample (int pad)
 {
-    if (useSample[(size_t) pad].exchange (false)) spaceWithSound (project.lanes[(size_t) pad], (int) getParam (paramId (pad, "sound")), -1);     // back to the library sound, with its room
+    if (useSample[(size_t) pad].exchange (false)) spaceWithSound (project.lanes[(size_t) pad], whole (getParam (paramId (pad, "sound"))), -1);     // back to the library sound, with its room
     samples[(size_t) pad].reset(); notFound[(size_t) pad].clear();
     publishSamples();
     projectChanged();
@@ -931,14 +937,14 @@ std::shared_ptr<const nb::SampleData> NeoBeatProcessor::cutFrom (std::shared_ptr
 juce::String NeoBeatProcessor::padName (int pad) const
 {
     if (const auto s = laneSound (pad); s.isNotEmpty()) return juce::File (s).getFileNameWithoutExtension() + (samples[(size_t) pad] == nullptr ? " (not found)" : "");
-    const int si = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, (int) padParams[(size_t) pad].sound->load());
+    const int si = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, whole (padParams[(size_t) pad].sound->load()));
     return ws->kit().lib().sounds[(size_t) si].name;
 }
 
 juce::String NeoBeatProcessor::padGroup (int pad) const
 {
     if (useSample[(size_t) pad].load()) return "Sample";
-    const int si = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, (int) padParams[(size_t) pad].sound->load());
+    const int si = juce::jlimit (0, (int) ws->kit().lib().sounds.size() - 1, whole (padParams[(size_t) pad].sound->load()));
     return ws->kit().lib().sounds[(size_t) si].group;
 }
 
@@ -991,7 +997,7 @@ void NeoBeatProcessor::setLaneValue (int drums, int pad, const char* name, float
 {
     if (drums <= 0 || drums > (int) project.drums.size())
     {
-        const bool sound = juce::String (name) == "sound" && pad >= 0 && pad < kPads; const int was = sound ? (int) getParam (paramId (pad, name)) : -1;
+        const bool sound = juce::String (name) == "sound" && pad >= 0 && pad < kPads; const int was = sound ? whole (getParam (paramId (pad, name))) : -1;
         setParam (paramId (pad, name), value);
         if (sound) { spaceWithSound (project.lanes[(size_t) pad], (int) std::lround (value), was); projectChanged(); }
         return;
@@ -1523,7 +1529,7 @@ bool NeoBeatProcessor::loadNjq (const juce::File& file, juce::String& error)
             if (si >= 0) setParam (paramId (p, "sound"), (float) si);
         }
     }
-    for (int p = 0; p < kPads; ++p) if (kit->lanes[(size_t) p].set) { laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = kit->lanes[(size_t) p].hollow > 0.0f; if (! useSample[(size_t) p].load()) spaceWithSound (project.lanes[(size_t) p], (int) getParam (paramId (p, "sound")), -1); }
+    for (int p = 0; p < kPads; ++p) if (kit->lanes[(size_t) p].set) { laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = kit->lanes[(size_t) p].hollow > 0.0f; if (! useSample[(size_t) p].load()) spaceWithSound (project.lanes[(size_t) p], whole (getParam (paramId (p, "sound"))), -1); }
     for (int s = 0; s < nb::kNumScenes; ++s) pattern.loadScene (s, kit->scenes[(size_t) s]);
     project.song = kit->song;
     setParam ("swing", kit->swing);
@@ -1674,12 +1680,12 @@ void NeoBeatProcessor::fillKit (njq::Kit& kit, const juce::String& name)
         ln.levelDb = getParam (paramId (p, "level")); ln.tune = getParam (paramId (p, "tune")); ln.decay = getParam (paramId (p, "decay"));
         ln.pan = getParam (paramId (p, "pan")); ln.width = getParam (paramId (p, "width")); ln.tone = getParam (paramId (p, "tone"));
         ln.drive = getParam (paramId (p, "drive")); ln.hollow = getParam (paramId (p, "hollow")); ln.evolve = getParam (paramId (p, "evolve"));
-        ln.choke = (int) getParam (paramId (p, "choke"));
+        ln.choke = whole (getParam (paramId (p, "choke")));
         if (useSample[(size_t) p].load() && samples[(size_t) p])
         {
             ln.hasSample = true; ln.l = samples[(size_t) p]->left; ln.r = samples[(size_t) p]->right; ln.sampleRate = samples[(size_t) p]->sampleRate;
         }
-        else ln.stock = lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, (int) getParam (paramId (p, "sound")))].id;
+        else ln.stock = lib.sounds[(size_t) juce::jlimit (0, (int) lib.sounds.size() - 1, whole (getParam (paramId (p, "sound"))))].id;
     }
 }
 
@@ -1887,7 +1893,7 @@ bool NeoBeatProcessor::loadKitFile (njq::Kit& kit, const juce::File& file, Apply
                 if (si >= 0) set (paramId (p, "sound"), (float) si);
             }
             laneEffectsOff (p); project.lanes[(size_t) p].hollowOn = ln.hollow > 0.0f;
-            if (! ln.hasSample) spaceWithSound (project.lanes[(size_t) p], ln.stock.isNotEmpty() ? lib.find (ln.stock.toStdString()) : (int) getParam (paramId (p, "sound")), -1);
+            if (! ln.hasSample) spaceWithSound (project.lanes[(size_t) p], ln.stock.isNotEmpty() ? lib.find (ln.stock.toStdString()) : whole (getParam (paramId (p, "sound"))), -1);
         }
     if ((lock & kLockPattern) == 0)
     {
@@ -2463,7 +2469,7 @@ std::unique_ptr<juce::XmlElement> NeoBeatProcessor::stateXml()
     auto* meta = xml->createNewChildElement ("META");
     meta->setAttribute ("preset", currentPreset.load());
     meta->setAttribute ("kit", currentKit.load());
-    meta->setAttribute ("version", "3.1.0");
+    meta->setAttribute ("version", "3.1.1");
     meta->setAttribute ("njq", currentNjq);
     meta->setAttribute ("editorScale", (double) editorScale.load());
     auto* smp = xml->createNewChildElement ("SAMPLES");
@@ -2549,6 +2555,14 @@ void NeoBeatProcessor::startFresh()
     undoCommit (0);
 }
 
+// was a set saved by version a.b.c or a later one? (a set without a number is older than the numbers)
+static bool savedSince (const juce::String& version, int a, int b, int c)
+{
+    const auto n = juce::StringArray::fromTokens (version, ".", ""); const int want[] = { a, b, c };
+    for (int k = 0; k < 3; ++k) if (const int have = n[k].getIntValue(); have != want[k]) return have > want[k];
+    return true;
+}
+
 void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t lock)
 {
     if (how != Apply::Audition) freshDone = true;
@@ -2559,6 +2573,11 @@ void NeoBeatProcessor::applyState (juce::XmlElement& xmlIn, Apply how, uint32_t 
     auto owned = std::make_unique<juce::XmlElement> (xmlIn);
     auto* xml = owned.get();
     if (keep != nullptr) mergeLocked (*xml, *keep, lock);
+    // Saved by 3.1.0 or before: a lane of the first kit may say 0.9999999 where it names sound 1. It played sound 0 (see the
+    // constructor), and opens with the sound that was heard.
+    if (const auto* meta = xml->getChildByName ("META"); meta == nullptr || ! savedSince (meta->getStringAttribute ("version"), 3, 1, 1))
+        for (auto* pe : xml->getChildWithTagNameIterator ("PARAM"))
+            if (const auto id = pe->getStringAttribute ("id"); id.startsWith ("p") && id.endsWith ("_sound")) pe->setAttribute ("value", std::floor (io::numberIn (*pe, "value", 0.0)));
     auto p = std::make_unique<nb::Pattern>();
     if (auto* scenes = xml->getChildByName ("SCENES"))
     {

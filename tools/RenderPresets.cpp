@@ -165,6 +165,8 @@ struct BenchCase
     int pattern = 0;
 };
 
+int benchKit = nb::kFirstKit;      // the kit that the patterns play on: --bench <kit>
+
 double benchRun (const BenchCase& c, double bars = 8.0)
 {
     auto proc = std::make_unique<NeoBeatProcessor>();
@@ -173,7 +175,7 @@ double benchRun (const BenchCase& c, double bars = 8.0)
     proc->setPlayConfigDetails (0, 2, kRate, kBlock);
     proc->prepareToPlay (kRate, kBlock);
     proc->renderer().stop();
-    proc->loadKit (0);
+    proc->loadKit (benchKit);
     proc->loadPreset (c.pattern);
     if (c.setup) c.setup (*proc);
     ph.bpm = nb::patternPreset (c.pattern).tempo;
@@ -227,6 +229,12 @@ int bench()
         for (int t = 0; t < 3; ++t) best = std::min (best, std::max (0.0, benchRun ({ {}, {}, i }, 4.0) - idle));
         drumsMax = std::max (drumsMax, best);
         std::printf ("   busiest %d: %-28s %5.2f%% (first pass %5.2f%%)\n", r + 1, nb::patternPreset (i).name.c_str(), best, drums[(size_t) i]);
+    }
+    // every stock kit on one pattern
+    {
+        const int was = benchKit; std::printf ("Each kit on %s:", nb::patternPreset (0).name.c_str());
+        for (int k = 0; k < (int) nb::kits().size(); ++k) { benchKit = k; double best = 1.0e9; for (int t = 0; t < 2; ++t) best = std::min (best, std::max (0.0, benchRun ({ {}, {}, 0 }, 4.0) - idle)); std::printf ("%s %s %.1f%%", k == 0 ? "" : ",", nb::kits()[(size_t) k].name.c_str(), best); }
+        benchKit = was; std::printf ("\n");
     }
     // Layermax: the kit's 16 rows, every 16th step of a 16-step pattern lit on half the rows (128 hits a bar)
     auto grid = [&] (NeoBeatProcessor& p)
@@ -409,8 +417,8 @@ int main (int argc, char** argv)
     setenv ("MARBELITE_SHARED_DIR", sharedDir.getFullPathName().toRawUTF8(), 1);
 
     juce::ScopedJuceInitialiser_GUI init;
-    if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n       NeoBeatRender --bench\n"); return 1; }
-    if (std::string (argv[1]) == "--bench") { const int r = bench(); sharedDir.deleteRecursively(); return r; }
+    if (argc < 2) { std::fprintf (stderr, "usage: NeoBeatRender <outdir> [bars] [category | category:index]\n       NeoBeatRender --bench [kit]\n"); return 1; }
+    if (std::string (argv[1]) == "--bench") { if (argc > 2) benchKit = std::max (0, std::min ((int) nb::kits().size() - 1, std::atoi (argv[2]))); const int r = bench(); sharedDir.deleteRecursively(); return r; }
     if (std::string (argv[1]) == "--kits" && argc > 2) { const int r = kitDemos (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc > 3 && std::string (argv[3]) == "apart", argc > 3 && std::string (argv[3]) == "older"); sharedDir.deleteRecursively(); return r; }
     const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]);
     const int bars = argc > 2 ? std::max (1, std::atoi (argv[2])) : 4;

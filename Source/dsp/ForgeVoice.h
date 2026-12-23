@@ -275,7 +275,7 @@ public:
     // sound has before its hit.
     void start (const ForgeSpec& spec, float velocity, float semis, float decay, uint32_t seed, float room01 = 1.0f, bool fromHit = false) noexcept
     {
-        s = spec; const float v = ls::clampf (velocity, 0.02f, 1.0f); vel = v; n = 0; quiet = 0; rng = ls::Rng (seed * 7919u + 11u);
+        s = spec; const float v = ls::clampf (velocity, 0.02f, 1.0f); vel = v; n = 0; quiet = 0; heard = 0.0f; rng = ls::Rng (seed * 7919u + 11u);
         ratio = std::exp2 (semis / 12.0f); const float note = s.noteHz * ratio, up = std::sqrt (sr / 48000.0f);
         // How hard, where and with how much of the mallet: the sound's own way of being struck, the same at every hit (grain), and a
         // little of the hit's own beside it, so that no two are quite alike. (With all of it new at every hit, the partials of
@@ -292,10 +292,16 @@ public:
         ph = ph2 = s.bodyPhase; main = 1.0f - s.bodyPunch; punch = s.bodyPunch; mainR = rad (s.bodyT60); punchR = rad (s.bodyPunchT60); second = s.body2; secondR = rad (s.body2T60);
         attackN = std::max (1.0f, s.bodyAttack * sr); biasOut = s.bodyBias / std::sqrt (1.0f + s.bodyBias * s.bodyBias); biasGain = std::pow (1.0f + s.bodyBias * s.bodyBias, 1.5f); dcX = dcY = 0.0f; dcKeep = 1.0f - 72.0f / sr;
         // the strike
-        malletN = std::max (2.0f, s.malletMs * (1.0f + 0.2f * r3) * 0.001f * sr / std::sqrt (bright)); rubR = step (s.rubMs, 0.2f); rubLevel = s.rub * up;
+        malletN = std::max (2.0f, s.malletMs * (1.0f + 0.2f * r3) * 0.001f * sr / std::sqrt (bright)); rubR = step (s.rubMs, 0.2f); rubLevel = s.rub; own31 = 0.31f * up; grainA = grainB = grainAt = 0.0f; grainStep = 48000.0f / sr;
         rubF.set (std::min (s.rubHz * bright, sr * 0.45f), 0.7f, sr); rubF.reset(); strikeF.set (std::min (s.strikeHz * bright, sr * 0.45f), 0.6f, sr); strikeF.reset(); strikeLowC = 1.0f - std::exp (-ls::kTwoPi * s.strikeLow / sr); strikeLowY = 0.0f;
         strikeFall = 1.0f; strikeFallR = step (s.strikeMs, 1.0f); stringLowC = 1.0f - std::exp (-ls::kTwoPi * 0.35f * note * s.s1Ratio / sr); stringLowY = stringLowZ = 0.0f;
-        combAt = 0; combN = s.place > 0.001f ? std::min ((int) comb.size() - 1, (int) (s.place * (1.0f + 0.25f * r2) * sr / (note * s.s1Ratio))) : 0; if (combN > 0) std::fill (comb.begin(), comb.end(), 0.0f);
+        combAt = 0; combN = 0;
+        if (s.place > 0.001f)
+        {   // where along the string it is struck. In whole samples of 48 kHz, where the sounds were made, and carried over to the
+            // rate as it is: on a high note one sample more or less is another balance of its partials.
+            const float far = (float) (int) (s.place * (1.0f + 0.25f * r2) * 48000.0f / (note * s.s1Ratio)) * sr / 48000.0f;
+            combN = std::min ((int) comb.size() - 2, (int) far); combF = far - (float) combN; std::fill (comb.begin(), comb.end(), 0.0f);
+        }
         // the strings, the box
         stringsOn = s.s1 > 0.0f || s.s2 > 0.0f;
         if (stringsOn) { one.start (note * s.s1Ratio, s.s1T60 * decay, s.s1High, s.s1Spread); if (s.s2 > 0.0f) two.start (note * s.s2Ratio, s.s2T60 * decay, s.s2High, s.s2Spread); }
@@ -338,6 +344,8 @@ public:
     bool isActive() const noexcept { return active; }
     bool wantsStrike() const noexcept { return n >= leadN; }          // from here on the old sound is wanted, a sample at a time
     void stop() noexcept { active = false; }
+    // how much of it is heard now, for whoever looks for a place to take. One that has only just begun is not to be taken.
+    float stillHeard() const noexcept { return n < leadN + (int64_t) (0.05f * sr) ? 1.0e6f : heard; }
 
     void process (float inL, float inR, float& outL, float& outR) noexcept
     {
@@ -373,7 +381,8 @@ public:
         if (softN > 0.0f && hit && (float) since < softN * 6.0f) g *= 1.0f - std::exp (-(float) since / softN);
         outL = L * g; outR = R * g;
         // it ends at its length, or once nothing has been heard of it for a tenth of a second
-        quiet = std::fabs (outL) + std::fabs (outR) < 6.0e-6f && hit ? quiet + 1 : 0;
+        const float now = std::fabs (outL) + std::fabs (outR); heard = now > heard ? now : heard * 0.9995f;
+        quiet = now < 6.0e-6f && hit ? quiet + 1 : 0;
         if (++n >= lengthN || quiet > (int) (0.1f * sr)) active = false;
     }
 
@@ -400,7 +409,12 @@ private:
         }
         // the strike
         float strike = t < malletN ? (0.5f - 0.5f * std::cos (ls::kTwoPi * t / malletN)) * s.mallet : 0.0f;
-        if (rubLevel > 1.0e-5f) { float lo, ba, hi; rubF.process (0.95f * grain.bipolar() + 0.31f * rng.bipolar(), lo, ba, hi); strike += lo * rubLevel; rubLevel *= rubR; }
+        if (rubLevel > 1.0e-5f)
+        {   // the grain runs at 48 kHz whatever the rate, so that it is the same grain: how it meets the mallet is part of the sound
+            if (since == 0) { grainA = grain.bipolar(); grainB = grain.bipolar(); }
+            float lo, ba, hi; rubF.process (0.95f * (grainA + grainAt * (grainB - grainA)) + own31 * rng.bipolar(), lo, ba, hi); strike += lo * rubLevel; rubLevel *= rubR;
+            for (grainAt += grainStep; grainAt >= 1.0f; grainAt -= 1.0f) { grainA = grainB; grainB = grain.bipolar(); }
+        }
         if (s.strike > 0.0f && strikeFall > 1.0e-5f) { float lo, ba, hi; strikeF.process (0.5f * (inL + inR), lo, ba, hi); strikeLowY += strikeLowC * (lo - strikeLowY); strike += (lo - strikeLowY) * s.strike * strikeFall; strikeFall *= strikeFallR; }
         // the metal: six squares with softened corners
         float metalOut = 0.0f;
@@ -421,7 +435,7 @@ private:
         if (stringsOn)
         {
             stringLowY += stringLowC * (strike - stringLowY); stringLowZ += stringLowC * (strike - stringLowY - stringLowZ); const float clean = strike - stringLowY - stringLowZ; float x = clean;
-            if (combN > 0) { comb[(size_t) combAt] = clean; int i = combAt - combN; if (i < 0) i += (int) comb.size(); x = clean - 0.85f * comb[(size_t) i]; if (++combAt >= (int) comb.size()) combAt = 0; }
+            if (combN > 0) { comb[(size_t) combAt] = clean; int i = combAt - combN; if (i < 0) i += (int) comb.size(); const int j = i > 0 ? i - 1 : (int) comb.size() - 1; x = clean - 0.85f * (comb[(size_t) i] + combF * (comb[(size_t) j] - comb[(size_t) i])); if (++combAt >= (int) comb.size()) combAt = 0; }
             const float b1 = d1 != 0.0f ? bend * std::exp2 (d1) : bend, b2 = d2 != 0.0f ? bend * std::exp2 (d2) : bend; d1 *= stringDropR; d2 *= stringDropR; if (std::fabs (d1) < 2.0e-5f) d1 = 0.0f; if (std::fabs (d2) < 2.0e-5f) d2 = 0.0f;
             y1 = one.process (x, b1);
             if (s.s2 > 0.0f) y2 = two.process (s.series > 0.0f ? x * (1.0f - s.series) + y1 * s.series : x, b2);
@@ -479,10 +493,11 @@ private:
     static float corner (float t, float dt) noexcept { if (t < dt) { t /= dt; return t + t - t * t - 1.0f; } if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; } return 0.0f; }
 
     ForgeSpec s; float sr = 48000.0f, vel = 1, ratio = 1, level = 1; int64_t n = 0, lengthN = 0; int quiet = 0; bool active = false; ls::Rng rng, grain;
+    float heard = 0.0f;
     int64_t holdN = 0, leadN = 0, airGateN = 0, gateN = 0, knock2N = 0, hissHoldN = 0, hissGateN = 0, clapN = 1, clapsN = 0;
     float f0 = 50, drop = 0, dropR = 0, zap = 0, zapR = 0, sigh = 0, sighR = 0, ph = 0, ph2 = 0, main = 0, mainR = 0, punch = 0, punchR = 0, second = 0, secondR = 0, attackN = 1, biasOut = 0, biasGain = 1, dcX = 0, dcY = 0, dcKeep = 0;
     float softN = 0, malletN = 1, rubR = 0, rubLevel = 0, strikeFall = 0, strikeFallR = 0, strikeLowC = 0, strikeLowY = 0, stringLowC = 0, stringLowY = 0, stringLowZ = 0;
-    ls::StateVariableFilter rubF, strikeF; std::vector<float> comb; int combAt = 0, combN = 0;
+    ls::StateVariableFilter rubF, strikeF; std::vector<float> comb; int combAt = 0, combN = 0; float combF = 0.0f, own31 = 0.31f, grainA = 0, grainB = 0, grainAt = 0, grainStep = 1;
     ForgeString one, two; bool stringsOn = false; float stringDropR = 0, d1 = 0, d2 = 0; std::array<ls::StateVariableFilter, 3> boxF;
     ls::StateVariableFilter wireF, wireF2, wireH, wireH2; float wire = 0, wireSnap = 0, wireR = 0, wireSnapR = 0, wireAttackN = 1;
     bool metalOn = false; float metalLevel = 0, metalR = 0; ls::StateVariableFilter metalF, metalH; std::array<float, 6> squares {};
@@ -505,8 +520,13 @@ public:
     // mine: where the taker keeps it. It is emptied when another hit needs the place.
     Slot* take (Slot** mine) noexcept
     {
-        Slot* best = nullptr;
-        for (auto& s : slots) { if (s.holder == nullptr) { best = &s; break; } if (best == nullptr || s.order < best->order) best = &s; }
+        // a free place, or else that of the sound that is heard least, and of two alike the older one's
+        Slot* best = nullptr; float least = 0.0f;
+        for (auto& s : slots)
+        {
+            if (s.holder == nullptr) { best = &s; break; }
+            if (const float h = s.voice.stillHeard(); best == nullptr || h < least || (h == least && s.order < best->order)) { best = &s; least = h; }
+        }
         if (best == nullptr) return nullptr;
         if (best->holder != nullptr) *best->holder = nullptr;
         best->holder = mine; best->order = ++counter; best->voice.stop(); return best;

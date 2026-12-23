@@ -511,7 +511,7 @@ std::unique_ptr<juce::XmlElement> PresetDesigner::stateOf (const Candidate& c) c
         io::writePattern (*se, s < (int) c.scenes.size() ? c.scenes[(size_t) s] : empty);
     }
     auto* meta = xml->createNewChildElement ("META");
-    meta->setAttribute ("preset", 0); meta->setAttribute ("kit", c.own); meta->setAttribute ("version", "3.1.0");
+    meta->setAttribute ("preset", 0); meta->setAttribute ("kit", c.own); meta->setAttribute ("version", "3.1.1");
     xml->addChildElement (smp);
     xml->addChildElement (io::toXml (*P).release());
     NeoBeatProcessor::writeJack (*xml, nsr::JackSettings(), false, 0xffffu);

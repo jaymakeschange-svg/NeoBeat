@@ -535,7 +535,7 @@ public:
     // howMany: voices at once. The one that plays has 48; the one that prepares single hits needs no more than a lane may
     // use (a voice takes about 1.5 MB).
     explicit Engine (int howMany = kVoices) : voices ((size_t) howMany), libraryOwner (Library::shared()), library (*libraryOwner) {}
-    static constexpr int kForges = 24;      // sounds of the forge at once (Hollow takes a second one for its hit)
+    static constexpr int kForges = 32;      // sounds of the forge at once (Hollow takes a second one for its hit)
 
     void prepare (float sampleRate)
     {

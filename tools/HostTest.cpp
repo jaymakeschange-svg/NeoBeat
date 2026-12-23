@@ -248,7 +248,7 @@ int main (int argc, char** argv)
             for (int b = 0; b < (int) (8.0 * 48000.0) / n; ++b)
             {
                 juce::AudioBuffer<float> buf (2, n); none.clear(); q->processBlock (buf, none); for (int i = 0; i < n; ++i) { raw.writeFloat (buf.getSample (0, i)); raw.writeFloat (buf.getSample (1, i)); }
-                h.ppq += h.bpm / 60.0 * n / h.sr; if (b % 16 == 0) loop (1);
+                h.ppq = (double) ((juce::int64) (b + 1) * n) * h.bpm / (60.0 * h.sr); if (b % 16 == 0) loop (1);
             }
             dir.getChildFile (file.getFileNameWithoutExtension() + "." + tag + ".f32").replaceWithData (raw.getData(), raw.getDataSize());
             std::printf ("%s %s\n", tag.toRawUTF8(), file.getFileName().toRawUTF8()); std::fflush (stdout);
@@ -896,14 +896,54 @@ int main (int argc, char** argv)
         h3.prepare (96000.0, 512); h3.run (0.05, false);
         CHECK (p3->getLatencySamples() == 2, "and 2 samples at 96 kHz");
         h3.prepare (48000.0, 512);
-        bool hollowMatches = true, restOff = true;
-        for (int p = 0; p < NeoBeatProcessor::kPads; ++p)
-        {
-            const auto& t = p3->project.lanes[(size_t) p];
-            hollowMatches = hollowMatches && t.hollowOn == (p3->getParam (p3->paramId (p, "hollow")) > 0.0f);
-            restOff = restOff && ! t.bodyOn && ! t.fatOn && ! t.spaceOn && ! t.transientOn && t.place < 0;
+        {   // the number of a sound, read from its parameter: the one that is named is the one that plays
+            const auto& snd = p3->library().sounds; juce::String wrong; int wrongs = 0;
+            auto plays = [&] (NeoBeatProcessor& q, int lane) { return q.workstation().kit().pads[(size_t) lane].sound; };
+            for (int p = 0; p < NeoBeatProcessor::kPads; ++p)
+                if (const int s = plays (*p3, p); juce::String (snd[(size_t) s].name) != p3->apvts.getParameter (p3->paramId (p, "sound"))->getCurrentValueAsText()) wrong << " lane " << p + 1 << " plays " << snd[(size_t) s].name;
+            CHECK (wrong.isEmpty(), ("a new NeoBeat plays the sounds its lanes name" + wrong).toRawUTF8());
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer none;
+            for (int i = 0; i < (int) snd.size(); ++i) { p3->setParam (p3->paramId (0, "sound"), (float) i); b.clear(); p3->processBlock (b, none); wrongs += plays (*p3, 0) == i ? 0 : 1; }
+            CHECK (wrongs == 0, ("each of its " + std::to_string (snd.size()) + " sounds, put on a lane, is the one that plays").c_str());
+            // a set of 3.1.0, whose first kit read a hair under: it opens with what was heard then
+            auto fresh = std::make_unique<NeoBeatProcessor>(); juce::MemoryBlock m; fresh->getStateInformation (m); auto x = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize());
+            auto value = [&] (const char* id, const char* v) { for (auto* e : x->getChildWithTagNameIterator ("PARAM")) if (e->getStringAttribute ("id") == id) e->setAttribute ("value", v); };
+            auto opened = [&] { juce::MemoryBlock o; juce::AudioProcessor::copyXmlToBinary (*x, o); auto q = std::make_unique<NeoBeatProcessor>(); Host h (*q); h.prepare (48000.0, 512); h.playing = false; q->setStateInformation (o.getData(), (int) o.getSize()); h.run (0.1, false); return std::array<int, 3> { plays (*q, 0), plays (*q, 1), plays (*q, 2) }; };
+            value ("p1_sound", "0.9999999403953552"); value ("p2_sound", "13.99999904632568"); value ("p3_sound", "9.0"); x->getChildByName ("META")->setAttribute ("version", "3.1.0"); const auto then = opened();
+            value ("p1_sound", "1.0"); value ("p2_sound", "14.0"); x->getChildByName ("META")->setAttribute ("version", "3.1.1"); const auto now = opened();
+            CHECK ((then == std::array<int, 3> { 0, 13, 9 }) && (now == std::array<int, 3> { 1, 14, 9 }), "a set saved by 3.1.0 opens with the sounds that were heard in it, one saved now with the ones it names");
+            p3->loadKit (nb::kFirstKit);
         }
-        CHECK (hollowMatches && restOff, "the default kit: Hollow on where its knob is up; Body, Fat, Space, the transient knob and Place off");
+        // what a lane's switches should be with the sound it has: Hollow where its knob is up, Space where the sound was made in a room of its own
+        auto asItsSounds = [&] (const char* where)
+        {
+            int rooms = 0;
+            for (int p = 0; p < NeoBeatProcessor::kPads; ++p)
+            {
+                const auto& t = p3->project.lanes[(size_t) p]; const bool roomy = p3->library().sounds[(size_t) (int) p3->getParam (p3->paramId (p, "sound"))].hasRoom;
+                if (t.hollowOn != (p3->getParam (p3->paramId (p, "hollow")) > 0.0f) || t.bodyOn || t.fatOn || t.transientOn || t.place >= 0 || t.spaceOn != roomy || (roomy && t.space >= 0.0f)) { std::printf ("     %s, lane %d is not as its sound asks\n", where, p + 1); return -1; }
+                rooms += roomy ? 1 : 0;
+            }
+            return rooms;
+        };
+        CHECK (asItsSounds ("the default kit") > 4, "the default kit: Hollow on where its knob is up, Space on where a sound has a room of its own, at that sound's amount; Body, Fat, the transient knob and Place off");
+        {
+            bool good = true; juce::String quiet; float loudest = 0.0f; h3.playing = true; p3->loadPreset (0);
+            for (int k = 0; k < (int) nb::kits().size(); ++k)
+            {
+                p3->loadKit (k); const int rooms = asItsSounds (nb::kits()[(size_t) k].name.c_str()); good = good && (k < nb::kFirstKit ? rooms == 0 : rooms > 0);
+                h3.maxAbs = 0.0f; h3.ppq = 0.0; h3.run (2.2, false); loudest = std::max (loudest, h3.maxAbs); if (h3.maxAbs < 0.05f || h3.maxAbs > 1.0f || h3.bad) quiet << nb::kits()[(size_t) k].name << " ";
+            }
+            CHECK (good, "every stock kit switches Space on for the sounds that have a room, and the four older kits have none");
+            CHECK (quiet.isEmpty(), ("all " + std::to_string (nb::kits().size()) + " stock kits are heard, whole and under full scale on the first pattern: the loudest sample is " + std::to_string (loudest) + (quiet.isEmpty() ? std::string() : " - not " + quiet.toStdString())).c_str());
+            h3.playing = false; p3->loadKit (nb::kFirstKit);
+            const int older = p3->library().find ("round5/R5_08_rubber_snare"), roomy = (int) p3->getParam (p3->paramId (2, "sound"));
+            p3->setLaneValue (0, 2, "sound", (float) older); const bool off = ! p3->project.lanes[2].spaceOn;
+            p3->setLaneValue (0, 2, "sound", (float) roomy); const bool on = p3->project.lanes[2].spaceOn && p3->project.lanes[2].space < 0.0f;
+            p3->project.lanes[2].space = 0.3f; p3->setLaneValue (0, 2, "sound", (float) older);
+            CHECK (off && on && p3->project.lanes[2].spaceOn, "another sound on a lane brings or takes away its room; an amount set by hand stays");
+            p3->loadKit (nb::kFirstKit);
+        }
         p3->project.lanes[0].bodyOn = true; p3->project.lanes[0].place = 3; p3->project.lanes[0].hollowOn = true;
         p3->setParam (p3->paramId (0, "tone"), 0.6f); p3->setParam (p3->paramId (0, "drive"), 0.5f); p3->setParam (p3->paramId (0, "decay"), 2.0f);
         const auto wav = tmp.getChildFile ("drop.wav");

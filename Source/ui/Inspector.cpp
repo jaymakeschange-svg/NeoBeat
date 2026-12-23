@@ -253,13 +253,13 @@ public:
         for (int i = 0; i < 8; ++i) { if (drums == 0) shape[i]->syncFromParam(); else shape[i]->setValue (ctx.lane (lane, id (i))); }
         // what Body, Fat and Space start at when switched on: the lane's own amount, or else its sound's
         nb::CharacterSpec own = nb::sampleCharacter();
-        if (! ctx.laneUsesSample (lane)) { const int s = (int) ctx.lane (lane, "sound"); const auto& sounds = ctx.proc.library().sounds; if (s >= 0 && s < (int) sounds.size()) own = sounds[(size_t) s].character; }
+        if (! ctx.laneUsesSample (lane)) { const int s = NeoBeatProcessor::whole (ctx.lane (lane, "sound")); const auto& sounds = ctx.proc.library().sounds; if (s >= 0 && s < (int) sounds.size()) own = sounds[(size_t) s].character; }
         const bool on[] = { lt.hollowOn, lt.bodyOn, lt.fatOn, lt.spaceOn, lt.transientOn }; const float v[] = { ctx.lane (lane, "hollow"), lt.body >= 0.0f ? lt.body : own.body, lt.fat >= 0.0f ? lt.fat : own.fat, lt.space >= 0.0f ? lt.space : own.space, lt.transient };
         for (int i = 0; i < 5; ++i) { effect[i]->setSwitch (on[i]); if (i == 0 && drums == 0) effect[0]->syncFromParam(); else effect[i]->setValue (v[i]); }
         bands.setVisible (drums == 0); bands.strong = drums == 0 && ctx.lane (lane, "bands") > 0.005f; bands.tick();
         auto word = [this] (Pill& b, const juce::String& t, bool set) { if (b.getButtonText() == t && (bool) b.getProperties()["strong"] == set) return; b.getProperties().set ("strong", set); b.setButtonText (t); resized(); b.repaint(); };
         word (place, lt.place >= 0 && lt.place < nb::kNumPlaces ? juce::String (nb::placePreset (lt.place).name) : juce::String ("Place"), lt.place >= 0);
-        const int c = (int) ctx.lane (lane, "choke"); word (choke, c > 0 ? "Choke " + juce::String (c) : juce::String ("Choke"), c > 0);
+        const int c = NeoBeatProcessor::whole (ctx.lane (lane, "choke")); word (choke, c > 0 ? "Choke " + juce::String (c) : juce::String ("Choke"), c > 0);
         // (a room with a long name, or a choke group, takes the room of a word here; measured only when one of them changes)
         if (const auto now = place.getButtonText() + "|" + choke.getButtonText() + (drums == 0 ? "|" : ""); now != fitted)
         {
@@ -340,7 +340,7 @@ private:
     }
     void chokeMenu()
     {
-        juce::PopupMenu m; const int now = (int) ctx.lane (lane, "choke"); m.addItem (1, "None", true, now == 0);
+        juce::PopupMenu m; const int now = NeoBeatProcessor::whole (ctx.lane (lane, "choke")); m.addItem (1, "None", true, now == 0);
         for (int i = 1; i <= 4; ++i) m.addItem (i + 1, "Group " + juce::String (i), true, now == i);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&choke), [&c = ctx, p = lane] (int r) { if (r <= 0) return; c.setLane (p, "choke", (float) (r - 1)); c.changed(); c.commit(); });
     }

@@ -28,7 +28,7 @@ A new NeoBeat is empty and silent. Choose what to start with, or a preset.
 
 | Layer | What it is |
 |---|---|
-| **Drums** (up to four) | 16 lanes and four scenes of up to 32 bars each. 84 sounds of its own, four kits, 166 patterns, or your samples. |
+| **Drums** (up to four) | 16 lanes and four scenes of up to 32 bars each. 167 sounds of its own, 16 kits, 166 patterns, or your samples. |
 | **Sampler** (up to four) | Samples, or whole kits, across the keys, in zones with keys, velocities, round robin and choke. |
 | **Layermax** | A 64 by 64 grid: a row is a lane or a sound of its own, a cell's colour is its volume, pan and pitch. |
 | **Matrixxxer** | Draw with sound: hits sent through effects cell by cell, boxes on a spectrogram, and a drawn score. |

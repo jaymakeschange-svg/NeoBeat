@@ -616,6 +616,62 @@ way, each with what was measured. Code: `Source/dsp/MasterChain.h` (the chain), 
 | All 251 factory presets against step 1 | Every one changes. Patterns: 3.5 dB quieter on average (2.9 to 4.5), peaks 2.2 dB higher: the crest 18.9 -> 24.6 dB. The quieter level is the character stage being off: with Body, Fat and Space on at the sounds' own amounts the same patterns measure -25.0 dB, without them -28.4 dB; the chain itself adds 0.4 dB |
 | The busiest factory pattern | 16.5% of one core, down from 20.8% (the character stage off saves more than the chain costs) |
 
+## 23 December 2026 — NeoBeat 3.1: new stock sounds, twelve kits, and the sounds that were on the wrong lanes
+
+**Asked (07:33):** *"Improve on the factory sounds, meaning the Sounds themselves, not the patterns. … My issue with the stock sounds is
+that they sound plasticy, thin, and not the nost musical. I want them to sound a bit rounder, heavier and musically useful and still
+keep their uniqueness like if the roland 808 met the yamaha vp1"*. Then: *"These are my personal records. Tune the percussion sounds
+against the ones measured here"* (07:57); *"I want you to use variations of the snares in my recordings, especially the camera shutter
+sounding one in aeon beat"* and *"Clank is bit too dark and dry"* (08:10); *"The sounds also lack real depth, like in KarateJaq, the
+kicks amd snares sound big and deep, this is what i want"* (08:14).
+
+**Decided (the user, 08:23, after three rounds of clips):** *"These sounds are great, keep all of them as factory sounds, all the kicks,
+snares, the brighter clank and make 10 to 15 variations for the new stock kits. Then send audio samples using them"*.
+
+What was measured, how the sounds are made and where everything is: `STOCK-SOUNDS.md`.
+
+### Claude's calls in this step - for the user to keep or overrule
+
+| Call | Why |
+|---|---|
+| 83 new sounds: 14 kicks, 23 snares and claps, 14 clanks and pipes, 32 others | "10 to 15 variations" taken for each kind he named; the others are what a kit of sixteen still needs |
+| Twelve kits. The first is Karatejaq, and a new preset starts on it | |
+| The 84 older sounds and the four older kits stay, under "Older sounds" and "Older kits" | A saved set sounds as it did. Asked at 08:21, not answered |
+| Every new sound is on a note of C minor | Kits do not rub. Asked at 08:21, not answered |
+| A sound's own room is on the lane's Space knob, which goes on with the sound | The lane-effect rule: no effect on a lane that he can't see |
+| The kits are balanced as his records are: kick 2.5 dB over the snare, clank 6.5 under the kick, hats 10.5 | Balanced the older way, the kick came out 5 dB under the snare |
+| Preset Design fills a gap with the new kit of that kind | |
+| A set saved by 3.1.0 opens with the sound that was heard, not the one its lane named | See the first fault below |
+
+### Found and fixed on the way
+
+- **Eight of the sixteen lanes of the first kit played the wrong sound**, in every version since 2.0, until a kit was loaded by hand. The
+  value of a parameter as NeoBeat first reads it is worked out and back, and for some numbers in a long list comes out a hair under:
+  0.9999999 for 1. That was cut to a whole number, so the lane played the sound before the one it named: the metal clank on the kick's
+  lane, Impedance Swap on the snare's, the rubber snare on the hat's. Every such number is now rounded, and set right as NeoBeat starts.
+  The test plays all 167 sounds and compares each with its name. (Whoever
+  plays the first kit without loading one hears this: it may well be part of what he called plasticy and thin.)
+- **NeoBeat's own clock could strike a step twice.** A step right where one block of sound ends and the next begins was in both: at 125 bpm,
+  48 kHz and blocks of 512, half of the beats. Two hits at the same moment are 6 dB louder, or rub against each other. A clock that is
+  worked out from the samples, as Ableton's is, nearly always got it right. In the shared sequencer, in Layermax and in the drawn marks a
+  step now belongs to one block only; and where a host's own clock is a hair off from block to block, a block begins where the last ended.
+- **A sound with something before its hit began on the step**, so the hit came up to 125 ms late. It is started early now. (The sequencer had
+  been written to do that for Stretch & Snap; the plug-in never told it to. Those sounds stay as they were, for the sets made with them.)
+- **The sixteen Stretch & Snap sounds were nearly silent at 88.2 and 96 kHz** (5 to 30 dB too quiet), in every version: the learned pull was
+  read at the rate of the sound card, so at twice the rate it was over in half the time and never came to its snap. 44.1 and 48 kHz are
+  as they were. Every stock sound is now tested at 44.1, 48 and 96 kHz.
+
+### Measured
+
+| | |
+|---|---|
+| Shutter Ka-chick (125 ms before its hit) on four steps, two laps of a host's loop | every hit within 0.04 ms of its step, on a second Drums layer too; with a spectral effect on the lane none is late |
+| 24 sets made by the download of 22 December, opened in that of 23 December and in this one, eight seconds each | 18 the same (the difference 74 dB down or more). Four never repeat exactly, in the delivered version either. Two part at beat 5 1/3, where the older one strikes a step twice |
+| Every new sound, struck twice at 48 kHz and once at 44.1 and 96 | heard, ends by itself, and as loud to within 1.5 dB |
+| All 166 patterns on the new kits | 22 of the new sounds at once at the most; there is room for 32, and after that the one heard least gives way |
+| Memory | 161 MB for a NeoBeat that plays (156 before) |
+| CPU, `NeoBeatRender --bench` (share of one core here; the older first kit, Rubber City, in brackets) | Idle 0.2 %. A Drums layer: 8.7 % typical (7.1), 15 % for nine patterns in ten (15), the busiest 14.9 % when timed again (18.7). By kit on the first pattern: 3.4 % (Small Room) to 13.6 % (Iron Yard); the four older ones 3.3 to 8 % |
+
 ## 23 December 2026 — NeoBeat 3.1: Bounce Delay and Friction Stretch, made again
 
 **Asked (22 Dec, 20:19 to 20:24):** *"Did we ever improve bounce delay?"* (no), *"Friction stretch also needs an update at some

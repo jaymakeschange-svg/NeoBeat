@@ -125,6 +125,7 @@ public:
     juce::String paramId (int pad, const char* name) const { return "p" + juce::String (pad + 1) + "_" + name; }
     void setParam (const juce::String& id, float value);
     float getParam (const juce::String& id) const;
+    static int whole (float v) noexcept { return (int) std::lround (v); }      // a parameter that counts something: never cut, always the nearest
 
     // scenes: the one shown is the one played (unless the chain runs)
     int scene() const noexcept { return pattern.scene(); }

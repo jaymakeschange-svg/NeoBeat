@@ -132,11 +132,16 @@ struct StretchPlay
     uint32_t seed = 3;
 };
 
+// The rate that the steps of a learned pull are counted at. They were counted at 48 kHz; 44.1 always read them a little slower, and
+// stays as it is. Twice the rate is not twice the pull: at 88.2 and 96 kHz it was over in half the time, never came to its snap, and was
+// 5 to 30 dB too quiet.
+inline float pullRate (float fs) { return fs / (float) std::max (1, (int) std::lround (fs / 48000.0f)); }
+
 // Seconds from the note-on to the snap for this play (negative: it never lets go).
 inline float stretchSnapSeconds (const FrictionMaterial& m, const StretchPlay& play, float fs = 48000.0f)
 {
     if (m.release_s < 0.0f || ! play.snap || m.V.empty()) return -1.0f;
-    const double hopS = (double) m.hop / fs;
+    const double hopS = (double) m.hop / pullRate (fs);
     auto Vat = [&] (double t) { const double x = t / hopS; const int i = (int) x; if (i >= (int) m.V.size() - 1) return (double) m.V.back();
                                 const double f = x - i; return m.V[(size_t) i] + (m.V[(size_t) i + 1] - m.V[(size_t) i]) * f; };
     const double total = (double) m.V.size() * hopS;
@@ -206,12 +211,12 @@ public:
         if (! mat.V.empty())
         {
             const double step = 1.0 / sampleRate;
-            const double secs = (double) ((float) mat.V.size() * (float) mat.hop / sampleRate);
+            const double secs = (double) ((float) mat.V.size() * (float) mat.hop / pullRate (sampleRate));
             double t = 0.0, d = 0.0;
             for (int64_t n = 0; t < secs; ++n)
             {
                 if (n % StretchPrep::kCp == 0) { r.cpT.push_back (t); r.cpDist.push_back (d); }
-                const double x = t * sampleRate / (double) mat.hop;
+                const double x = t * pullRate (sampleRate) / (double) mat.hop;
                 const int i = (int) x;
                 const float v = i >= (int) mat.V.size() - 1 ? mat.V.back()
                                                            : mat.V[(size_t) i] + (mat.V[(size_t) i + 1] - mat.V[(size_t) i]) * (float) (x - i);
@@ -393,12 +398,12 @@ public:
     }
 
 private:
-    float driveSeconds() const noexcept { return (float) M->V.size() * (float) M->hop / fs; }
+    float driveSeconds() const noexcept { return (float) M->V.size() * (float) M->hop / pullRate (fs); }
     // the drive in the learner's time, at the voice's own time (faster/slower pulls)
     double tNow() const noexcept { return tDrive; }
     float driveAt (const std::vector<float>& v, double t) const noexcept
     {
-        const double x = t * fs / (double) M->hop;
+        const double x = t * pullRate (fs) / (double) M->hop;
         const int i = (int) x;
         if (i >= (int) v.size() - 1) return v.back();
         const float fr = (float) (x - i);
