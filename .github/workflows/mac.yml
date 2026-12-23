@@ -21,13 +21,22 @@ jobs:
           sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu; xcodebuild -version; cmake --version | head -1
           grep '^project' CMakeLists.txt
 
+      # what was built before and hasn't changed is not built again (for two kinds of processor it all takes most of an hour)
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Configure
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEOBEAT_TESTER=ON -DNEOBEAT_SNAPSHOT=ON | tail -5
-          cmake -B build_tests -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" | tail -3
+          which ccache || brew install --quiet ccache; ccache -M 4G; ccache -z
+          L="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEOBEAT_TESTER=ON -DNEOBEAT_SNAPSHOT=ON $L | tail -5
+          cmake -B build_tests -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" $L | tail -3
 
-      - name: Build the plug-in, the program and the tools that run the whole of it
-        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest NeoBeatSnapshot NeoBeatRender
+      - name: Build the plug-in, the program and the test that runs the whole of it
+        run: cmake --build build --parallel 4 --target NeoBeat_VST3 NeoBeat_AU NeoBeat_Standalone NeoBeatHostTest && ccache -s | head -12
 
       - name: Build the tests of the sound engine, with every sound NeoBeat has
         run: cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
@@ -57,7 +66,7 @@ jobs:
 
       - name: Pictures
         if: always()
-        run: tools/mac/pictures.sh build
+        run: tools/mac/pictures.sh
 
       - uses: actions/upload-artifact@v4
         with:

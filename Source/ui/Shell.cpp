@@ -1082,7 +1082,7 @@ bool Shell::closeTop()
     for (auto* w : { overlays[4].get(), overlays[3].get(), overlays[2].get(), overlays[1].get(), overlays[0].get(), design.get(), start.get(), routeList.get(), chainsWindow.get(), toneWindow.get(), bandsWindow.get(), bdWindow.get(), fsWindow.get() })
         if (w != nullptr && w->isVisible())
             for (auto* c : w->getChildren())
-                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->isVisible() && juce::StringArray ({ "CLOSE", "CANCEL", "NOT NOW", "OK", "CONTINUE", "BACK" }).contains (b->getButtonText(), true)) { b->triggerClick(); return true; }
+                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->isVisible() && juce::StringArray ({ "CLOSE", "CANCEL", "DONE", "NOT NOW", "OK", "CONTINUE", "BACK" }).contains (b->getButtonText(), true)) { b->triggerClick(); return true; }
     return false;
 }
 
@@ -1090,7 +1090,7 @@ void Shell::filesDropped (const juce::StringArray& files, int, int)
 {
     if (ctx.designing || ctx.overlay != 0 || openIfPreset (ctx, files)) return;
     const auto sounds = NeoBeatProcessor::soundsIn (files); const auto one = sounds.isEmpty() ? juce::File() : sounds[0]; auto& P = ctx.P(); auto& zones = P.keymap.zones;
-    const auto path = one.getFullPathName().toStdString(), name = one.getFileNameWithoutExtension().toStdString(); bool taken = false;
+    const auto path = one.getFullPathName().toStdString(), name = one.getFileNameWithoutExtension().toStdString(); bool taken = false, meant = true;          // (meant: something here takes sounds)
     if (ctx.room == 2) taken = ctx.proc.addGridSounds (sounds, ctx.gridRow) > 0;
     else if (ctx.sel.kind == Sel::Zone)
     {
@@ -1100,7 +1100,8 @@ void Shell::filesDropped (const juce::StringArray& files, int, int)
     else if (ctx.room == 1 && P.matrix.view == 2) { if (ctx.proc.loadFile (one) != nullptr) { P.matrix.sample.file = path; taken = true; } }
     else if (importIfFolder (ctx, files)) return;
     else if (ctx.room == 0 || ctx.sel.kind == Sel::Pad) taken = ctx.loadSample (ctx.pad, one);
-    if (taken) { ctx.changed(); ctx.commit(); }
+    else meant = false;
+    if (taken) { ctx.changed(); ctx.commit(); } else if (meant && ! (ctx.sel.kind == Sel::Zone && ctx.proc.loadFile (one) != nullptr)) ctx.noSoundIn (files);
 }
 void Shell::mouseUp (const juce::MouseEvent& e)
 {

@@ -139,7 +139,7 @@ public:
     {
         fileDragExit (files); if (openIfPreset (ctx, files)) return;
         const juce::File f (files[0]); const int r = rowAt (y);
-        if (files.size() == 1 && f.isDirectory() ? ctx.proc.loadGridFolder (f) > 0 : ctx.proc.addGridSounds (NeoBeatProcessor::soundsIn (files), r) > 0) { ctx.gridRow = r; ctx.commit(); }
+        if (files.size() == 1 && f.isDirectory() ? ctx.proc.loadGridFolder (f) > 0 : ctx.proc.addGridSounds (NeoBeatProcessor::soundsIn (files), r) > 0) { ctx.gridRow = r; ctx.commit(); } else ctx.noSoundIn (files);
         if (ctx.refreshAll) ctx.refreshAll();
     }
     // a row's name, right-clicked: a sound of its own, or its lane's again
@@ -360,11 +360,12 @@ public:
         const auto sounds = NeoBeatProcessor::soundsIn (files); auto& zs = ctx.P().keymap.zones;
         if (const int hit = zoneAt ({ (float) x, (float) y }); sounds.size() == 1 && hit >= 0 && zs[(size_t) hit].src == nb::ZoneSource::Sample)
         {
-            if (ctx.proc.loadFile (sounds[0]) == nullptr) return;
+            if (ctx.proc.loadFile (sounds[0]) == nullptr) { ctx.noSoundIn (files); return; }
             zs[(size_t) hit].file = sounds[0].getFullPathName().toStdString(); zs[(size_t) hit].name = sounds[0].getFileNameWithoutExtension().toStdString();
             ctx.changed(); ctx.commit(); ctx.select ({ Sel::Zone, hit }, 0); return;
         }
         if (addKeySounds (ctx, sounds, keyAtX (x), layer) > 0) { ctx.changed(); ctx.commit(); ctx.select ({ Sel::Zone, (int) zs.size() - 1 }, 0); }
+        else ctx.noSoundIn (files);
     }
     explicit ZoneGrid (Ctx& c) : ctx (c) {}
     static constexpr int kLo = 12, kKeys = 96;   // C-1 .. B6 (C3 = 60)

@@ -668,7 +668,7 @@ Walking through every page as a tester would found faults that no test had looke
 - **Recent forgot a preset** that was renamed after saving, and a start-up sequence was lost the same way.
 - **A trackpad's many small messages** each counted as a whole notch of a wheel: knobs and hits flew to their ends.
 - The search box on the start screen showed no word of what it is for; an empty project was called "Swingbeat Classic"; the kit's name stayed
-  when all sixteen sounds were your own.
+  when all sixteen sounds were your own; a file without a sound in it was refused without a word (now it says so, and what can be read).
 
 ## 23 December 2026 — NeoBeat 3.1: new stock sounds, twelve kits, and the sounds that were on the wrong lanes
 

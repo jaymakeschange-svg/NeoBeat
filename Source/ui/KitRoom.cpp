@@ -171,7 +171,7 @@ public:
     {
         if (openIfPreset (ctx, files) || importIfFolder (ctx, files)) return;
         bool any = false; for (int i = 0; i < files.size() && p + i < 16; ++i) any = ctx.loadSample (p + i, juce::File (files[i])) || any;
-        if (any) { ctx.select ({ Sel::Pad, p }); ctx.commit(); }
+        if (any) { ctx.select ({ Sel::Pad, p }); ctx.commit(); } else ctx.noSoundIn (files);
     }
     static int laneAt (int y) { return juce::jlimit (0, 15, y / lay::kRowH); }
 private:

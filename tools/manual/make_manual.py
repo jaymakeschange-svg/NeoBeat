@@ -176,6 +176,8 @@ def finish(raw, fields):
     os.makedirs(os.path.dirname(OUT), exist_ok=True); pdf.save(OUT, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, linearize=True)
 
 def main():
+    # the installer's last page sends the reader on by name
+    after = plain(BY[FIRST[FIRST.index('install') + 1]]['title']); assert f'<b>{after}</b>' in open(os.path.join(ROOT, 'tools', 'mac', 'pages', 'done.html'), encoding='utf-8').read(), 'the installer names another page than ' + after
     os.makedirs(TMP, exist_ok=True); page_html = os.path.join(TMP, 'manual.html'); raw = os.path.join(TMP, 'raw.pdf')
     doc = lambda probe: f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>NeoBeat {VERSION}: the manual</title><link rel="stylesheet" href="file://{HERE}/look.css">{probe}</head><body>' + ''.join(page(p, i) for i, p in enumerate(PAGES, 1)) + '</body></html>'
     open(page_html, 'w', encoding='utf-8').write(doc(PROBE)); seen = chrome('--window-size=1600,1000', '--dump-dom', 'file://' + page_html).stdout

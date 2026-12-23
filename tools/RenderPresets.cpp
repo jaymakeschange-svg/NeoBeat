@@ -519,7 +519,7 @@ int main (int argc, char** argv)
         proc.reset();
 
         char num[8]; std::snprintf (num, sizeof num, "%03d", job.index + 1);
-        const juce::String rel = juce::String (job.category) + "/" + num + "_" + slug (job.name) + ".wav";
+        const juce::String rel = juce::String (job.category) + "/" + juce::String (num) + "_" + slug (job.name) + ".wav";
         if (! writeWav24 (outDir.getChildFile (rel), out)) { std::fprintf (stderr, "cannot write %s\n", rel.toRawUTF8()); return 1; }
         const float peak = std::max (out.getMagnitude (0, 0, total), out.getMagnitude (1, 0, total));
         const float rms = std::sqrt (0.5f * (out.getRMSLevel (0, 0, total) * out.getRMSLevel (0, 0, total)

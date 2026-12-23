@@ -23,6 +23,8 @@ heard was dropped, and every kind got its variations. All of it is in the plug-i
 | **Stabs and effects** (5) | Low Horn, Brake Chord, Spring Stab, Station Door, Sky Riser |
 
 **The kits:** Karatejaq, Shutter, PVCBlock, Iron Yard, Latex Room, New Jack, Night Drive, Big Hall, Old Camera, Rust, Glass and Rubber, Small Room. Each has all sixteen places. A new preset starts on the first one.
+And the **Clean Kit** (3.1.2): for every place the sound with the least hiss, room and tail. It is the one kit of the Mac version for a tester
+(*"just provide the cleanest kit sounds into one kit"*), and is here too, so that what the tester saves sounds the same.
 
 **The 84 older sounds and the four older kits stay as they were**, in menus of their own ("Older sounds", "Older kits"), so that a
 saved set sounds as it did. (Claude's recommendation; he had not answered when it was built. The same for the notes: every new sound

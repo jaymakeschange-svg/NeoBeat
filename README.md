@@ -11,6 +11,13 @@ Private, archival use.
 `docs/INSTALL-3.1.txt` has the steps; it also lies in the download. NeoBeat 3.1 is a plug-in of its own and stands beside an
 older NeoBeat: Ableton lists both, and sets that use the old one keep opening in it.
 
+## On a Mac, for a tester
+
+An edition with one clean kit, 45 patterns and no Preset Design, for macOS 11 and later on Apple's and Intel's processors: VST3, Audio Unit
+and a program of its own in one installer, with a manual (`docs/manual/NeoBeat manual.pdf`). A commit with `[mac]` in its message builds it
+beside the Windows one, `[mac only]` without it (`.github/workflows/mac.yml`). What is in it and what isn't: `Source/engine/Edition.h`.
+`tools/manual/make.sh` does every step of the manual in the real window, takes its pictures and sets it again.
+
 ## The window
 
 A clear plastic box with a circuit board in it. **Skins** (top) has night and day, how clear the glass is, and 24 colours.
@@ -28,7 +35,7 @@ A new NeoBeat is empty and silent. Choose what to start with, or a preset.
 
 | Layer | What it is |
 |---|---|
-| **Drums** (up to four) | 16 lanes and four scenes of up to 32 bars each. 167 sounds of its own, 16 kits, 166 patterns, or your samples. |
+| **Drums** (up to four) | 16 lanes and four scenes of up to 32 bars each. 167 sounds of its own, 17 kits, 166 patterns, or your samples. |
 | **Sampler** (up to four) | Samples, or whole kits, across the keys, in zones with keys, velocities, round robin and choke. |
 | **Layermax** | A 64 by 64 grid: a row is a lane or a sound of its own, a cell's colour is its volume, pan and pitch. |
 | **Matrixxxer** | Draw with sound: hits sent through effects cell by cell, boxes on a spectrogram, and a drawn score. |

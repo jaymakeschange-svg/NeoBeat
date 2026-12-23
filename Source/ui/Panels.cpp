@@ -399,7 +399,7 @@ public:
                         + (wasMusical ? " (the most musical)." : " (all).") + "  Undo in the Drums room takes it back.", { 20, 82, getWidth() - 40, 36 });
         g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain))); g.setColour (C::text());
         for (int i = 0; i < report.lines.size() && i < 16; ++i) g.drawText (report.lines[i], 20, 128 + i * 22, getWidth() - 40, 20, juce::Justification::centredLeft, true);
-        paintText (g, "Not the lane you would have chosen? Drop that file on the lane you want: NeoBeat learns from where you put sounds, and from your rating (right-click a lane).", { 20, 490, getWidth() - 40, 40 }, 11.5f, C::dim());
+        if (report.lanes > 0) paintText (g, "Not the lane you would have chosen? Drop that file on the lane you want: NeoBeat learns from where you put sounds, and from your rating (right-click a lane).", { 20, 490, getWidth() - 40, 40 }, 11.5f, C::dim());
     }
 private:
     Ctx& ctx;

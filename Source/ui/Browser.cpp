@@ -512,8 +512,7 @@ public:
                 owner->selected = juce::jlimit (0, n - 1, owner->selected + (k.isKeyCode (juce::KeyPress::downKey) ? 1 : -1));
                 owner->scrollTo (owner->selected);
                 owner->refreshInfo(); owner->list.repaint(); owner->repaint();
-                owner->pendingRow = owner->selected;
-                owner->startTimer (150);      // held down, only where it stops is heard
+                owner->tryAfter (owner->selected, 150);      // held down, only where it stops is heard
                 return true;
             }
             return false;
@@ -682,9 +681,13 @@ private:
         return true;
     }
 
+    // This row is tried once it has been rested on for so long. The time is measured here as well: on a computer that is very busy a timer
+    // can come early (it counts the time that its own thread was held up), and the rows a pointer only passes over were heard.
+    void tryAfter (int row, int ms) { pendingRow = row; restFor = ms; restFrom = juce::Time::getMillisecondCounter(); startTimer (ms); }
     void timerCallback() override
     {
         stopTimer();
+        if (const int rested = (int) (juce::Time::getMillisecondCounter() - restFrom); rested < restFor - 5) { startTimer (restFor - rested); return; }
         // still on the same row: it is heard. Moved on meanwhile, or the list has gone: nothing (only the last row rested on loads)
         if (inView() && pendingRow >= 0 && (pendingRow == list.hover || pendingRow == selected)) audition (pendingRow);
         pendingRow = -1;
@@ -753,7 +756,7 @@ private:
             // rested on its name for a quarter of a second: heard. The stars and the favourite never audition
             const auto r = rowRect (h);
             const bool onName = owner->start || e.x < r.getRight() - 116;
-            if (onName && h >= 0 && h < (int) owner->shown.size()) { owner->pendingRow = h; owner->startTimer (250); }
+            if (onName && h >= 0 && h < (int) owner->shown.size()) owner->tryAfter (h, 250);
             else { owner->stopTimer(); owner->pendingRow = -1; }
         }
         void mouseExit (const juce::MouseEvent&) override { hover = -1; owner->stopTimer(); owner->pendingRow = -1; repaint(); }
@@ -815,7 +818,7 @@ private:
     std::vector<int> shown;                      // indices into items, filtered and sorted
     std::vector<juce::String> genres;
     int genre = 0, selected = -1, auditioned = -1, pendingRow = -1, renaming = -1;
-    juce::uint32 auditionUntil = 0;
+    juce::uint32 auditionUntil = 0, restFrom = 0; int restFor = 0;
     juce::String similarTo, similarKey;
     juce::Rectangle<int> infoArea, infoText;
     NeoBeatProcessor::Ratings ratings;

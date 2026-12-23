@@ -225,6 +225,18 @@ struct Ctx
         noticesShown.add (key); noticeTitle = title; noticeText = text;
         if (refreshAll) refreshAll();
     }
+    // What was dropped can't be played: say so, and what can. (Nothing happened, and nothing said why.)
+    void noSoundIn (const juce::StringArray& files)
+    {
+        if (files.isEmpty()) return;
+        const juce::File f (files[0]); noticesShown.removeString ("no sound");
+        notify ("no sound", "NO SOUND IN THAT", (f.isDirectory() ? "There is no sound in the folder " : files.size() > 1 ? "None of these files can be read as a sound. The first is " : "This file can't be read as a sound: ") + f.getFileName()
+              #if JUCE_MAC
+                + ".\n\nNeoBeat reads WAV, AIFF, FLAC, OGG and MP3, and what an iPhone or Voice Memos records (M4A).");
+              #else
+                + ".\n\nNeoBeat reads WAV, AIFF, FLAC, OGG and MP3.");
+              #endif
+    }
     // what changed since the last call becomes one undo step in this room
     void commit() { proc.undoCommit (room); }
     int pad = 0;             // the pad the kit room and the inspector follow

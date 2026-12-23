@@ -1031,15 +1031,16 @@ public:
                 else
                 {   // one to a lane, from the first
                     bool any = false; for (int i = 0; i < files.size() && i < 16; ++i) if (ctx.proc.loadSample (i, juce::File (files[i]))) { ctx.proc.matchLevel (i); ctx.proc.teachLane (i); any = true; }
-                    if (any) { enter (0, 0); ctx.select ({ Sel::Pad, 0 }); }
+                    if (any) { enter (0, 0); ctx.select ({ Sel::Pad, 0 }); } else ctx.noSoundIn (files);
                 }
                 break;
             case kLayermax:
-                if (f.isDirectory() ? ctx.proc.loadGridFolder (f) > 0 : ctx.proc.addGridSounds (NeoBeatProcessor::soundsIn (files), 0) > 0) enter (2, 2);
+                if (f.isDirectory() ? ctx.proc.loadGridFolder (f) > 0 : ctx.proc.addGridSounds (NeoBeatProcessor::soundsIn (files), 0) > 0) enter (2, 2); else ctx.noSoundIn (files);
                 break;
             case kSampler:
-                if (const auto sounds = NeoBeatProcessor::soundsIn (files); sounds.size() > 1) { if (addKeySounds (ctx, sounds, 36, 0) > 0) enter (3, 3); }      // several: a key each, from C1
+                if (const auto sounds = NeoBeatProcessor::soundsIn (files); sounds.size() > 1) { if (addKeySounds (ctx, sounds, 36, 0) > 0) enter (3, 3); else ctx.noSoundIn (files); }      // several: a key each, from C1
                 else if (! sounds.isEmpty() && ctx.proc.loadFile (sounds[0]) != nullptr) { samplerZone (sounds[0]); enter (3, 3); }
+                else ctx.noSoundIn (files);
                 break;
             case kDesign:
                 ctx.designFolder = f.isDirectory() ? f : f.getParentDirectory(); ctx.designing = true;
