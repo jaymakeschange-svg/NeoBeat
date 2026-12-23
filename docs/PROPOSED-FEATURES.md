@@ -49,6 +49,21 @@ building anything; keep it up to date with every part that is finished.
 | What the other plug-ins need from all this (*"save all changes and fixes to implement in other plugins"*) | Written down in `CARRY-OVER.md`; nothing of it is built into Batchcut or MidiJaQ yet | The list |
 | The last tests, one Windows download | Done 23 Dec: nine seeds of the random test, sets of the last download opened in this one, both checkers, pluginval here and on Windows (`DECISIONS.md`, "the audit", Measured). The download is commit `2a93484`, Windows run 51260533553 | |
 
+**Next, asked 23 Dec, 07:33 to 07:37** (nothing built yet):
+
+| | Asked (the user) | Settled so far |
+|---|---|---|
+| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | A handful first, with clips before and after, one hit each. Measured so far: the Clank family has a low note near 78 Hz and a cloud from 1.6 kHz up, and nothing between 150 Hz and 1 kHz; most sounds are between two notes (96, 119, 210 Hz). Stopped there by the user's next message |
+| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A") |
+| 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
+| 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |
+| 5. A blank Mac version | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"* | Planned as NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel; no stock sounds, kits, patterns, vibes or learned materials; the manual as a PDF in the download |
+
+*MidiJaQ, Claude's advice (for the user to decide):* keep it a plug-in of its own, rebuilt on NeoBeat 3.1's frame (layers, browser,
+Stereoroom, effect chains, levers, the glass look), with his new sequencer in the middle and without its own CUT, LOOPS and KEYS, which
+are Batchcut's. The reason for the merge of 12 December was that MidiJaQ did nothing of its own; a sequencer of its own ends that. The
+merge is right after all if the sequencer has to cut and rearrange a recording while it is written.
+
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that
 build to be **NeoBeat 3.1**, installed beside his working NeoBeat; the build branch now makes NeoBeat 3.1. He tried it
