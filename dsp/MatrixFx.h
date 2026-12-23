@@ -575,7 +575,7 @@ private:
                     for (int b = 0; b < kBins; ++b) keep[(size_t) b] = a.mag[(size_t) b] >= thr;
                 }
                 const bool inv = P[2] > 0.5f;
-                for (int b = 0; b < kBins; ++b) { const bool k = keep[(size_t) b] != inv; o.mag[(size_t) b] = k ? a.mag[(size_t) b] : 0.0f; o.freq[(size_t) b] = a.freq[(size_t) b]; }
+                for (int b = 0; b < kBins; ++b) { const bool k = (keep[(size_t) b] != 0) != inv; o.mag[(size_t) b] = k ? a.mag[(size_t) b] : 0.0f; o.freq[(size_t) b] = a.freq[(size_t) b]; }
                 break;
             }
             case MatrixFx::Filterbank:
