@@ -14,6 +14,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Skin.h"
+#include "Wheel.h"
 #include <array>
 
 namespace nsui
@@ -788,7 +789,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override { set (defV); if (onCommit) onCommit(); }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
     {
-        const float d = step > 0.0f ? (w.deltaY > 0 ? 1.0f : -1.0f) * step / std::max (1.0e-6f, maxV - minV) : w.deltaY * 0.06f;
+        const float d = step > 0.0f ? (float) wheel (w) * step / std::max (1.0e-6f, maxV - minV) : nsr::wheelUp (w) * 0.06f;
+        if (d == 0.0f) return;
         set (fromNorm (toNorm (value) + d));
         if (onCommit) onCommit();
     }
@@ -818,6 +820,7 @@ private:
     float minV, maxV, defV, value;
     bool isLog = false;
     float dragStart = 0.0f;
+    nsr::WheelSteps wheel;
 };
 
 class Pill final : public juce::TextButton
