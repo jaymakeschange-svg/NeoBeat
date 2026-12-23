@@ -62,7 +62,10 @@ def pictures(p):
     ps = p['picture'] if isinstance(p['picture'], list) else [p['picture']]
     return '<div class="pictures">' + ''.join(picture(q, f'{p["id"]}{i}') for i, q in enumerate(ps)) + '</div>'
 
-DRAWN = {'remove': '''<div class="drawn"><div class="tree"><p>Library &rsaquo; Audio &rsaquo; <b>Plug-Ins</b></p><ul><li><u>2</u>Components<i>NeoBeat 3.1.component</i></li><li><u>3</u>VST3<i>NeoBeat 3.1.vst3</i></li></ul><p><b>Applications</b></p><ul><li><u>4</u>NeoBeat 3.1</li></ul></div></div>'''}
+DRAWN = {'install': '''<div class="windows">
+<div class="beside"><div class="win"><p><b>&ldquo;2 Install NeoBeat.pkg&rdquo; Not Opened</b></p><p>Apple could not verify it is free of malware &hellip;</p><div class="buttons"><span class="btn">Move to Trash</span><span class="btn here"><u>1</u>Done</span></div></div><p class="why"><b>Why does it say no?</b><br>Your Mac does that with every program that isn&rsquo;t registered with Apple. This test version isn&rsquo;t, yet.</p></div>
+<div class="win wide"><p class="path">System Settings &rsaquo; Privacy &amp; Security &rsaquo; <b>Security</b></p><div class="line"><span>&ldquo;2 Install NeoBeat.pkg&rdquo; was blocked to protect your Mac.</span><span class="btn here"><u>3</u>Open Anyway</span></div></div>
+<div class="win wide"><p class="path"><b>Install NeoBeat 3.1</b></p><div class="line"><span>Welcome</span><span class="btn here"><u>4</u>Continue</span></div></div></div>''', 'remove': '''<div class="drawn"><div class="tree"><p>Library &rsaquo; Audio &rsaquo; <b>Plug-Ins</b></p><ul><li><u>2</u>Components<i>NeoBeat 3.1.component</i></li><li><u>3</u>VST3<i>NeoBeat 3.1.vst3</i></li></ul><p><b>Applications</b></p><ul><li><u>4</u>NeoBeat 3.1</li></ul></div></div>'''}
 
 # ------------------------------------------------------------------ the parts of a page
 def top(p):
@@ -143,20 +146,22 @@ def finish(raw, fields):
     import pikepdf
     from pikepdf import Name, Dictionary, Array, String
     pdf = pikepdf.open(raw); mm = 72 / 25.4; all_fields = []
-    helv = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding))
+    helv = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding)); zadb = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.ZapfDingbats))
     for f in fields:
-        pg = pdf.pages[f['page']]; x, y, w, h = f['box']; high = float(pg.mediabox[3]); r = [x * mm, high - (y + h) * mm, (x + w) * mm, high - y * mm]; bw, bh = r[2] - r[0], r[3] - r[1]
+        pg = pdf.pages[f['page']]; x, y, w, h = f['box']
+        if f['kind'] != 'tick': x, y, w, h = x + 1.4, y + 0.8, w - 2.8, h - 1.6          # (what is typed keeps clear of the box's line)
+        high = float(pg.mediabox[3]); r = [x * mm, high - (y + h) * mm, (x + w) * mm, high - y * mm]; bw, bh = r[2] - r[0], r[3] - r[1]
         d = Dictionary(Type=Name.Annot, Subtype=Name.Widget, Rect=Array([round(v, 2) for v in r]), T=String(f['name']), TU=String(f['say']), F=4, P=pg.obj)
         if f['kind'] == 'tick':
             def form(ops): s = pdf.make_stream(ops.encode()); s.Type = Name.XObject; s.Subtype = Name.Form; s.BBox = Array([0, 0, round(bw, 2), round(bh, 2)]); s.Resources = Dictionary(); return s
             yes = form(f'q 0.118 0.42 0.302 RG {bw * 0.15:.2f} w 1 J 1 j {bw * 0.2:.2f} {bh * 0.5:.2f} m {bw * 0.42:.2f} {bh * 0.26:.2f} l {bw * 0.82:.2f} {bh * 0.78:.2f} l S Q')
-            d.FT = Name.Btn; d.V = Name.Off; d.AS = Name.Off; d.AP = Dictionary(N=Dictionary(Yes=yes, Off=form(''))); d.MK = Dictionary(CA=String('4'))
+            d.FT = Name.Btn; d.V = Name.Off; d.AS = Name.Off; d.AP = Dictionary(N=Dictionary(Yes=yes, Off=form(''))); d.MK = Dictionary(CA=String('4')); d.DA = String('/ZaDb 0 Tf 0.118 0.42 0.302 rg')
         else:
             d.FT = Name.Tx; d.DA = String('/Helv 13 Tf 0.09 0.13 0.11 rg'); d.V = String(''); d.Ff = 4096 if f['kind'] == 'text' else 0; d.MK = Dictionary()
         d = pdf.make_indirect(d); all_fields.append(d)
         if '/Annots' not in pg: pg.Annots = Array([])
         pg.Annots.append(d)
-    pdf.Root.AcroForm = pdf.make_indirect(Dictionary(Fields=Array(all_fields), DR=Dictionary(Font=Dictionary(Helv=helv)), DA=String('/Helv 13 Tf 0 g'), NeedAppearances=True))
+    pdf.Root.AcroForm = pdf.make_indirect(Dictionary(Fields=Array(all_fields), DR=Dictionary(Font=Dictionary(Helv=helv, ZaDb=zadb)), DA=String('/Helv 13 Tf 0 g')))
     with pdf.open_outline() as o:
         o.root.clear(); part = None
         for i, p in enumerate(PAGES):

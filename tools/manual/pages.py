@@ -21,13 +21,11 @@ dict(id='pages', kind='list', part='The list of pages', title='What do you want 
 
 # ------------------------------------------------------------------ start here
 dict(id='install', part=S, of=(1, 4), time='3 minutes', title='Put it on your Mac', steps=[
-    ('Double-click `2 Install NeoBeat`.', 'Your Mac says it was not opened. That is normal here. Click `Done`.'),
-    ('Open `System Settings`, then `Privacy & Security`.', 'Scroll down until you see NeoBeat’s name.'),
-    ('Click `Open Anyway`, and once more.', 'Type the password you log in to your Mac with.'),
-    ('Click `Continue`, then `Install`.', 'It may ask for the password again.'),
-    'Click `Close`.'],
-    picture=dict(file='install', crop=(0, 0, 1440, 900)),
-    under='Why the warning? Your Mac shows it for every program that is not registered with Apple. This test version is not registered yet.',
+    ('Double-click `2 Install NeoBeat`.', 'Your Mac says no. That is normal here: click `Done`.'),
+    ('Open `System Settings`, then `Privacy & Security`.', 'Scroll all the way down.'),
+    ('Click `Open Anyway`, and once more.', 'Type the password of your Mac.'),
+    ('Click `Continue`, `Install`, and then `Close`.', 'It may ask for the password again.')],
+    draw='install',
     hear='There is a `NeoBeat 3.1` in your Applications.', help='No `Open Anyway`? Double-click the installer again, then look again. The button is only there for an hour.'),
 
 dict(id='beat', part=S, of=(2, 4), time='1 minute', title='Hear a beat', steps=[

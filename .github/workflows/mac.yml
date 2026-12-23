@@ -7,10 +7,12 @@ on:
   workflow_dispatch:
 
 jobs:
+  # On an Intel Mac, for both kinds of processor: GitHub's Apple ones are often all taken, and a job that waits a quarter of an hour
+  # for one is given up. (They are the ones it is tested on afterwards.)
   build:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac')
-    runs-on: macos-26
-    timeout-minutes: 120
+    runs-on: macos-26-intel
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -72,13 +74,13 @@ jobs:
           path: tests.tgz
           retention-days: 2
 
-  # The same installer on other Macs: an Intel one, the macOS before this one, and the newest
+  # The same installer on other Macs: Apple's own processor, on this macOS, the one before it, and the newest
   others:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        mac: [ macos-26-intel, macos-15, xcode-27 ]
+        mac: [ macos-26, macos-15, xcode-27 ]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 75
     steps:
