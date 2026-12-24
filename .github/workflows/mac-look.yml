@@ -28,7 +28,7 @@ jobs:
           run-id: 51429750836
           github-token: ${{ github.token }}
       - run: |
-          sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null; sleep 3
+          sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null || true; sleep 3
           tools/mac/many_times.sh 80
   look:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[look]')
