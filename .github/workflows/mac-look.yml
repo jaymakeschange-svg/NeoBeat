@@ -29,7 +29,7 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null || true; sleep 3
-          tools/mac/many_times.sh 80
+          auval -h 2>&1 | grep -iE -A3 'stress|strict' | head -12 || true; tools/mac/many_times.sh 120
   look:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[look]')
     strategy:
