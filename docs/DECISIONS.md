@@ -672,6 +672,11 @@ Walking through every page as a tester would found faults that no test had looke
   program, and there a Mac's font asks for something that has already gone. Found by the first run of the whole plug-in's test on a Mac:
   217 of its 218 checks passed, and then it stopped as it closed. (On Windows nothing of the kind happens.) The one check that failed was the
   test's own: it gave a new NeoBeat 0.6 s to settle, and that Mac needs longer.
+- **A host that changed one NeoBeat from several threads at once could bring the music program down** (24 December; Windows too). Such a
+  call goes to the window's thread, and is done by the caller itself when that thread gives no answer for two seconds; two callers that had
+  both waited in vain then did it together. Apple's checker does just that when pluginval asks for `-stress 20`: one crash in the last check
+  of the evening, 12 in 120 runs when it was asked for on purpose. Now they take turns, a change of program goes the same way, and every
+  Mac build runs that checker forty times over.
 - **FFT on Matrixxxer's Draw page was some 25 dB louder than ADD and FM**, on the limiter all the time (since NeoBeat 2.0). Its bands of
   noise come out of their filters the louder, the sharper they are, and that had never been taken out again. Now the same mark in ADD, FM
   and FFT is equally loud, drawn thirty ways, to 1.6 dB. *A set with FFT drawings sounds different now: they are quieter in it.* Found because
