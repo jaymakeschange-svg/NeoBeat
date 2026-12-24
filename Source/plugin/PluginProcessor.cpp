@@ -621,6 +621,8 @@ void NeoBeatProcessor::dropUnusedSounds()
 
 void NeoBeatProcessor::timerCallback()
 {
+    const std::unique_lock<std::recursive_mutex> mine (turn, std::try_to_lock);
+    if (! mine.owns_lock()) return;           // one of a host's threads is changing everything (onWindowThread): next time
     if (publishedVersion != projectVersion.load()) publishLive();
     if (sinceLost > 0) --sinceLost;
     if (soundLost.load() && prepared && sinceLost == 0)
@@ -2437,15 +2439,17 @@ void NeoBeatProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     onWindowThread ([&] { copyXmlToBinary (*stateXml(), destData); });
 }
-// A host may save or restore a set from a thread of its own. Everything that reads or changes the project runs on the
-// window's thread, so this goes there too, and waits for it. Should that thread be waiting for this one, it is done here:
-// nothing else touches the project then.
+// A host may save, restore or change the program from threads of its own, and from several at once. Everything that reads or changes
+// the project runs on the window's thread, so this goes there too, and waits for it. Should that thread be waiting for this one, it is
+// done here, one thread at a time: two that had waited in vain used to do it together, and took each other's memory apart (Apple's
+// checker, 23 December 2026).
 void NeoBeatProcessor::onWindowThread (std::function<void()> what)
 {
+    const auto alone = [this, what = std::move (what)] { const std::lock_guard<std::recursive_mutex> mine (turn); what(); };
     const auto* mm = juce::MessageManager::getInstanceWithoutCreating();
-    if (mm == nullptr || mm->isThisTheMessageThread()) { what(); return; }
+    if (mm == nullptr || mm->isThisTheMessageThread()) { alone(); return; }
     struct Job { std::function<void()> what; std::atomic<bool> taken { false }; juce::WaitableEvent done; };
-    auto job = std::make_shared<Job>(); job->what = std::move (what);
+    auto job = std::make_shared<Job>(); job->what = alone;
     juce::MessageManager::callAsync ([job] { if (! job->taken.exchange (true)) { job->what(); job->done.signal(); } });
     if (job->done.wait (2000)) return;
     if (job->taken.exchange (true)) job->done.wait (-1); else job->what();

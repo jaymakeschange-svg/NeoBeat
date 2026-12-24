@@ -1,6 +1,7 @@
 // NeoBeat 2.0 — a stress host: the whole plugin (processor and editor) driven like a DAW would,
 // with random edits everywhere, MIDI, transport jumps, sample-rate and block-size changes, state
 // round trips and the editor opened, used and closed while it plays. Usage: NeoBeatHostTest [seconds]
+#include <thread>
 #include <functional>
 #include <typeinfo>
 #include "../Source/neobeat/shared/rooms/PresetBar.h"
@@ -2131,6 +2132,36 @@ int main (int argc, char** argv)
             dropOn (t3[0], { 100, 100 }, { preset }); CHECK (p->presetName == "Dropped" && ctx.room == 0, "a preset opens wherever it is dropped");
         }
         ed.reset(); CHECK (! h.bad, "finite all the way");
+    }
+
+    if (from <= 25)
+    {
+        // As Apple's checker does it: several threads of the host's save, open and change the program of one NeoBeat at once, while the
+        // window's thread waits for them all and can do nothing for them.
+        std::printf ("25. a host that saves, opens and changes the program from several threads at once\n");
+        auto p = std::make_unique<NeoBeatProcessor>(); Host h { *p }; h.prepare (48000.0, 512); h.run (0.1, true); settled (*p);
+        juce::MemoryBlock one, two; p->loadPreset (nb::patternsHere()[1]); p->project.keymap.zones.resize (40); p->projectChanged(); p->getStateInformation (one);
+        p->loadPreset (nb::patternsHere()[7]); p->project.keymap.zones.clear(); p->project.grid.files.assign (32, "a name that is too long to be kept in place"); p->projectChanged(); p->getStateInformation (two);
+        std::atomic<int> done { 0 }, empty { 0 }, there[3] {}; std::vector<std::thread> hands;
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int t = 0; t < 8; ++t)
+            hands.emplace_back ([&, t]
+            {
+                for (int k = 0; k < 3; ++k, ++done)
+                {
+                    for (++there[k]; there[k] < 8;) std::this_thread::yield();       // all eight in the same moment
+                    if (t % 4 == 2) { juce::MemoryBlock m; p->getStateInformation (m); if (m.getSize() < 1000) ++empty; }
+                    else if (t % 4 == 3) p->setCurrentProgram ((t + k) % p->getNumPrograms());
+                    else { const auto& m = (t + k) % 2 == 0 ? one : two; p->setStateInformation (m.getData(), (int) m.getSize()); }
+                }
+            });
+        for (auto& x : hands) x.join();
+        std::printf ("     eight threads, three times each: %.1f s\n", (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0);
+        CHECK (done == 24 && empty == 0, "all of them were served, and every set that was saved is whole");
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300); h.run (0.3, true);
+        p->setStateInformation (one.getData(), (int) one.getSize()); juce::MemoryBlock again; p->getStateInformation (again);
+        CHECK (again == one, "after it a set opens as it was saved");
+        h.run (0.5, true); CHECK (! h.bad, "finite all the way");
     }
 
     tmp.deleteRecursively();

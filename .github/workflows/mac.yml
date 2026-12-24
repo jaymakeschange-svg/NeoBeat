@@ -80,6 +80,11 @@ jobs:
           name: NeoBeat-3.1-Mac-tester
           path: dist
 
+      - name: Apple's checker forty times over, several threads at once
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: tools/mac/many_times.sh 40
+
       - name: Build the tests, the sound engine's with every sound NeoBeat has
         if: ${{ !cancelled() && steps.tests.outputs.cache-hit != 'true' }}
         run: |
@@ -162,6 +167,10 @@ jobs:
           tests/mac/engine_tests.sh tests
           cd tests; r=0; ./NeoBeatHostTest 20 7 > host.txt 2>&1 || r=$?; grep -B6 "FAIL:" host.txt || true; echo "seed 7: $(grep -c 'ok:' host.txt) ok, $(grep -c FAIL: host.txt) failed; it ended with $r"; tail -2 host.txt
           echo "What the window costs on this Mac:"; perl -e 'alarm 240; exec @ARGV' ./NeoBeatHostTest --window || true; [ $r = 0 ]
+      - name: Apple's checker forty times over, several threads at once
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: tests/mac/many_times.sh 40
       - name: Pictures
         if: ${{ !cancelled() }}
         timeout-minutes: 8

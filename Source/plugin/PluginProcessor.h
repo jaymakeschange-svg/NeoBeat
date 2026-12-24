@@ -4,6 +4,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <mutex>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../engine/Export.h"
 #include "../engine/Factory.h"
@@ -96,7 +97,7 @@ public:
     double getTailLengthSeconds() const override { for (const auto& t : project.tabFx) if (t.used()) return 12.0; return 2.0; }      // effects on a tab ring on
     int getNumPrograms() override { return (int) nb::patternsHere().size(); }
     int getCurrentProgram() override { return std::max (0, nb::patternPlace (currentPreset.load())); }
-    void setCurrentProgram (int index) override { if (index >= 0 && index < getNumPrograms()) loadPreset (nb::patternsHere()[(size_t) index]); }
+    void setCurrentProgram (int index) override { if (index >= 0 && index < getNumPrograms()) onWindowThread ([this, index] { loadPreset (nb::patternsHere()[(size_t) index]); }); }
     const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -344,7 +345,8 @@ private:
     nb::PadSettings padSettingsOf (int pad) const;
     nb::PadSettings copySettings (const nb::DrumsCopy&, int pad);
     void reloadProjectFiles();
-    static void onWindowThread (std::function<void()> what);
+    void onWindowThread (std::function<void()> what);
+    std::recursive_mutex turn;              // whoever saves, opens or changes the whole project for a host has it to himself
     std::unique_ptr<juce::XmlElement> sectionXml (const juce::String& section);
     void applySectionXml (const juce::String& section, const juce::XmlElement& e);
     void setPadSample (int pad, std::shared_ptr<const nb::SampleData> ptr);

@@ -20,7 +20,7 @@ until_there "Not Opened" 60; note 1_not_opened; press Done "$([ "$(sw_vers -prod
 echo "== 2. System Settings, Privacy & Security"; open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension" > /dev/null 2>&1 &
 until_there "Privacy & Security" 90; sleep 5; note 2_as_it_opens
 for i in 1 2 3 4; do look; "$HAND" has $S "Open Anyway" && break; "$HAND" wheel -12; sleep 2; done; note 2_scrolled_down
-echo "== 3. Open Anyway"; press "Open Anyway"; sleep 6; note 3_once_more; press "Open Anyway"; sleep 6; note 3_password
+echo "== 3. Open Anyway"; press "Open Anyway"; sleep 6; note 3_once_more; look; "$HAND" click $S "Open Anyway" first; sleep 6; note 3_password
 "$HAND" type neobeat; "$HAND" key 36; sleep 10; note 3_after_password
 echo "== 4. the installer"; until_there "Continue" 40; note 4_continue; press Continue; sleep 4; note 4_next; press Install; sleep 5; note 4_install
 "$HAND" type neobeat; "$HAND" key 36; until_there "Close" 60; note 4_done; press Close; sleep 3; note 4_closed

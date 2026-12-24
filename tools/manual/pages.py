@@ -23,7 +23,7 @@ dict(id='pages', kind='list', part='The list of pages', title='What do you want 
 dict(id='install', part=S, of=(1, 4), time='3 minutes', title='Put it on your Mac', steps=[
     ('Double-click `2 Install NeoBeat`.', 'Your Mac says no. That is normal here. Click `Done`, not the blue button.'),
     ('Open `System Settings`, then `Privacy & Security`.', 'Scroll all the way down.'),
-    ('Click `Open Anyway`, and once more.', 'Type the password of your Mac.'),
+    ('Click `Open Anyway`, and once more.', 'Again not the blue button. Then type the password of your Mac.'),
     ('Click `Continue`, `Install`, and then `Close`.', 'It may ask for the password again.')],
     draw='install',
     hear='There is a `NeoBeat 3.1` in your Applications.', help='No `Open Anyway`? Do step 1 again. Clicked the blue button? Drag the installer out of the Trash.'),

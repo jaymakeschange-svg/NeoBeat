@@ -2,7 +2,7 @@
 // script look inside the windows in which it asks for permission; what is on the screen can be read by anybody.)
 //   hand words <picture>            every word in it, from the top
 //   hand has <picture> <words>      ends with 0 if they are there
-//   hand click <picture> <words>    clicks where they stand (the lowest place, if there are several)
+//   hand click <picture> <words> [first]    clicks where they stand (the lowest place if there are several, or the first)
 //   hand key <code>   hand type <text>   hand wheel <lines>
 import AppKit
 import Vision
@@ -30,7 +30,8 @@ switch a.count > 1 ? a[1] : ""
     case "words": for (t, p) in words (a[2]) where p.y > 30 && p.y < area.height * 0.92 { print (String (format: "%5d %5d  ", Int (p.x), Int (p.y)) + t) }
     case "has": exit (words (a[2]).contains { $0.0.lowercased().contains (a[3].lowercased()) } ? 0 : 1)
     case "click":
-        guard let w = words (a[2]).last (where: { same ($0.0, a[3]) && $0.1.y < area.height * 0.92 }) else { print ("NOT ON THE SCREEN: \(a[3])"); exit (1) }
+        let places = words (a[2]).filter { same ($0.0, a[3]) && $0.1.y < area.height * 0.92 }
+        guard let w = a.count > 4 ? places.first : places.last else { print ("NOT ON THE SCREEN: \(a[3])"); exit (1) }
         mouse (.mouseMoved, w.1); mouse (.leftMouseDown, w.1); mouse (.leftMouseUp, w.1); print ("clicked \(a[3]) at \(Int (w.1.x)), \(Int (w.1.y)) of \(Int (area.width)) x \(Int (area.height))")
     case "at": let p = CGPoint (x: (Double (a[2]) ?? 0) * area.width, y: (Double (a[3]) ?? 0) * area.height); mouse (.mouseMoved, p); mouse (.leftMouseDown, p); mouse (.leftMouseUp, p); print ("clicked at \(p)")
     case "key": key (CGKeyCode (Int (a[2]) ?? 0))

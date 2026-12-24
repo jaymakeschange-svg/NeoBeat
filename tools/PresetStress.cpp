@@ -3,6 +3,8 @@
 // (docs/PROPOSED-FEATURES.md, fix 8; the cause was never found).
 //
 //   NeoBeatStress [seconds] [seed] [play]     play: the same playback without browsing (the control)
+//   NeoBeatStress host [seed]                 a host that saves, opens and changes the program from eight threads at once, while
+//                                             the window's thread waits for them, as Apple's checker does ("auval -stress 20")
 //
 // The message thread does what the preset window does on hover, through the window itself (every stock kit and pattern, the
 // user's own, and whole presets with their layers, effects and sounds): a snapshot when it opens, each row crossed tried at
@@ -118,6 +120,32 @@ int main (int argc, char** argv)
     proc->setPlayHead (&ph);
     proc->setPlayConfigDetails (0, 2, kRate, kBlock);
     proc->prepareToPlay (kRate, kBlock);
+
+    if (argc > 1 && juce::String (argv[1]) == "host")
+    {
+        for (int k = 0; k < 100 && ! proc->historyBegun(); ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        juce::MemoryBlock one, two; proc->loadPreset (1); proc->project.keymap.zones.resize (40); proc->projectChanged(); proc->getStateInformation (one);
+        proc->loadPreset (7); proc->project.grid.files.assign (32, "a name that is too long to be kept in place"); proc->projectChanged(); proc->getStateInformation (two);
+        std::atomic<int> there[3] {}, sets { 0 };
+        {
+            AudioThread audio (*proc, ph, seed); std::vector<std::thread> hands;
+            for (int t = 0; t < 8; ++t)
+                hands.emplace_back ([&, t]
+                {
+                    for (int k = 0; k < 3; ++k, ++sets)
+                    {
+                        for (++there[k]; there[k] < 8;) std::this_thread::yield();       // all eight in the same moment
+                        if (t % 4 == 2) { juce::MemoryBlock m; proc->getStateInformation (m); }
+                        else if (t % 4 == 3) proc->setCurrentProgram ((t + k) % proc->getNumPrograms());
+                        else { const auto& m = (t + k) % 2 == 0 ? one : two; proc->setStateInformation (m.getData(), (int) m.getSize()); }
+                    }
+                });
+            for (auto& x : hands) x.join();
+            audio.run.store (false); if (audio.t.joinable()) audio.t.join();
+        }
+        proc.reset(); std::printf ("a host's eight threads: %d calls answered\n", sets.load());
+        return 0;
+    }
 
     // sounds to load, a few patterns of the user's own, and whole presets with layers, effects and those sounds, for the window to show
     const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neobeat_stress_sounds"); work.deleteRecursively(); work.createDirectory();
