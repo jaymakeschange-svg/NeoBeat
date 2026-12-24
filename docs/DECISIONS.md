@@ -691,6 +691,7 @@ Walking through every page as a tester would found faults that no test had looke
 |---|---|
 | The tester's download | The plug-in of commit `b9e1445` (built and tested in Mac run 51516373555) in the installer of `63493fb` (Mac run 51522737275): installer and manual, 50 MB as a zip |
 | An Intel Mac, macOS 26.7.3 | Installed by its own installer; Apple's checker (auval) and pluginval at strictness 10 on two seeds each, VST3 and Audio Unit, pass; opened, looked right, quit when asked, no crash report; AIFF, CAF and M4A open; the nine tests of the sound engine pass; the whole plug-in: 221 checks on seeds 11 and 2026, none failed; Apple's checker forty times over, several threads at once, no crash |
+| Macs with Apple processors | This build: Apple's checker 200 times over on an M1 with macOS 27.0.1, no crash; installed, and passed by auval and pluginval, on macOS 15.8.3. The complete tests passed on the M1 with the evening's build before it (`846a8ca`, 218 checks); since then only the taking of turns above has changed in the plug-in |
 | What the window costs there | 3 to 13 % of one core while a beat plays (Drums the most), 2.3 % when it stands; that Mac draws without a graphics card |
 | Here (Linux) | Tester's edition 221 checks on seeds 11, 2026 and 77, NeoBeat 250 on 11, 2026 and 5, none failed; every step of the manual done in the real window |
 | Windows, the same code | Run 51516373366 (`b9e1445`): every test, pluginval on three seeds |
@@ -704,6 +705,9 @@ picture of each window). The words in the manual are the ones that stand there. 
   manual says. (It was the `<domains>` element in `distribution.xml`; `tools/mac/installer_windows.sh` shows the difference.)
 
 Not tried: what comes after the password. The test Macs' own password isn't known, so there the installer was run from the command line.
+
+**Handed over** 24 December, 07:19, Mac and Windows. His word (07:25), with the last tests on the other Macs still under way: *"You can finish and
+quit the tests. All is good"*. They were stopped there. Both downloads stay on GitHub until 24 March 2027.
 
 ## 23 December 2026 — NeoBeat 3.1: new stock sounds, twelve kits, and the sounds that were on the wrong lanes
 
@@ -1354,5 +1358,5 @@ keyboard strip, the FX, Mod and Mix rooms), the top bar and layout in `Source/ui
 | Save over the preset that is loaded: one-click SAVE always makes a new numbered file; is a "Save over <name>" item in SAVE's right-click menu wanted? | 19 Dec (steps 7 and 8) | **Closed 22 Dec:** *"Always save as a numbered file"*; no such item |
 | Latch: any key press stops a latched sequence. Should a different key instead move it to that key's pitch and keep playing, with only the same key stopping it? | 19 Dec | **Closed 22 Dec:** yes, a different key moves the pitch; built |
 | Layermax pattern zones in the key map: give them HELD/LATCH, the start and groups too (they play while held now)? | 19 Dec | **Closed 22 Dec:** yes; built |
-| SMP on Matrixxxer's Draw page (grains of a lane's own sound) is 8 to 24 dB quieter than ADD, FM and FFT, depending on the sound. Bring it up to them? | 23 Dec, not asked yet | Left as it is: the Warble drawings that Preset Design makes are balanced with it, and he approved those. New drawings only would be possible |
+| SMP on Matrixxxer's Draw page (grains of a lane's own sound) is 8 to 24 dB quieter than ADD, FM and FFT, depending on the sound. Bring it up to them? | 24 Dec | Left as it is: the Warble drawings that Preset Design makes are balanced with it, and he approved those. New drawings only would be possible |
 | The 31 Draw presets put their marks in other places on a Mac than on Windows (the compilers' own random numbers) | 23 Dec, a note | Nothing now: the tester's edition has none of them. Before the full NeoBeat goes to a Mac, the Windows places have to be written down as they are, so a preset is the same drawing everywhere |
