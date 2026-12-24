@@ -6,7 +6,8 @@ shared tree; Batchcut appears only where a change touches it.
 Status key: **proposed** (not specced), **specced** (design settled, not built), **building**,
 **done**, **open question** (needs a decision before it can be specced).
 
-Last updated 23 December 2026, evening (the Mac version for a tester and its manual, done; faults found on the way fixed in the Windows
+Last updated 24 December 2026 (NeoBeat 3.1.2 for Windows and the Mac version for a tester handed over; a new handoff at the top, with the
+next steps). 23 December, evening (the Mac version for a tester and its manual, done; faults found on the way fixed in the Windows
 NeoBeat too). Noon: (the stock sounds made again: 83 new ones and twelve kits; the first kit's lanes, which played the
 wrong sounds, put right). That morning: (Bounce Delay and Friction Stretch made again, the audit of the whole code, the glass look in
 every room, and the one Windows build that carries all of it; `CARRY-OVER.md` lists what the other plug-ins need from it). 22 December,
@@ -27,9 +28,103 @@ spec.
 
 ---
 
-## Handoff, 18 Dec - NeoBeat: the one-release build (for the next chat)
+## Handoff, 24 Dec - after NeoBeat 3.1.2: the next steps (for the next chat)
 
-**Start here.** The user asked (18 Dec) to start the NeoBeat build in a fresh chat. The plan is the doc *NeoBeat: a
+**Start here.** Asked 24 Dec, 08:50: *"Send doc and next steps for pasting into a new chat"*. Read `house-rules.md`, then this section, then
+`CARRY-OVER.md`. Why things are as they are stands in `DECISIONS.md`, by date. What the user himself reads is the plan doc
+(https://claude.ai/artifact/S7BTgFg6Bnfn4AX3rUup1Z); its section "Next steps" says the same as this one, shorter. Keep both up to date.
+
+**Finished: NeoBeat 3.1.2**, for Windows and, as the tester's edition with its manual, for the Mac. Handed over 24 Dec, 07:19. His word
+(07:25): *"You can finish and quit the tests. All is good"*. The checklist in the handoff of 18 December, below, names every part that is
+done; nothing on it is to be done again.
+
+| Download (needs his GitHub login; there until 24 March 2027) | Built from | Link |
+|---|---|---|
+| Windows: VST3 and program, 14 MB | `b9e1445`, run 51516373366 | https://github.com/jaymakeschange-svg/NeoBeat/actions/runs/51516373366/artifacts/17740798610 |
+| Mac, for the tester: installer and manual, 50 MB | plug-in `b9e1445`, installer `63493fb`, run 51522737275 | https://github.com/jaymakeschange-svg/NeoBeat/actions/runs/51522737275/artifacts/17742138674 |
+
+### The next steps, in this order
+
+Whatever he or his tester reports about the two downloads goes first. Page 25 of the manual is the tester's report, typed into the PDF.
+
+**1. The separate Bounce Delay and Friction Stretch** get NeoBeat's glass look and its new engines. Asked 23 Dec, 07:33: *"skin replacement
+for all other plugins to match neobeats"*, and 07:41: *"Bounce and friction should too"*. Not begun; about four hours. They are one
+processor compiled twice (`Source/fx`, targets `NeoBeatFriction` and `NeoBeatBounce`, on `neobeat-3.0`); the ones he has installed are from
+before 19 December, when they were last in a download.
+- *The look* goes to the `shared` branch first, because Batchcut and MidiJaQ are to have it too: `Source/ui/Glass.*` and
+  `Resources/glass`, the knob, and the two effects' pictures and windows (`Source/ui/Windows.cpp`). Today they lean on NeoBeat's own `Ctx`.
+- *The sound:* `Source/fx/FxCore.h` works each hit out ahead, in the background: Friction Stretch with the new tape, Bounce Delay still
+  with the bounces of before 23 December. `LiveFriction` and `LiveBounce` go in instead, so every knob is heard at once.
+- *What stays:* both ways in (a loaded hit, played from MIDI, the PLAY button or the bar; hits caught from the track), and that a set
+  opens with the settings it was saved with.
+- *Faults to put right on the way* (`CARRY-OVER.md`, part 2): a set saved or opened from several threads at once, numbers from a damaged
+  file, a sound path that has lost its numbers, fonts and pictures in a `static`.
+- *Handing out:* the "Package" step of `.github/workflows/build.yml` leaves the two out on purpose. Question 2 below decides how they come in.
+- *Tests:* `test_fx`, `FxFrictionHostTest`, `FxBounceHostTest`, pluginval. Then clips, one kick each, and one Windows download.
+
+**2. Batchcut:** the glass look, and its own share of the faults in `CARRY-OVER.md` (parts 2 to 4). Not estimated yet. Question 3 comes
+first: with MidiJaQ inside it, its window is built anew on NeoBeat's frame; alone, the window it has gets the look.
+
+**3. MidiJaQ:** its new sequencer. He has the idea and sends it (*"I have it and will send later"*). Nothing is to be built before that. On 24 Dec he said in
+the chat about V-Drone, his synth, that once its sound stands *"it will be combined with midijack"* and open .NJQ and .NJQi files. Ask how the
+two fit together before MidiJaQ's sequencer is planned.
+
+**4. NeoBeat live:** on hold since 23 Dec, 12:00: *"I need to do a bit more research"*. Not to be begun until he says so. A first plan stands in
+"NeoBeat live" below.
+
+### Questions he has not answered yet
+
+To be asked in the chat, numbered, when their step comes:
+
+1. *SMP on Matrixxxer's Draw page* plays 8 to 24 dB quieter than ADD, FM and FFT. Should new SMP drawings be as loud as the others? His saved
+   ones and Preset Design's would stay as they are. (Asked 24 Dec, 07:26.)
+2. *The two effects:* should the new ones take the place of the ones he has installed, so his sets open with the new sound, or stand beside
+   them under a name of their own, as NeoBeat 3.1 does? (Not asked yet.)
+3. *MidiJaQ:* a plug-in of its own, or part of Batchcut? He asked for advice (23 Dec); it is below and in the plan doc. No answer yet.
+
+*MidiJaQ, Claude's advice (for the user to decide):* keep it a plug-in of its own, rebuilt on NeoBeat 3.1's frame (layers, browser,
+Stereoroom, effect chains, levers, the glass look), with his new sequencer in the middle and without its own CUT, LOOPS and KEYS, which
+are Batchcut's. The reason for the merge of 12 December was that MidiJaQ did nothing of its own; a sequencer of its own ends that. The
+merge is right after all if the sequencer has to cut and rearrange a recording while it is written.
+
+### Only in the last chat's workspace
+
+Batchcut's and MidiJaQ's branches on GitHub are as they were on 18 December: they don't have the `shared` branch as their `Source/neobeat` yet,
+nor the check that stops a build when a copy differs. Both were made in the last chat and never pushed, since pushing those two
+branches was not agreed. If they are still missing: take out the folder, add the branch (`git rm -r Source/neobeat`, commit, then
+`git subtree add --prefix=Source/neobeat origin shared`) and copy the check's lines from NeoBeat's `CMakeLists.txt` ("The shared code", and the
+last block of the file).
+
+### Setting up
+
+```
+git clone https://github.com/jaymakeschange-svg/NeoBeat neobeat && cd neobeat && git checkout neobeat-3.0
+git worktree add ../wt-batchcut batchcut-3.0 && git worktree add ../wt-midijaq midijaq && git worktree add ../wt-shared shared
+apt-get update && apt-get install -y libasound2-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev \
+  libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev ccache
+git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git ../JUCE
+cmake -S . -B ../build -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR=$PWD/../JUCE -DNEOBEAT_SNAPSHOT=ON \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+cmake --build ../build -j2 --target test_fx FxFrictionHostTest FxBounceHostTest      # what step 1 needs
+```
+
+- These lines were tried from an empty folder on 24 Dec: four minutes of building; `test_fx` passes, and so do the two host tests, with 19
+  checks each (`xvfb-run -a <program> shots`). That is where step 1 begins.
+- *The whole plug-in:* target `NeoBeatHostTest`, run as `xvfb-run -a -s "-screen 0 1600x1000x24" <program> 30 <seed> [first section]`; on 24 Dec
+  250 checks on seeds 11, 2026 and 5, none failed. Two at once need a `HOME` and a `TMPDIR` each.
+- *The tester's edition:* a build folder of its own with `-DNEOBEAT_TESTER=ON`; 221 checks on seeds 11, 2026 and 77.
+- *Threads:* a build folder with `-DNEOBEAT_TSAN=ON`, target `NeoBeatStress`, run as `NeoBeatStress host <seed>` for a host that uses one
+  plug-in from several threads.
+- *The manual:* `tools/manual/make.sh` does every step in the real window and makes the PDF; `make.sh words` only sets the words anew.
+- *A push builds on Windows* (about 25 minutes). In the last commit's message, `[skip ci]` builds nothing, `[mac]` builds the Mac version too,
+  `[mac only]` only that, and `[mac only] [installer]` only packs it again (`.github/workflows/mac.yml`). The artifacts can't be opened
+  from a chat's workspace; the logs can, once a job has ended, and `tools/mac/from_log.py` takes the pictures out of them.
+
+---
+
+## Handoff, 18 Dec - NeoBeat: the one-release build (done; kept for its checklist and his answers)
+
+The user asked (18 Dec) to start the NeoBeat build in a fresh chat. The plan is the doc *NeoBeat: a
 layered interface plan* (https://claude.ai/artifact/S7BTgFg6Bnfn4AX3rUup1Z): every decision below is in it, with
 drawings of the architecture, the window, the sound chain and the build order, and its "Open questions" list keeps
 what is still unanswered. The section "NeoBeat: a layered interface - asked 17 Dec" further down quotes the user's own
@@ -56,20 +151,7 @@ building anything; keep it up to date with every part that is finished.
 | The Mac version for a tester, and its manual (asked 23 Dec, 07:41, 12:26 and 14:16) | Done 23 Dec: 27 pages, every step done in the real window by a program before the PDF is made; installed, checked and played on a real Mac. The manual was sent 15:03, no word on it yet | The one kit, the 45 patterns, the manual's words |
 | Faults found with them, in the Windows NeoBeat too: work that could be lost, FFT drawings 25 dB too loud, and more (`DECISIONS.md`, "Found and fixed on the way") | Done 23 Dec, version 3.1.2. The last of them, a crash when a host uses one NeoBeat from several threads at once, 24 Dec. The Windows download with all of them: commit `b9e1445`, run 51516373366 | |
 
-**Next, asked 23 Dec, 07:33 to 07:58** (1 and 5 are done, 2 is on hold at his word, 3 waits for his idea; 4 is not begun):
-
-| | Asked (the user) | Settled so far |
-|---|---|---|
-| 1. The stock sounds | *"Improve on the factory sounds, meaning the sounds themselves, not the patterns … they sound plasticy, thin, and not the most musical. I want them to sound a bit rounder, heavier and musically useful and still keep their uniqueness like if the roland 808 met the yamaha vp1"* | **Done 23 Dec** (the checklist above). His word on the versions: *"keep all of them as factory sounds, all the kicks, snares, the brighter clank and make 10 to 15 variations for the new stock kits"* (08:23) |
-| 2. A live version of NeoBeat | *"There needs to be a live version of neobeat"* | For performing: big controls for scenes, mutes, levers, Jack and effects (his answer "A"). **On hold** since 23 Dec, 12:00: *"I need to do a bit more research"*. A first plan and drawing: "NeoBeat live" below |
-| 3. A new sequencer for MidiJaQ | *"A new sequencer idea for midijack"* | He has the idea and sends it later. Whether MidiJaQ stays a plug-in of its own: he asked for advice; Claude's is below |
-| 4. The glass look on the other plug-ins | *"skin replacement for all other plugins to match neobeats"* | The separate Bounce Delay and Friction Stretch get it too |
-| 5. The Mac version for a tester | *"a mac os version that ships blank completely free of default presets and sounds with a manual for a human tester"*; then, 23 Dec, 12:26: *"Write the manual for someone with adhd. And instead of it being blank, just provide the cleanest kit sounds into one kit, have a handful of patterns from each genre, and the rest will come from the testers own sounds"*; and 14:16: *"Take preset design out of the mac version"* | **Done 24 Dec.** NeoBeat only: VST3, Audio Unit and a program of its own, Apple and Intel, one installer, the manual beside it. One Clean Kit, 45 patterns, no Preset Design. The download: plug-in of commit `b9e1445`, installer of `63493fb`, Mac run 51522737275. `DECISIONS.md`, 23 December, "the Mac version for a tester" |
-
-*MidiJaQ, Claude's advice (for the user to decide):* keep it a plug-in of its own, rebuilt on NeoBeat 3.1's frame (layers, browser,
-Stereoroom, effect chains, levers, the glass look), with his new sequencer in the middle and without its own CUT, LOOPS and KEYS, which
-are Batchcut's. The reason for the merge of 12 December was that MidiJaQ did nothing of its own; a sequencer of its own ends that. The
-merge is right after all if the sequencer has to cut and rearrange a recording while it is written.
+**What comes next** stands in the handoff of 24 December, above.
 
 **Where it stands.** Steps 1 to 8 are done ("Step 1, done 18 Dec" to "Steps 7 and 8, done 19 Dec" below). The user
 asked (19 Dec, 11:06) to combine steps 7 and 8 and get a Windows build to test before step 9, and (11:09) for that

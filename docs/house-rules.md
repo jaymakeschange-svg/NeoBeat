@@ -12,7 +12,11 @@ is doing the work.
 - **Questions go in the chat**, pasted in full and numbered (his request, 18 December 2026). Docs keep
   them as a record, with the answers.
 - He reads on a phone much of the time. Lead with the answer, keep it short, and send a picture
-  when the thing is visual.
+  when the thing is visual. Screenshots are not progress reports: *"Dont send any more screenshots. Just
+  work until you're finished and there's no bugs"* (19 December 2026).
+- He judges sound by ear: send short clips, the old and the new version side by side (23 December). A clip
+  of an effect is one kick or one stem, not a busy pattern (22 December).
+- His name and where he lives stay out of documents and reports. No flattery: facts only.
 - Commit and push only when he asks, always to the plugin's own branch, **never to `main`**.
   Every commit ends with the session's co-author lines.
 
@@ -27,11 +31,23 @@ is doing the work.
   closed.
 - His email address is private.
 
+## What he has settled for every plug-in
+
+- Every effect on a lane is a knob he can see, with on/off and an amount. No sound carries an effect he
+  can't see (18 December 2026).
+- Save always makes a new, numbered file; nothing is written over (22 December).
+- Everything a panel or an effect does answers at once: *"quick and snappy response in panning and parameter
+  operations and editing"* (22 December).
+- What is changed or fixed in one plug-in and concerns the others goes into `CARRY-OVER.md` (22 December).
+
 ## Working on his computer
 
 He is on Windows. A session can reach his laptop when the desktop app is connected. Two things
 learned the hard way: Windows blocks input to an app running as administrator, and it never allows
 typing into a save dialog — so **leave saving files to him**.
+
+His Learner folder may be read when he connects it and is never changed: work on copies, don't write its list
+of files into a document, and keep its file names out of pictures and manuals.
 
 ## The house style
 

@@ -130,5 +130,6 @@ one per computer; hits kept in buffers made for eight seconds.
 
 ## 7. Not carried over yet: the stand-alone Friction Stretch and Bounce Delay
 
-The two small plug-ins in `Source/fx/` play the new Friction Stretch, but still the older, offline Bounce Delay
-(`BounceDelay::render`). They were not asked for; if they are wanted again, `LiveBounce` goes in as `LiveFriction` did.
+The two small plug-ins in `Source/fx/` work each hit out ahead: Friction Stretch with the new tape, Bounce Delay still with the older,
+offline bounces (`BounceDelay::render`). Asked 23 December: *"Bounce and friction should too"*. They are the next step; what goes into
+them stands in the handoff at the top of `PROPOSED-FEATURES.md`.
