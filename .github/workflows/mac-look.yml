@@ -25,7 +25,7 @@ jobs:
         with:
           name: NeoBeat-3.1-Mac-tester
           path: dist
-          run-id: 51516373555
+          run-id: 51522737275
           github-token: ${{ github.token }}
       - run: |
           sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null || true; sleep 3
@@ -45,7 +45,7 @@ jobs:
         with:
           name: NeoBeat-3.1-Mac-tester
           path: dist
-          run-id: 51516373555
+          run-id: 51522737275
           github-token: ${{ github.token }}
       - if: ${{ ! contains(github.event.head_commit.message, '[windows]') }}
         run: sw_vers; uname -m; tools/mac/first_open.sh "dist/2 Install NeoBeat.pkg"
