@@ -2,12 +2,34 @@ name: What a tester meets on a Mac
 
 # Only when the commit that is pushed says [look]: page 3 of the manual done on real Macs, click by click, with every window's words and a
 # picture of it in the log (tools/mac/first_open.sh). Nothing is built; macOS asks the same about any installer.
+#
+# And [closes]: a finished installer (the last checked run's, by its number below) is opened and closed in Apple's checker many times over.
 on:
   push:
     branches: [ neobeat-3.0 ]
   workflow_dispatch:
 
 jobs:
+  closes:
+    if: contains(github.event.head_commit.message, '[closes]')
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [ macos-26-intel, xcode-27, macos-26 ]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NeoBeat-3.1-Mac-tester
+          path: dist
+          run-id: 51429750836
+          github-token: ${{ github.token }}
+      - run: |
+          sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null; sleep 3
+          tools/mac/many_times.sh 80
   look:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[look]')
     strategy:

@@ -16,7 +16,7 @@ if [ -d "$APP" ]; then
     if pgrep -f "NeoBeat 3.1.app" > /dev/null; then echo "It did not quit when asked"; screen would_not_quit; pkill -f "NeoBeat 3.1.app"; else echo "It quit when asked"; fi
 fi
 sleep 8; if ls "$REPORTS" 2> /dev/null | grep -iE "neobeat|pluginval|auval"; then
-    echo "SOMETHING CRASHED:"; bad=1; for r in $(ls -t "$REPORTS" | grep -iE "neobeat|pluginval|auval" | tr ' ' '?' | head -3); do echo "== $r"; head -c 9000 "$REPORTS"/$r; echo; done
+    echo "SOMETHING CRASHED:"; bad=1; python3 "$(dirname "$0")/crash.py" "neobeat|pluginval|auval"
 else echo "No crash report of NeoBeat, auval or pluginval"; fi
 PKG="dist/2 Install NeoBeat.pkg"
 if [ -f "$PKG" ]; then
