@@ -1,6 +1,8 @@
 name: Build NeoBeat for the Mac (the tester's edition)
 
 # Only when the commit that is pushed says so: [mac] builds it beside the Windows one, [mac only] without it.
+# [mac only] [installer] when nothing but the installer or the manual changed: the plug-in is the one already built and tested, so it is
+# packed, installed, gone over by Apple's checker and handed out, and the long tests are left out.
 on:
   push:
     branches: [ neobeat-3.0 ]
@@ -13,6 +15,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac')
     runs-on: macos-26-intel
     timeout-minutes: 150
+    env:
+      TESTS: ${{ ! contains(github.event.head_commit.message, '[installer]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,7 +49,7 @@ jobs:
           restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Configure
-        if: steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true'
+        if: steps.plugin.outputs.cache-hit != 'true' || (env.TESTS == 'true' && steps.tests.outputs.cache-hit != 'true')
         run: |
           # ccache comes from its own makers: Homebrew has nothing ready-made for Intel Macs since September 2026 and would build it, and
           # all it needs, from source. Without it everything still builds, only slower.
@@ -86,12 +90,12 @@ jobs:
         run: tools/mac/many_times.sh 40
 
       - name: Build the tests, the sound engine's with every sound NeoBeat has
-        if: ${{ !cancelled() && steps.tests.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.TESTS == 'true' && steps.tests.outputs.cache-hit != 'true' }}
         run: |
           cmake --build build --parallel 4 --target NeoBeatHostTest
           cmake --build build_tests --parallel 4 --target neobeat_cli test_sequencer test_workstation test_jack test_fx test_livefx test_analysis test_chain test_tabfx test_design
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && steps.tests.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.TESTS == 'true' && steps.tests.outputs.cache-hit != 'true' }}
         with:
           path: |
             build/NeoBeatHostTest_artefacts
@@ -99,18 +103,18 @@ jobs:
             build_tests/neobeat_cli
           key: ${{ steps.tests.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && (steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true') }}
+        if: ${{ !cancelled() && env.TESTS == 'true' && (steps.plugin.outputs.cache-hit != 'true' || steps.tests.outputs.cache-hit != 'true') }}
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
       - name: What the other Macs need for their tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TESTS == 'true' }}
         run: |
           mkdir -p tests && cp build_tests/test_* build_tests/neobeat_cli tests/ && cp build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest tests/ && cp -R tools/mac tests/mac
           tar czf tests.tgz tests
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TESTS == 'true' }}
         with:
           name: tests
           path: tests.tgz
@@ -122,13 +126,13 @@ jobs:
         run: tools/mac/pictures.sh
 
       - name: Sounds as an iPhone, Voice Memos and this Mac record them, opened as the tester's own
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TESTS == 'true' }}
         run: |
           mkdir -p sounds && cp /System/Library/Sounds/Glass.aiff sounds/ && afconvert -f m4af -d aac sounds/Glass.aiff sounds/voice.m4a && afconvert -f caff -d LEI16@44100 sounds/Glass.aiff sounds/other.caf
           build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest --sounds sounds
 
       - name: The whole plug-in, tested
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TESTS == 'true' }}
         run: |
           mkdir -p out && cd out
           for seed in 11 2026; do r=0; ../build/NeoBeatHostTest_artefacts/Release/NeoBeatHostTest 30 $seed > host_$seed.txt 2>&1 || r=$?; grep -B6 "FAIL:" host_$seed.txt || true; grep -E "libc\+\+abi|terminating" host_$seed.txt || true; echo "seed $seed: $(grep -c 'ok:' host_$seed.txt) ok, $(grep -c 'FAIL:' host_$seed.txt) failed; it ended with $r" | tee -a ends.txt; done
@@ -137,13 +141,13 @@ jobs:
           ! grep -v "ended with 0" ends.txt
 
       - name: The sound engine, tested
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TESTS == 'true' }}
         run: tools/mac/engine_tests.sh build_tests
 
   # The same installer on other Macs: Apple's own processor, on this macOS, the one before it, and the newest
   others:
     needs: build
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && ! contains(github.event.head_commit.message, '[installer]') }}
     strategy:
       fail-fast: false
       matrix:

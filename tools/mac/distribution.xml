@@ -2,8 +2,9 @@
 <installer-gui-script minSpecVersion="2">
     <title>NeoBeat 3.1</title>
     <!-- both kinds of Mac: without this an Apple chip is asked to install Rosetta first -->
-    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
-    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <options customize="never" require-scripts="false" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
+    <!-- No <domains> here, and rootVolumeOnly: with a <domains> the installer stops to ask where to put it, though only one answer can
+         be chosen. So the tester clicks Continue, Install and Close, as the manual says (tools/mac/installer_windows.sh shows it). -->
     <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="done.html" mime-type="text/html"/>
