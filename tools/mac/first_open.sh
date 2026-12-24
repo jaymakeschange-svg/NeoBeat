@@ -12,8 +12,6 @@ press() { look; "$HAND" click $S "$1" || { [ -n "${2:-}" ] && "$HAND" at $2; }; 
 F="$HOME/Downloads/2 Install NeoBeat.pkg"; rm -f "$F"
 if [ -n "${1:-}" ] && [ -f "$1" ]; then cp "$1" "$F"; else mkdir -p empty/tmp && pkgbuild --root empty --identifier com.marbelite.look --version 1 "$F" > /dev/null; fi
 xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$F"
-# a password that is known, on this Mac that lives for a few minutes, to see the whole way through
-sudo sysadminctl -resetPasswordFor "$(whoami)" -newPassword neobeat 2>&1 | tail -1
 
 echo "== 1. double-click"; open "$F" > /dev/null 2>&1 &
 until_there "Not Opened" 60; note 1_not_opened; press Done "$([ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ] && echo "0.4994 0.516" || echo "0.4994 0.4311")"; sleep 3; note 1_after_done
@@ -21,7 +19,7 @@ echo "== 2. System Settings, Privacy & Security"; open "x-apple.systempreference
 until_there "Privacy & Security" 90; sleep 5; note 2_as_it_opens
 for i in 1 2 3 4; do look; "$HAND" has $S "Open Anyway" && break; "$HAND" wheel -12; sleep 2; done; note 2_scrolled_down
 echo "== 3. Open Anyway"; press "Open Anyway"; sleep 6; note 3_once_more; look; "$HAND" click $S "Open Anyway" first; sleep 6; note 3_password
-"$HAND" type neobeat; "$HAND" key 36; sleep 10; note 3_after_password
-echo "== 4. the installer"; until_there "Continue" 40; note 4_continue; press Continue; sleep 4; note 4_next; press Install; sleep 5; note 4_install
-"$HAND" type neobeat; "$HAND" key 36; until_there "Close" 60; note 4_done; press Close; sleep 3; note 4_closed
-ls -d "/Applications/NeoBeat 3.1.app" 2> /dev/null; ls "$F" 2> /dev/null; exit 0
+# (this Mac's password isn't known, so the way ends here; the installer itself is opened once more without the question)
+echo "== 4. the installer"; "$HAND" key 53; sleep 2; "$HAND" key 53; pkill -x "System Settings"; pkill -x open; pkill -x Installer; sleep 3
+xattr -d com.apple.quarantine "$F"; open "$F" > /dev/null 2>&1 &
+until_there "Continue" 60; sleep 2; note 4_welcome; press Continue; sleep 5; note 4_install; pkill -x Installer; exit 0

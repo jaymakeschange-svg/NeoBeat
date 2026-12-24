@@ -25,11 +25,11 @@ jobs:
         with:
           name: NeoBeat-3.1-Mac-tester
           path: dist
-          run-id: 51429750836
+          run-id: 51516373555
           github-token: ${{ github.token }}
       - run: |
           sw_vers; uname -m; sudo installer -pkg "dist/2 Install NeoBeat.pkg" -target / | tail -1; killall -9 AudioComponentRegistrar 2> /dev/null || true; sleep 3
-          auval -h 2>&1 | grep -iE -A3 'stress|strict' | head -12 || true; tools/mac/many_times.sh 120
+          auval -h 2>&1 | grep -iE -A3 'stress|strict' | head -12 || true; tools/mac/many_times.sh 200
   look:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[look]')
     strategy:
@@ -38,6 +38,13 @@ jobs:
         mac: [ xcode-27, macos-26, macos-15, macos-26-intel ]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 15
+    permissions: { contents: read, actions: read }
     steps:
       - uses: actions/checkout@v4
-      - run: sw_vers; uname -m; tools/mac/first_open.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: NeoBeat-3.1-Mac-tester
+          path: dist
+          run-id: 51516373555
+          github-token: ${{ github.token }}
+      - run: sw_vers; uname -m; tools/mac/first_open.sh "dist/2 Install NeoBeat.pkg"
